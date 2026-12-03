@@ -1,0 +1,301 @@
+# NeuroRoute
+
+**An adaptive inference-routing controller for enterprise knowledge assistants.**
+
+SNH'26 · AI Track · Problem SNH-AI-02 · Individual submission
+
+> **Project status — 3 December 2026: Incomplete**
+>
+> NeuroRoute currently has a tested routing and execution core, local semantic retrieval over a fictional enterprise handbook, and a scripted offline demonstration. **No live language model has generated an answer in the application.** Calibration and final evaluation have not been run. There are no measured accuracy, latency, cost, or reliability results.
+
+The project specification describes the intended complete system; this repository does not yet implement every specified component. See [the specification](docs/NeuroRoute_Specification.pdf) and [submission readiness report](docs/SUBMISSION_READINESS.md).
+
+---
+
+## Contents
+
+- [Overview](#overview)
+- [What is implemented](#what-is-implemented)
+- [Architecture](#architecture)
+- [Technology](#technology)
+- [Quick start](#quick-start)
+- [Build the handbook index](#build-the-handbook-index)
+- [Run tests](#run-tests)
+- [Repository structure](#repository-structure)
+- [Data and evaluation status](#data-and-evaluation-status)
+- [Privacy, cost, and safety controls](#privacy-cost-and-safety-controls)
+- [Limitations and planned work](#limitations-and-planned-work)
+- [AI assistance and data provenance](#ai-assistance-and-data-provenance)
+- [Documentation](#documentation)
+
+## Overview
+
+Enterprise knowledge assistants can spend unnecessary computation on simple requests, retrieve information when it is not needed, or fail to apply stronger safeguards to risky requests.
+
+NeuroRoute is designed to select an execution path based on the request, apply an independent rule-based risk gate, and use retrieval and execution checks where appropriate. Its intended goal is to balance answer quality, safety, latency, and model-call cost.
+
+The current implementation is an **offline prototype**. Its routing, graph execution, rule checks, and handbook retrieval are real code, but the demonstration's model replies are scripted. It must not be presented as a completed or evaluated live AI inference system.
+
+## What is implemented
+
+### Implemented and covered by tests
+
+- Input handling that refuses empty, audio, and unsupported inputs.
+- Five text execution graphs, with execution budgets and failure-targeted escalation:
+  - `fast` — NeuroRoute Swift
+  - `grounded` — NeuroRoute Anchor
+  - `reason` — NeuroRoute Logic
+  - `grounded_reason` — NeuroRoute Nexus
+  - `safe` — NeuroRoute Sentinel
+- Rule-based risk gate that can override normal routing to the Sentinel graph.
+- Restricted calculator and answer-format checks.
+- Local semantic retrieval using Sentence Transformers MiniLM and ChromaDB over the fictional Acme handbook.
+- Wilson confidence-interval calculation.
+- SQLite call and trace logging code.
+
+The full local test suite last reported **729 passed** on 3 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+
+### Partially implemented
+
+- Reasoning and retrieval decisions use keyword rules, not trained classifiers.
+- Embedding-similarity risk logic exists but is not connected to the application risk gate.
+- Image inputs are recognised and refused; image text extraction and audio processing are not implemented.
+- Reliability lookup code exists, but there are no approved calibration records.
+- `evaluate.py` prepares calibration outcomes and grading sheets; it does not produce final evaluation metrics.
+- The Streamlit interface is an offline demonstration page, not a complete results dashboard.
+- SQLite trace code exists, but the current demonstration does not use it to persist traces.
+
+### Scripted or simulated in the demonstration
+
+- All model replies are scripted in advance.
+- The demonstration verifier is a fake object and does not review answers.
+- Demonstration answers are not generated from retrieved passages.
+
+### Not implemented
+
+- A live LLM backend. The backend is a placeholder, and live calls are disabled.
+- An evidence/NLI check connected to the execution pipeline. An NLI model was tested separately in exploratory scripts but is not used by the application.
+- Trained routing classifiers.
+- A connected embedding-similarity risk layer.
+- Working image/vision and audio processing routes.
+- Completed baselines, calibration, metrics, and final evaluation.
+
+See [Submission readiness](docs/SUBMISSION_READINESS.md) for the component-by-component status.
+
+## Architecture
+
+The current high-level request path is:
+
+```mermaid
+flowchart TD
+    A[User request] --> B[Input validation]
+    B --> C[Rule-based risk gate]
+    C --> D{High risk?}
+    D -->|Yes| E[NeuroRoute Sentinel]
+    D -->|No| F[Keyword-based routing]
+    F --> G{Select execution graph}
+    G --> H[Swift / Fast]
+    G --> I[Anchor / Grounded]
+    G --> J[Logic / Reason]
+    G --> K[Nexus / Grounded Reason]
+    E --> L[Execution checks and status]
+    H --> L
+    I --> L
+    J --> L
+    K --> L
+```
+
+The five graph names are the current text execution paths. The graph code includes budgets and failure-targeted escalation. The live generation and evidence-verification portions of the intended architecture are not connected.
+
+### Handbook retrieval
+
+The current retrieval index is limited to the synthetic Acme Ltd handbook:
+
+- 13 fictional handbook pages, version 4.5.
+- 115 text chunks.
+- Local `sentence-transformers/all-MiniLM-L6-v2` at a pinned revision.
+- ChromaDB using cosine distance.
+- The index manifest records model, revision, chunking, and content hashes.
+
+Retrieval does not cover SQuAD or other public knowledge sources. Search quality has not been benchmarked, and there is no configured relevance cutoff. See [the retrieval notes in the submission-readiness report](docs/SUBMISSION_READINESS.md).
+
+## Technology
+
+| Area | Technology |
+|---|---|
+| Language | Python 3.11 |
+| Application interface | Streamlit |
+| Routing and execution | Python modules |
+| Semantic embeddings | Sentence Transformers (`all-MiniLM-L6-v2`) |
+| Vector store | ChromaDB |
+| Data and numerical work | NumPy, pandas, scikit-learn |
+| Persistence utilities | SQLite |
+| Testing | pytest |
+| Configuration | Python configuration and `python-dotenv` |
+
+Exact pinned package versions are recorded in [`requirements.txt`](requirements.txt). The installed dependency set was checked in the development environment; a clean-machine installation has not yet been verified.
+
+## Quick start
+
+### Prerequisites
+
+- Windows is the development platform used for the current project.
+- Python 3.11.
+- The project dependencies installed from `requirements.txt`.
+- The pinned MiniLM model available locally in `models/`.
+- The handbook vector index built under `kb/`.
+
+The model files and generated vector database are not committed to this repository. Follow [`docs/SUBMISSION_READINESS.md`](docs/SUBMISSION_READINESS.md) for the full environment and model setup procedure.
+
+### Create an environment and install dependencies
+
+From the project directory, in PowerShell:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+If PowerShell prevents environment activation, use the environment's executables directly as shown below.
+
+### Build the handbook index
+
+After the pinned MiniLM model has been made available locally, build the index:
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 data_prep.py kb-handbook
+```
+
+This command uses the local model; it does not configure a live LLM backend.
+
+### Launch the offline demonstration
+
+```powershell
+.\.venv\Scripts\streamlit.exe run app.py
+```
+
+The app demonstrates the routing and execution flow with scripted replies. It does not call a live model, and its displayed answers are not generated from the retrieved handbook passages.
+
+## Run tests
+
+Run the complete test suite:
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -B -m pytest tests -q -p no:cacheprovider
+```
+
+Last reported result: **729 passed** (3 December 2026).
+
+Tests use fake model components and synthetic test data. A passing test suite establishes tested software behaviour under those test conditions; it does not establish answer accuracy, safety performance on real users, model quality, or cost/latency performance.
+
+## Repository structure
+
+| Path | Purpose |
+|---|---|
+| `app.py` | Streamlit offline demonstration |
+| `config.py` | Shared configuration, limits, and data definitions |
+| `llm_client.py` | LLM client interface and safeguards; live backend is a placeholder |
+| `router.py` | Input handling, risk rules, and route selection |
+| `executor.py` | Execution graphs, checks, budgets, and escalation |
+| `data_prep.py` | Data preparation and handbook-index utilities |
+| `evaluate.py` | Calibration preparation and grading-sheet utilities |
+| `tests/` | Automated unit tests |
+| `data/handbook/` | Synthetic Acme Ltd handbook and associated items |
+| `data/risk/` | Synthetic risk and benign-lookalike examples |
+| `kb/manifest.json` | Tracked metadata for the locally generated handbook index |
+| `models/` | Local model files; not committed |
+| `docs/` | Specification, plans, verification, privacy, and demo documentation |
+| `.streamlit/` | Streamlit configuration |
+
+Generated model files, vector-index data, local databases, caches, secrets, and draft test material are excluded from version control by `.gitignore`.
+
+## Data and evaluation status
+
+### Development data
+
+- The Acme Ltd handbook is fictional and synthetic.
+- Handbook questions, cross-items, and risk-bank examples were drafted with AI assistance.
+- The 30 benign-lookalike risk examples were reviewed and approved by the author. Their labels were AI-proposed and author-approved, not independently blind-labelled.
+- Other risk-bank and training/tuning items remain drafts or pending review.
+- Calibration records have not been approved for use; approval fingerprints are unset.
+
+### Draft test set
+
+The planned fallback test set contains 170 AI-generated draft questions, answer keys, and labels. It is **not frozen** and has not been used for a final evaluation.
+
+Important limitations:
+
+- The questions are synthetic and AI-generated, not independently human-authored.
+- The set departs from the specification's proposed public benchmark sources.
+- The six image challenge entries are placeholders; no corresponding images exist.
+- The development process has had access to the questions and keys, so the set is not held out from development.
+- Human review is required before any freeze decision.
+- No final evaluation has been run.
+
+The draft test set and private review material are intentionally not included in the initial repository commit.
+
+### Evaluation results
+
+**No evaluation metrics are available.** Accuracy, cost, latency, reliability, baseline comparisons, and risk-gate precision/recall remain unmeasured. Do not interpret the 729 passing unit tests as evaluation results.
+
+If results are produced later, they should be reported only from the authorised evaluation artifacts, with the evaluation protocol and limitations disclosed.
+
+## Privacy, cost, and safety controls
+
+The current design includes safeguards intended to prevent accidental or unauthorised model calls:
+
+- Live model calls are disabled by default.
+- The approved model allow-list is empty.
+- The daily call cap is unset, which blocks live calls.
+- The project budget for paid API usage is INR 0; paid API use is not part of the approved plan.
+- Local tests use fake LLM clients.
+- The LLM client applies cache-first handling, call limits, and a minimum request interval when live calling is eventually configured.
+
+These controls do not make the prototype a complete security or privacy solution. In particular, the existing response cache stores model replies as plain text without expiry or redaction. Trace redaction is best-effort and pattern-based. Names, email addresses, other personal data, and unrecognised secrets may remain in stored data. Review [`docs/PRIVACY_AND_RETENTION.md`](docs/PRIVACY_AND_RETENTION.md) before using the software with sensitive information.
+
+Do not put real confidential enterprise data, personal information, credentials, or production requests into this demonstration.
+
+## Limitations and planned work
+
+The most important gaps between the current prototype and the intended system are:
+
+1. Implement and separately approve a real model backend while preserving the no-paid-usage policy and explicit call safeguards.
+2. Train and validate the routing classifiers.
+3. Connect and evaluate the embedding-similarity risk layer.
+4. Implement evidence verification and a real verifier.
+5. Decide whether image/vision support is feasible within the remaining scope.
+6. Complete data review and calibration preparation.
+7. Freeze an eligible test set only after the required review and approval.
+8. Run the authorised evaluation and report measured results with uncertainty intervals.
+9. Build the results interface and compare the required baselines.
+
+These are planned items, not claims about current functionality. The project specification and stage reports describe the intended requirements and remaining work.
+
+## AI assistance and data provenance
+
+Claude Code was used as an AI coding assistant for substantial portions of the implementation, tests, documentation, synthetic handbook content, and development datasets. The author reviewed and approved some work; other files or components remain marked for review in the project history.
+
+In particular:
+
+- The fictional Acme handbook is AI-drafted synthetic content.
+- Development and risk examples were drafted with AI assistance.
+- Some calibration labels and grading rules were AI-proposed and author-approved; they are not independent blind labels.
+- The 170-question draft test set and answer keys are AI-generated and have not been frozen or evaluated.
+- The demonstration's model replies are scripted.
+
+AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
+
+## Documentation
+
+- [NeuroRoute specification v3.0](docs/NeuroRoute_Specification.pdf)
+- [Submission readiness and setup notes](docs/SUBMISSION_READINESS.md)
+- [Final offline demonstration script](docs/FINAL_DEMO_SCRIPT.md)
+- [Privacy and retention notes](docs/PRIVACY_AND_RETENTION.md)
+- [Stage 4 plan](docs/STAGE_4_PLAN.md)
+- [Stage 4 pre-approval](docs/STAGE_4_PREAPPROVAL.md)
+- [Stage 4 preparation completion report](STAGE_4_PREP_COMPLETION.md)
+
+---
+
+*Status and test information in this README reflect the project state reported on 3 December 2026. Update this document when implementation or verification status changes; do not replace unmeasured results with estimates.*

@@ -1,0 +1,42 @@
+﻿.venv/
+venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.db
+*.sqlite
+*.sqlite3
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.log
+data/raw/
+models/
+kb/*
+!kb/manifest.json
+.vscode/
+.claude/settings.local.json
+
+# Local backups
+*.bak-*
+
+# Test material
+data/test/
+data/draft_test/
+/NeuroRoute_170_Draft_Test_Set*
+
+# Runtime files
+logs/
+*.db-journal
+*.db-wal
+*.db-shm
+.streamlit/secrets.toml
+
+# Private grading maps
+results/calib/private/

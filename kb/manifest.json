@@ -1,0 +1,34 @@
+{
+  "chunk_words": 150,
+  "chunks_by_source": {
+    "handbook": 115,
+    "squad": 0
+  },
+  "collection": "neuroroute_kb",
+  "content_sha256": "dda3664e57f7c132895c7a7c564ac6f9ff6d09f84b49d05dd0579169356f8e7f",
+  "distance": "cosine",
+  "embedding_dim": 384,
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "embedding_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+  "handbook_sha256": "694103c740dd34c536ab008fa7faef1dc5c564b9c060afa48c4511685e20ab22",
+  "handbook_titles": [
+    "01_company_overview",
+    "02_leave_policy",
+    "03_attendance_and_remote_work",
+    "04_expenses_and_reimbursement",
+    "05_travel_policy",
+    "06_it_security_and_acceptable_use",
+    "07_data_protection_and_privacy",
+    "08_procurement_and_vendors",
+    "09_financial_controls_and_delegation",
+    "10_hr_policies_and_benefits",
+    "11_escalation_and_incident_procedures",
+    "12_customer_support_and_sla",
+    "13_onboarding_and_offboarding"
+  ],
+  "handbook_version": "4.5",
+  "n_chunks": 115,
+  "overlap_words": 30,
+  "scope": "handbook-only",
+  "seed": 2026
+}
