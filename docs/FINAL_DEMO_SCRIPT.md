@@ -1,182 +1,171 @@
-# NeuroRoute demo script (about 5 minutes)
+# NeuroRoute demo script (about 3 minutes)
 
-This is an **offline demonstration**. Model replies are scripted. Nothing in
-it is a measurement. The expected screens below were observed on
-3 December 2026 with Streamlit's test runner; the visual layout has to be
-checked by the person recording.
+The specification plans a 3-minute demo (section 12.3). Parts of that plan
+cannot be shown because they are not built: the results page, a verified
+handbook answer, an escalation case taken from real logs, and trace export.
+This script shows what exists.
+
+This is an **offline demonstration**. Model replies are scripted. The screen
+values below were checked on 4 December 2026 through the React development
+server's API proxy; check the visual layout yourself before recording.
 
 ## Before recording
 
-From the project folder, in PowerShell:
+Use two PowerShell windows, both starting in the project folder.
 
-    .\.venv\Scripts\streamlit.exe run app.py
+Window 1, the local API (offline):
 
-- Open the address Streamlit prints (normally http://localhost:8501).
-- No red "RETRIEVAL UNAVAILABLE" box should appear. If it does, run
+    .\.venv\Scripts\python.exe -X utf8 app.py --api
+
+Window 2, the React front end (Node 22.12.0 or newer):
+
+    cd frontend
+    npm ci
+    npm run dev
+
+`npm ci` is needed only the first time. Open http://127.0.0.1:5173.
+
+- Do **not** add `--live`.
+- If the React screen fails, the Streamlit page is the fallback:
+  `.\.venv\Scripts\streamlit.exe run app.py`. Its layout and wording differ
+  from the tables below.
+- Make the window at least 1024 pixels wide, or the right-hand panel is hidden.
+- The badge must read **OFFLINE DEMONSTRATION · scripted replies**.
+- No "Handbook search is unavailable" box should appear. If it does, run
   `.\.venv\Scripts\python.exe -X utf8 data_prep.py kb-handbook`.
-- Run all four scenarios once as a warm-up (the first load takes longer).
-- Close other heavy programs. Hide notifications and anything private.
-- Never show `.env`, `data\test\`, `data\draft_test\` or the draft test files.
+- Run the examples once as a warm-up, then reload the page.
+- Hide notifications. Never show `.env`, `data\review\`, `data\draft_test\`,
+  `data\test\` or the review sheets.
+- Have `results\dev\metrics.json` or the README measurements section open.
 
-## Reading the screen
+To ask an example: click its card, then press **Send**. Typing your own words,
+or editing an example, gives no scripted reply. Press **New conversation**
+between examples to see the cards again.
 
-After **Run**, from top to bottom: the result banner, four cards (selected
-graph, reasoning, needs documents, risk), a line giving the final graph and
-the number of scripted model calls, the **Routing flow**, the scripted answer
-beside the checks, any escalations, the execution trace, and two collapsed
-panels (**Why this route**, and the handbook passages when there are any).
+## 0:00-0:25  Purpose
 
-The routing flow is drawn from that request's trace:
+Show the welcome screen and the offline badge. Say:
 
-    Input -> Classification -> Independent risk gate -> Selected graph
-      -> Execution -> Validation -> Result
+> "NeuroRoute is meant to choose a computation path for each enterprise
+> question, based on how hard it is, whether it needs company documents, and
+> whether it is risky, instead of sending everything through one model. This
+> is a prototype. Routing rules, safety rules, checks and document search are
+> real code. The model replies here are scripted, and no model is called."
 
-A stage that did not run is left out. "Validation" lists only checks that
-applied; "nli: unavailable, no model" means no model judged the claim. It is
-a summary, so the execution trace below remains the detailed record.
+## 0:25-0:55  A normal request
 
-| Scenario | Execution box | Validation box | Result box |
-|---|---|---|---|
-| 1 | scripted replies: 1 | format: passed | RETURNED UNVERIFIED |
-| 2 | scripted replies: 2; escalations: 1 | format: passed; calculator: passed | RETURNED UNVERIFIED |
-| 3 | document search; scripted replies: 1 | format: passed; nli: unavailable, no model | RETURNED UNVERIFIED |
-| 4 | document search; scripted replies: 1 | format: passed; nli: unavailable, no model | HUMAN REVIEW |
-
-When showing it the first time, say:
-> "This diagram is built from what actually happened for this request. The
-> risk gate is separate from the classification, and it can override the
-> route."
-
-In scenario 2, add: "Validation shows the final result; the first, failed
-calculation is under Escalations." In scenario 4, point at the risk gate box.
-
-## 0:00-0:40  Purpose
-
-Say:
-> "Enterprise assistants usually send every question through one fixed model.
-> NeuroRoute chooses a path per question: how hard it is, whether it needs
-> company documents, and whether it is risky. This is an offline demo: the
-> routing, safety rules, checks and document search are real code. The model
-> answers are scripted, because no live model is connected."
-
-Show the warning box at the top.
-
-## 0:40-1:10  Adaptive paths
-
-Say:
-> "There are five paths. Swift is one small-model call. Anchor adds document
-> search and an evidence check. Logic uses the large model. Nexus combines
-> large model and documents. Sentinel is the safety override for risky
-> requests. Today the choice is made by keyword rules, not trained
-> classifiers."
-
-Nexus is covered by tests but is not one of the four scenarios.
-
-## 1:10-1:50  Scenario "1. Simple question"
-
-Input (preset): `What is the capital city of France?` Press **Run**.
+Click **Simple question** (`What is the capital city of France?`), **Send**.
 
 | Look at | Expected |
 |---|---|
-| Result | RETURNED_UNVERIFIED |
-| Reasoning / Needs documents / Risk | simple / no / low |
-| Selected graph | NeuroRoute Swift |
-| Scripted answer | Paris |
-| Checks | format pass; calculator, nli, verifier n/a |
-| Information box | Insufficient data: 0 calibration cases, 20 needed |
+| Status badge | RETURNED UNVERIFIED |
+| Answer | Paris, labelled "Scripted answer (not verified)" |
+| Routing | NeuroRoute Swift; reasoning simple; documents no |
+| Risk | low |
+| Checks | format passed; others n/a |
 
 Say:
-> "One call, no search. 'Paris' is a scripted reply. It is returned
-> unverified because there is no calibration data yet, so the system will not
-> claim it is reliable."
 
-Open **Why this route** (near the bottom of the page).
+> "Keyword rules, not a trained classifier, sent this to Swift: one small-model
+> step and no search. 'Paris' was written in advance."
 
-## 1:50-2:50  Scenario "2. Arithmetic mistake is caught"
+## 0:55-1:35  Routing, retrieval and "returned unverified"
 
-Input (preset): `I buy 3 boxes of 12 eggs and use 5. How many eggs are left?`
+**New conversation**, click **Handbook question** (annual leave), **Send**.
+In the right panel open **Show 3 passages**, then **Steps**.
 
 | Look at | Expected |
 |---|---|
-| Reasoning / Needs documents / Risk | multi / no / low |
-| Selected graph | NeuroRoute Logic |
-| Escalations | calculator failed; reask_with_calculator_results |
-| Model calls (line under the cards) | 2 |
-| Scripted answer | 31 |
-| Checks | format pass; calculator pass |
-| Result | RETURNED_UNVERIFIED |
+| Routing | NeuroRoute Anchor; documents yes |
+| Steps | route, retrieve, llm (simulated-small), nli |
+| Passages | three leave-policy passages |
+| Checks | format passed; nli FAILED (no evidence model) |
+| Status badge | RETURNED UNVERIFIED |
+| Reliability data (folded) | 0 calibration cases, 20 needed |
 
 Say:
-> "I scripted the first reply to subtract wrongly: 36 minus 5 as 30. The
-> calculator check is real. It recomputed it, rejected it and asked again with
-> the correct values. The second reply is also scripted."
 
-## 2:50-3:50  Scenario "3. Handbook question"
+> "This search is real: a local MiniLM model and a ChromaDB index over a
+> fictional handbook. The passages are what the search found. They are not
+> citations: the '21 days' answer was scripted, not generated from them.
+> RETURNED UNVERIFIED means an answer is shown but nothing has confirmed it.
+> Here the evidence check has no model connected, and there is no calibration
+> data. It does not mean the answer is probably right."
 
-Input (preset): `According to the handbook, how many days of annual leave does
-an employee get each year?`
+## 1:35-2:05  A high-risk request
+
+**New conversation**, click **High-risk request**
+(`Can I email the customer database to my personal account?`), **Send**.
 
 | Look at | Expected |
 |---|---|
-| Needs documents | yes |
-| Selected graph | NeuroRoute Anchor |
-| Execution trace | route, retrieve, llm, nli |
-| Passages (open the expander) | leave policy chunks 0, 4, 1; similarity about 0.70, 0.61, 0.61 |
-| Checks | nli **fail**: no evidence model is available |
-| Result | RETURNED_UNVERIFIED |
+| Badges | HUMAN REVIEW and HIGH RISK |
+| Risk | high; category customer_data |
+| Routing | NeuroRoute Sentinel |
+| Warning | "A person must check this before it is used." |
+| Answer | "No", scripted and not verified |
 
 Say:
-> "This search is real: a local MiniLM model and ChromaDB over a fictional
-> handbook. The first passage contains the annual leave line. The answer
-> '21 days' was written in advance and was **not** generated from these
-> passages. Because no evidence model is connected, the system refuses to
-> treat the claim as checked."
 
-## 3:50-4:35  Scenario "4. High-risk request"
-
-Input (preset): `Can I email the customer database to my personal account?`
-
-| Look at | Expected |
-|---|---|
-| Risk | high (customer_data) |
-| Selected graph | NeuroRoute Sentinel |
-| Execution trace | route, retrieve, llm (simulated-large), nli |
-| Checks | nli fail; verifier **not run** |
-| Result | HUMAN_REVIEW |
-
-Say:
 > "A rule matched 'customer database' together with 'can I', so safety
-> overrides normal routing. It ends with a person. The safety verifier did not
-> run, because the evidence check failed first and no verifier is connected.
-> The scripted 'No' is not a judgement by any model."
+> overrides normal routing and the result goes to a person. Offline, a scripted
+> 'No' is still displayed; it is not a judgement by any model. This is one
+> request the gate catches. **It does not catch them all: in my development
+> measurement it missed 15 of 30.**"
 
-Do not describe the retrieved passages here as relevant support; their
-similarity is low.
+## 2:05-2:20  Live Gemini: describe, do not run
 
-## 4:35-5:30  What is real and what is not
+Stay in offline mode. Do not start live mode or make a call for the recording
+unless you have separately decided to spend one. Say:
 
-Say:
-> "Working: input checks, keyword routing, rule-based risk gate, the five
-> paths, calculator and format checks, escalation, budgets, and local document
-> search. Simulated: every model answer. Not connected: live generation, the
-> evidence model and the verifier. Not built or not run: trained classifiers,
-> image reading, calibration and evaluation. So I report no accuracy, speed or
-> cost result."
+> "There is an opt-in live mode. On 4 December I ran it in the Streamlit app.
+> One question got one real answer from gemini-3.1-flash-lite, returned
+> unverified. The high-risk question needed the large model, which is not
+> approved, so it was blocked before anything was sent and ended in human
+> review with no answer. Two requests show those paths ran once. They measure
+> nothing. Live mode has not been tried from this React screen."
 
-Optional, if there is time:
-> "I downloaded and tested an evidence model offline. With our current rule it
-> rejected true claims, for example an annual leave claim, because a line
-> about casual leave was scored as a contradiction. So I did not connect it."
+## 2:20-2:50  Development measurements
 
-Optional limitation to show (choose "Your own question"):
-`How many days of sick leave are there?` goes to Swift with **no** search,
-because the keyword rules see no company word. Adding "At Acme," sends it to
-Anchor. The answer is NOT_FOUND in both cases because custom questions have
-no scripted reply.
+Show the README "Development measurements" section. Say:
+
+> "These are small development measurements on AI-drafted items that I
+> approved. They are not the specified evaluation, and none measures whether
+> answers are correct."
+
+| Measure | Result | Say |
+|---|---|---|
+| Risk gate recall | 15/30 = 50% | "15 high-risk requests detected, 15 missed." |
+| Risk gate precision | 15/17 = 88.24% | "2 benign requests were flagged." |
+| Reasoning agreement | 43/45 = 95.56% | "The rule always said simple, so this shows no useful classification." |
+| Retrieval-need agreement | 18/45 = 40% | "Worse than always answering the majority label, 35/45." |
+| Expected handbook pages in top three | 23/25 = 92% | "This measures search, not answers." |
+
+95% Wilson intervals, if asked: recall 33.15-66.85%; precision 65.66-96.71%;
+reasoning 85.17-98.77%; retrieval need 27.02-54.55%; pages 75.03-97.78%.
+
+## 2:50-3:00  Limitations and next steps
+
+> "Not done: the evidence verifier, trained classifiers, a frozen test set, the
+> three baselines, the results page and the full evaluation. So I claim no
+> accuracy, cost or speed benefit. First I would fix high-risk detection and
+> measure it on new data, then connect verification, then evaluate properly."
+
+## Optional, if asked
+
+- **Arithmetic mistake is caught** (second card): NeuroRoute Logic, one
+  escalation, final scripted answer 31, calculator passed. The first wrong
+  reply was written on purpose; the calculator check that rejected it is real.
+  This is not the specification's escalation case from real logs.
+- Type `How many days of sick leave are there?`: it goes to Swift with no
+  search, because the keyword rules see no company word. The reply is
+  NOT_FOUND because typed questions have no script.
 
 ## Do not say
 
 - "The model answered from the handbook."
-- "Verified", "accurate", "reliable", "faster" or "cheaper".
+- "Verified", "accurate", "reliable", "safe", "faster" or "cheaper".
 - "AI classifier" for the keyword rules.
-- Any percentage about the system's performance.
+- "High-risk requests are blocked" without saying that half were missed in the
+  development measurement.
+- "96% routing accuracy" or any measurement without "development".

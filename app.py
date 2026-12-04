@@ -631,7 +631,7 @@ def enable_live() -> None:
 
 def create_api(live: bool = False, retriever=None):
     """The FastAPI application. Creating it makes no model call."""
-    from fastapi import FastAPI
+    import fastapi
     from fastapi.exceptions import RequestValidationError
     from fastapi.responses import JSONResponse
     from starlette.exceptions import HTTPException
@@ -640,7 +640,10 @@ def create_api(live: bool = False, retriever=None):
         enable_live()
     search = retriever or load_retriever()
     one_at_a_time = threading.Lock()
-    api = FastAPI(title="NeuroRoute", docs_url=None, redoc_url=None,
+    # Not written as FastAPI(...): "streamlit run" scans this file for that
+    # and would serve it as a web API instead of the Streamlit page.
+    new_api = getattr(fastapi, "FastAPI")
+    api = new_api(title="NeuroRoute", docs_url=None, redoc_url=None,
                   openapi_url=None)
 
     def error(status: int) -> JSONResponse:
