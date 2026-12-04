@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { LoaderCircle, Plus, RefreshCw, Route, SendHorizontal } from 'lucide-react'
 import { AnswerCard } from '@/components/AnswerCard'
 import { Intelligence } from '@/components/Intelligence'
+import { Journey } from '@/components/Journey'
 import { ModeBadge } from '@/components/ModeBadge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -21,6 +22,7 @@ export default function App() {
   const [question, setQuestion] = useState('')
   const [example, setExample] = useState<Example | null>(null)
   const [running, setRunning] = useState(false)
+  const [view, setView] = useState<'chat' | 'explorer'>('chat')
   const nextId = useRef(1)
   const inFlight = useRef(false)   // blocks a double submit immediately
   const end = useRef<HTMLDivElement>(null)
@@ -75,11 +77,14 @@ export default function App() {
   }
 
   const latest = turns.at(-1)?.result ?? null
+  const exploring = view === 'explorer'
 
   return (
     <TooltipProvider>
-      <div className="grid h-full grid-cols-[15rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)_21rem]">
-        <aside className="flex min-h-0 flex-col gap-4 border-r bg-sidebar p-3">
+      <div className={exploring
+        ? 'grid h-full grid-cols-1 md:grid-cols-[15rem_minmax(0,1fr)]'
+        : 'grid h-full grid-cols-[15rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)_21rem]'}>
+        <aside className={`min-h-0 flex-col gap-4 border-r bg-sidebar p-3 ${exploring ? 'hidden md:flex' : 'flex'}`}>
           <div className="flex items-center gap-2 px-1 pt-1">
             <Route className="size-5 text-primary" />
             <div>
@@ -88,7 +93,7 @@ export default function App() {
             </div>
           </div>
           <Button variant="outline" className="justify-start" disabled={running}
-            onClick={() => { setTurns([]); setQuestion(''); setExample(null) }}>
+            onClick={() => { setTurns([]); setQuestion(''); setExample(null); setView('chat') }}>
             <Plus /> New conversation
           </Button>
           <p className="px-1 text-xs font-semibold tracking-wider text-muted-foreground uppercase">Recent requests</p>
@@ -108,9 +113,25 @@ export default function App() {
 
         <main className="flex min-h-0 flex-col">
           <header className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
-            <h1 className="text-sm font-medium">Conversation</h1>
+            <h1 className="sr-only">NeuroRoute</h1>
+            <div role="group" aria-label="View" className="flex gap-1">
+              <Button size="sm" variant={exploring ? 'ghost' : 'secondary'} aria-pressed={!exploring}
+                onClick={() => setView('chat')}>Conversation</Button>
+              <Button size="sm" variant={exploring ? 'secondary' : 'ghost'} aria-pressed={exploring}
+                onClick={() => setView('explorer')}>Graph Explorer</Button>
+            </div>
             <ModeBadge mode={status?.mode ?? null} checking={checking} />
           </header>
+
+          {exploring && (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="mx-auto max-w-4xl p-4 sm:p-5">
+                <Journey result={latest} />
+              </div>
+            </div>
+          )}
+
+          {!exploring && <>
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto max-w-3xl space-y-4 p-5">
@@ -202,11 +223,14 @@ export default function App() {
               </div>
             </div>
           </form>
+          </>}
         </main>
 
-        <aside aria-label="Intelligence panel" className="hidden min-h-0 overflow-y-auto border-l bg-sidebar lg:block">
-          <Intelligence result={latest} status={status} checking={checking} onRetry={refresh} />
-        </aside>
+        {!exploring && (
+          <aside aria-label="Intelligence panel" className="hidden min-h-0 overflow-y-auto border-l bg-sidebar lg:block">
+            <Intelligence result={latest} status={status} checking={checking} onRetry={refresh} />
+          </aside>
+        )}
       </div>
     </TooltipProvider>
   )

@@ -619,6 +619,334 @@ def build_response(trace: config.Trace, passages: list, live: bool,
         trace_saved=bool(totals.get("trace_saved")))
 
 
+# ------------------------------------------------- graph definitions
+# A DESCRIPTION of what executor.py does, for the Graph Explorer. It runs
+# nothing and decides nothing. The five configurations share one engine;
+# the real order and transitions live in executor.py, not in
+# config.GRAPH_STEPS. tests/test_graph_definitions.py compares this
+# description with the engine, so update both together.
+GRAPH_DEFINITION_VERSION = "1"
+EXPLORER_GRAPHS = ("fast", "grounded", "reason", "grounded_reason", "safe")
+OUTCOMES = ("ACCEPTED", "RETURNED_UNVERIFIED", "HUMAN_REVIEW", "ERROR")
+
+_GRAPH_TEXT = {
+    "fast": "Simple question without handbook search. Small model and "
+            "local checks.",
+    "grounded": "Simple question that needs the handbook. Search, small "
+                "model and checks. It never moves to the large model.",
+    "reason": "Multi-step question without handbook search. Large model "
+              "with checks and retries.",
+    "grounded_reason": "Multi-step question that needs the handbook. "
+                       "Search, large model and checks.",
+    "safe": "High-risk request. Search, large model and checks. Anything "
+            "not accepted goes to a person.",
+}
+_NODE_TEXT = {       # id: (label, kind, source, what it does)
+    "route": ("Route", "input", "router.route_with_explanation, "
+              "router.risk_gate, router.compose",
+              "Keyword rules label the question. A separate rule-based "
+              "risk gate can override them."),
+    "retrieve": ("Search handbook", "retrieval", "executor.Execution."
+                 "retrieve, data_prep.HandbookRetriever",
+                 "Finds the closest handbook passages. Closeness does "
+                 "not mean they support an answer."),
+    "llm": ("Model answer", "model", "executor.Execution.answer and llm",
+            "Asks the model for an answer."),
+    "format": ("Format check", "check", "executor.check_format",
+               "Checks the shape of the reply, not whether it is true."),
+    "calc": ("Calculator check", "check", "executor.check_calc",
+             "Recomputes any tagged arithmetic. Not applicable when the "
+             "reply has no tags."),
+    "nli": ("Evidence check", "verification", "executor.check_nli",
+            "Would test whether the passages support the claim."),
+    "verify": ("Verifier", "verification",
+               "executor.Execution.verify, executor.check_verifier",
+               "Would have a model review the answer against the "
+               "passages."),
+    "triage": ("Any check failed?", "policy",
+               "executor.failure_key, executor.next_escalation",
+               "Takes the first failure and picks one step aimed at it, "
+               "or stops."),
+    "rewrite": ("Rewrite search", "model", "executor._drive",
+                "Asks the small model to reword the search."),
+    "decide": ("Decide", "policy",
+               "executor.lookup_reliability, executor.decide",
+               "Compares past reliability of this path with a fixed "
+               "bar."),
+    "gate": ("High-risk gate", "policy", "executor._enforce_high_risk",
+             "Allows ACCEPTED only with a real verifier pass. Everything "
+             "else goes to a person."),
+    "to_reason": ("Continues as Logic", "handoff", "executor._drive",
+                  "The request moves to the large model."),
+    "to_grounded": ("Continues as Anchor", "handoff", "executor._drive",
+                    "The request adds handbook search."),
+    "to_grounded_reason": ("Continues as Nexus", "handoff",
+                           "executor._drive",
+                           "The request adds handbook search."),
+    "ACCEPTED": ("ACCEPTED", "outcome", "executor.decide",
+                 "Passed every check with enough calibration evidence."),
+    "RETURNED_UNVERIFIED": ("RETURNED UNVERIFIED", "outcome",
+                            "executor._drive", "Shown, but not verified."),
+    "HUMAN_REVIEW": ("HUMAN REVIEW", "outcome",
+                     "executor._drive, executor._enforce_high_risk",
+                     "A person must check it."),
+    "ERROR": ("ERROR", "outcome", "executor._drive",
+              "A call or component was blocked or failed."),
+}
+
+
+class GraphNode(BaseModel):
+    id: str
+    label: str
+    kind: str
+    description: str
+    source: str
+    availability: str                  # active | needs_component | dormant
+    note: Optional[str]
+
+
+class GraphEdge(BaseModel):
+    id: str
+    source_node: str = Field(serialization_alias="from")
+    target_node: str = Field(serialization_alias="to")
+    condition: str
+    availability: str
+    action: Optional[str]              # escalation action, as in a trace
+    failures: list[str]                # failure keys that lead here
+
+
+class GraphDefinition(BaseModel):
+    id: str
+    name: str
+    description: str
+    entry: str
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+
+
+class GraphCatalogue(BaseModel):
+    version: str
+    mode: str
+    outcomes: list[str]
+    limits: dict
+    graphs: list[GraphDefinition]
+    limitations: list[str]
+
+
+def _definition(name: str, live: bool, search_ok: bool) -> GraphDefinition:
+    """One configuration, with availability for THIS server's wiring.
+    "needs_component" also covers anything that cannot be reached."""
+    searches = "retrieve" in config.GRAPH_STEPS[name]
+    large = "llm_large" in config.GRAPH_STEPS[name]
+    safe = name == "safe"
+    model_ok = not live or not large or (
+        config.MODELS["large"] in config.LIVE_DEMO_MODELS)
+    stop = "HUMAN_REVIEW" if safe else "RETURNED_UNVERIFIED"
+    broken = "HUMAN_REVIEW" if safe else "ERROR"   # the gate converts it
+    edges: list[GraphEdge] = []
+
+    def edge(a: str, b: str, condition: str, availability: str = "active",
+             action: Optional[str] = None, failures: tuple = ()) -> None:
+        edges.append(GraphEdge(
+            id=f"{name}-{len(edges) + 1}", source_node=a, target_node=b,
+            condition=condition, availability=availability, action=action,
+            failures=list(failures)))
+
+    need = "needs_component"
+    first = "retrieve" if searches else "llm"
+    edge("route", first, "risk rated high" if safe
+         else "low risk, and the labels select this configuration")
+    if searches:
+        edge("retrieve", "llm", "passages found",
+             "active" if search_ok else need)
+        edge("retrieve", broken, "search unavailable or failed")
+        edge("retrieve", stop, "the same request would repeat, or a limit "
+             "was reached")
+    edge("llm", "format", "a reply arrived", "active" if model_ok else need)
+    edge("llm", broken, "the call was blocked or failed")
+    edge("llm", stop, "a call, time or step limit was reached")
+    edge("format", "calc", "always")
+    last = "calc"
+    if searches:
+        edge("calc", "nli", "retrieval was used")
+        edge("calc", stop, "a time or step limit was reached before the "
+             "evidence check")
+        last = "nli"
+    edge(last, "triage", "after the checks")
+    if safe:
+        edge("nli", "verify", "no check failed", need)
+        edge("verify", "triage", "after the review", need)
+        edge("verify", broken, "the call was blocked or failed", need)
+
+    if large and searches and not safe:
+        edge("nli", "verify", "no check failed and a verifier was added "
+             "earlier", need)
+
+    if any(e.target_node == "verify" for e in edges):
+        edge("verify", stop, "a verifier, call or time limit was reached",
+             need)
+
+    # ---- retries and escalations (executor.next_escalation)
+    again = first
+    edge("triage", again, "format problem: ask again, strict format",
+         action="reask_strict_format",
+         failures=(("format_other", "format_not_found")
+                   if large else ("format_other",)))
+    edge("triage", again, "arithmetic failed: ask again with results",
+         action="reask_with_calculator_results", failures=("calculator",))
+    if searches:
+        edge("triage", again, "a claim is contradicted: quote the passage",
+             need, "reask_quoting_passage", ("nli_contradiction",))
+        rewrite = "rewrite_query_and_retrieve_more"
+        if large:
+            edge("triage", "rewrite", "a claim is not supported", need,
+                 rewrite, ("nli_unsupported",))
+        else:
+            edge("triage", "rewrite", "answer not found, or empty or "
+                 "refused", action=rewrite, failures=("format_not_found",))
+            edge("triage", "rewrite", "a claim is not supported", need,
+                 rewrite, ("nli_unsupported",))
+        edge("rewrite", "retrieve",
+             f"search again, top {config.ESCALATION_TOP_K}")
+        edge("rewrite", broken, "the call was blocked or failed")
+        edge("rewrite", stop, "a call, time or step limit was reached")
+    elif not large:
+        edge("triage", "to_reason", "answer not found, or empty or refused",
+             action="use_large_model", failures=("format_not_found",))
+        edge("triage", "to_grounded", "answer not found, and search is "
+             "relevant enough (no cut-off is set)",
+             "dormant" if config.RETRIEVAL_CUTOFF is None else "active",
+             "add_retrieval", ("format_not_found",))
+
+    # ---- stopping because of a failure
+    edge("triage", stop, "no step left for this failure, a limit, or the "
+         "same request would repeat")
+    if searches and not safe:
+        edge("triage", "HUMAN_REVIEW", "a contradiction stays unresolved",
+             need)
+        edge("triage", "HUMAN_REVIEW",
+             "the verifier fails or asks for a person", need)
+    if safe:
+        edge("triage", "HUMAN_REVIEW",
+             "the verifier fails or asks for a person", need)
+
+    # ---- no failure
+    passed = need if searches else "active"    # evidence check is missing
+    edge("triage", "decide", "no check failed", passed)
+    if safe:
+        edge("decide", "gate", "enough evidence, at or above "
+             f"{config.BARS['high']:.2f}", need)
+        edge("decide", "HUMAN_REVIEW",
+             "not enough evidence, or below the bar", need)
+        edge("gate", "ACCEPTED", "a real verifier passed", need)
+        edge("gate", "HUMAN_REVIEW", "otherwise", need)
+    else:
+        edge("decide", "ACCEPTED", "enough evidence, at or above "
+             f"{config.BARS['low']:.2f}", need)
+        edge("decide", stop, "not enough evidence or below the bar, and "
+             "nothing more to add")
+        if searches:
+            edge("decide", "verify", "add a verifier to the same answer",
+                 need, "add_verifier")
+            edge("verify", "triage", "after the review", need)
+            edge("verify", broken, "the call was blocked or failed", need)
+            if not large:
+                edge("verify", stop, "a verifier, call or time limit was "
+                     "reached", need)
+        else:
+            handoff = "to_grounded_reason" if large else "to_grounded"
+            edge("decide", handoff, "add search and the evidence check",
+                 need, "add_retrieval_and_nli")
+    if large:
+        edge("decide", again, "multi-step, below the bar and no arithmetic "
+             "tags: try a different method", need,
+             "different_method_attempt")
+        edge("decide", stop, "the two answers differ", need)
+
+    # ---- what is missing in this wiring
+    nodes_down = {
+        "nli": (need, "Not connected: no evidence model is loaded. The "
+                      "check is recorded as failed."),
+        "verify": (need, "Not available. Offline uses a fake verifier that "
+                         "reviews nothing; live mode has no approved "
+                         "verifier model."),
+    }
+    if not search_ok:
+        nodes_down["retrieve"] = (need, "Handbook search is unavailable.")
+    if not model_ok:
+        nodes_down["llm"] = (need, "Live mode: the large model is not "
+                                   "approved, so the call is blocked.")
+    notes = {
+        "llm": ("Live mode: needs a key and free quota." if live else
+                "Offline: the reply is scripted. No model is called."),
+        "decide": "No reliability records exist, so evidence is never "
+                  "enough.",
+    }
+
+    # Anything not reachable over active edges cannot happen today.
+    reach, todo = {"route"}, ["route"]
+    while todo:
+        here = todo.pop()
+        for item in edges:
+            if item.source_node == here and item.availability == "active" \
+                    and item.target_node not in reach:
+                reach.add(item.target_node)
+                todo.append(item.target_node)
+    for item in edges:
+        if item.availability == "active" and item.source_node not in reach:
+            item.availability = need
+
+    ids = ["route"]
+    for item in edges:
+        for node_id in (item.source_node, item.target_node):
+            if node_id not in ids:
+                ids.append(node_id)
+    nodes = []
+    for node_id in ids:
+        label, kind, source, description = _NODE_TEXT[node_id]
+        availability, note = nodes_down.get(
+            node_id, ("active", notes.get(node_id)))
+        if availability == "active" and node_id not in reach:
+            into = [e for e in edges if e.target_node == node_id]
+            availability = ("dormant" if all(
+                e.availability == "dormant" for e in into) else need)
+        if node_id == "llm":
+            label = f"Model answer ({'large' if large else 'small'})"
+        nodes.append(GraphNode(
+            id=node_id, label=label, kind=kind, description=description,
+            source=source, availability=availability, note=note))
+    return GraphDefinition(
+        id=name, name=config.display_name(name),
+        description=_GRAPH_TEXT[name], entry="route", nodes=nodes,
+        edges=edges)
+
+
+def graph_catalogue(live: bool = False,
+                    search_ok: bool = True) -> GraphCatalogue:
+    """Plain data for GET /api/graphs. Calls and loads nothing."""
+    limits = dict(config.PROFILES[config.DEFAULT_PROFILE],
+                  max_verifier_calls=config.MAX_VERIFIER_CALLS)
+    return GraphCatalogue(
+        version=GRAPH_DEFINITION_VERSION,
+        mode="live" if live else "offline",
+        outcomes=list(OUTCOMES), limits=limits,
+        graphs=[_definition(n, live, search_ok) for n in EXPLORER_GRAPHS],
+        limitations=[
+            "The evidence (NLI) check is not connected, so a request that "
+            "uses retrieval cannot pass it.",
+            "Offline replies are scripted and the offline verifier is "
+            "fake. It is not independent verification.",
+            "A high-risk request normally reaches human review before any "
+            "verifier could run.",
+            "No reliability data exists, so no answer can be ACCEPTED.",
+            "A vision configuration is defined but cannot be reached, so "
+            "it is not shown.",
+            "UNSUPPORTED_INPUT ends a request before any graph is chosen.",
+            "Format and calculator checks are not timed steps. A blocked "
+            "or failed model call may leave no step.",
+        ])
+
+
 def enable_live() -> None:
     """The one place live calls are switched on, for --live only."""
     from dotenv import load_dotenv
@@ -708,6 +1036,11 @@ def create_api(live: bool = False, retriever=None):
             "max_question_chars": MAX_QUESTION_CHARS,
             "busy": one_at_a_time.locked(),
         }
+
+    @api.get("/api/graphs", response_model=GraphCatalogue)
+    def graphs():                         # description only
+        return graph_catalogue(
+            live, not isinstance(search, UnavailableRetriever))
 
     # A plain "def": the Gemini backend refuses to run in an event loop.
     @api.post("/api/query", response_model=QueryResponse)
