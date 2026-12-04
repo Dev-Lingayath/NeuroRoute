@@ -1431,6 +1431,21 @@ def save_trace(trace: config.Trace, llm: Any) -> bool:
     return True
 
 
+def _count_attempts(trace: config.Trace, llm: Any) -> None:
+    """API attempts and retries of this request, from the client's log.
+    They include failures, which leave no step. Without a readable log the
+    keys stay absent: unknown is not zero."""
+    log = getattr(llm, "attempt_log", None)
+    if log is None:
+        return
+    try:
+        mine = [a for a in log() if a["request_id"] == trace.request_id]
+        retries = sum(a["kind"] == "retry" for a in mine)
+    except Exception:  # noqa: BLE001 - counting must not crash a request
+        return
+    trace.totals.update(attempts=len(mine), retries=retries)
+
+
 def _finish(trace: config.Trace, outcome: Outcome,
             execution: Optional[Execution], components: Components,
             started: float, mode: str) -> config.Trace:
@@ -1466,6 +1481,7 @@ def _finish(trace: config.Trace, outcome: Outcome,
         "escalations": len(trace.escalations),
         "shadow_usd": sum(s.shadow_usd for s in llm_steps),
         "ms": (time.perf_counter() - started) * 1000.0})
+    _count_attempts(trace, components.llm)       # before the one save
     trace.totals["trace_saved"] = save_trace(trace, components.llm)
     return trace
 
@@ -1668,3 +1684,70 @@ def run_calibration(query: config.Query, components: Components,
             outcome = Outcome(UNVERIFIED, "calibration_run", outcome.state)
     return (_finish(trace, outcome, execution, components, started,
                     "calibration"), stages)
+
+
+# ===================================================================
+# 15. Live demonstration mode (used by app.py --live only)
+# ===================================================================
+def start_live_session() -> None:
+    """Allow live calls in THIS process only. No file is changed."""
+    config.LIVE_CALLS_ENABLED = True
+    config.APPROVED_LIVE_MODELS = config.LIVE_DEMO_MODELS
+    config.DAILY_CALL_CAP = config.LIVE_DEMO_DAILY_CAP
+    config.THINKING_LEVEL = config.LIVE_DEMO_THINKING_LEVEL
+
+
+_BLOCKED = {
+    llm_client.LIVE_DISABLED: "Live calls are switched off.",
+    llm_client.MODEL_NOT_ALLOWED:
+        "This step needs a model that is not approved.",
+    llm_client.CAP_UNSET: "The daily call cap is not set.",
+    llm_client.CAP_REACHED: "The daily call cap is reached.",
+}
+_HTTP = {400: "Google rejected the request.",
+         401: "Google rejected the API key.",
+         403: "Google refused access.",
+         404: "The model was not found.",
+         429: "Rate limit or free quota reached."}
+
+
+def describe_llm_problem(exc: Exception) -> str:
+    """Fixed wording only. Error text is read, never shown."""
+    if isinstance(exc, llm_client.LLMBlockedError):
+        return _BLOCKED.get(exc.reason, "A safeguard blocked the call.")
+    if isinstance(exc, llm_client.LLMBudgetError):
+        return "Stopped by this request's time or call limit."
+    text = str(exc)
+    found = re.search(r"Gemini HTTP (\d{3})", text)
+    if found:
+        code = int(found.group(1))
+        other = ("Google had a server error." if code >= 500
+                 else "Gemini refused the request.")
+        return f"{_HTTP.get(code, other)} (HTTP {code})"
+    for mark, message in (
+            ("time limit", "Gemini did not reply in time."),
+            ("network error", "The network connection failed."),
+            ("GEMINI_API_KEY", "No API key was found in .env."),
+            ("not complete", "Gemini's reply was cut off or withheld."),
+            ("no text", "Gemini's reply was empty.")):
+        if mark in text:
+            return message
+    return "The model call failed."
+
+
+class LiveLLM:
+    """LLMClient plus a note of what went wrong, for the screen."""
+
+    def __init__(self, inner: Optional[LLM] = None):
+        self.inner = inner or llm_client.LLMClient()
+        self.problem: Optional[str] = None
+
+    def call(self, model_key: str, prompt: str, **kwargs):
+        try:
+            return self.inner.call(model_key, prompt, **kwargs)
+        except Exception as exc:
+            self.problem = describe_llm_problem(exc)
+            raise
+
+    def __getattr__(self, name: str):  # attempt_log, log_trace, provenance
+        return getattr(self.inner, name)

@@ -63,6 +63,12 @@ MODELS = {
     "verifier": CANDIDATE_MODEL_IDS["large"],  # separate prompt
 }
 
+# Used ONLY by "streamlit run app.py -- --live". The safe defaults
+# LIVE_CALLS_ENABLED, APPROVED_LIVE_MODELS and DAILY_CALL_CAP stay off.
+LIVE_DEMO_MODELS = frozenset({MODELS["small"]})   # no large model
+LIVE_DEMO_DAILY_CAP = 10          # all attempts today; AI Studio RPD: 500
+LIVE_DEMO_THINKING_LEVEL = "minimal"   # as in the successful live test
+
 # List prices in USD per 1 million tokens, used ONLY for "shadow cost"
 # (what the call would cost at list price). They are never a bill.
 # Spec section 9.1, checked 2026-12-02; re-check on the run date.
