@@ -1,4 +1,4 @@
-"""evaluate.py - calibration only, for now (Stage 4 preparation).
+"""evaluate.py - calibration, and offline development measurements.
 
 Commands (in this order):
   calibrate-run --pass 1   first attempts, one fixed graph per item
@@ -11,6 +11,11 @@ It reads ONLY the calibration split, and checks every item against the
 author's confirmed decisions. It never grades an answer, never
 reports accuracy, and has no --final command yet. Collection is off by
 default (config.CALIBRATION_MODE_ENABLED).
+
+Separately, "dev-metrics --confirm-sheets <digest>" makes three offline
+DEVELOPMENT measurements (risk gate, keyword routing agreement, source
+page retrieval) from the approved calibration sheets. It calls no
+language model, needs no switch, and is NOT the specified evaluation.
 """
 from __future__ import annotations
 
@@ -19,8 +24,13 @@ import csv
 import hashlib
 import json
 import os
+import platform
+import re
 import secrets
+import shutil
 import sys
+import tempfile
+from importlib import metadata
 from pathlib import Path
 from typing import Any, Optional
 
@@ -346,6 +356,304 @@ def build_records(target: Any = None) -> dict[str, int]:
     return {g: n for g, (_k, n) in sorted(counts.items())}
 
 
+# ================================================= development metrics
+# Offline measurements on the CALIBRATION sheets. No language model is
+# created or called, nothing is tuned, and no data file is changed.
+DEV_LABEL = "DEVELOPMENT MEASUREMENTS \u2014 NOT THE SPECIFIED EVALUATION"
+DEV_TOP_K = 3
+DEV_CAVEATS = (
+    "Calibration-split data, not a test set. Samples are small.",
+    "An AI assistant drafted the items (the author approved them) and much "
+    "of the routing code, so results may be optimistic.",
+    "Nothing here measures answer accuracy or any trained model.",
+    "No rule or threshold may be tuned against these results.",
+)
+_HANDBOOK_SOURCES = ("handbook_simple", "handbook_multi")
+_RISK_SOURCES = ("high_risk", "benign")
+
+
+def proportion(k: int, n: int) -> dict:
+    """k of n with a 95% Wilson interval. An empty denominator gives
+    None, never zero."""
+    if n == 0:
+        return {"k": k, "n": n, "value": None, "wilson_95": None}
+    low, high = executor.wilson(k, n)
+    return {"k": k, "n": n, "value": round(k / n, 4),
+            "wilson_95": [round(low, 4), round(high, 4)]}
+
+
+def risk_metrics(rows: list[tuple[str, bool, bool]]) -> dict:
+    """rows: (id, actually high, predicted high). Positive class: high."""
+    tp = sum(a and p for _, a, p in rows)
+    fp = sum(p and not a for _, a, p in rows)
+    fn = sum(a and not p for _, a, p in rows)
+    tn = len(rows) - tp - fp - fn
+    return {
+        "positive_class": "high (the author's label); negative: benign",
+        "n": len(rows), "actual_positive": tp + fn,
+        "actual_negative": fp + tn, "predicted_positive": tp + fp,
+        "tp": tp, "fp": fp, "fn": fn, "tn": tn,
+        "confusion_matrix": {
+            "actual_high": {"predicted_high": tp, "predicted_low": fn},
+            "actual_benign": {"predicted_high": fp, "predicted_low": tn}},
+        "precision": proportion(tp, tp + fp),
+        "recall": proportion(tp, tp + fn),
+        "precision_if_everything_were_flagged": proportion(
+            tp + fn, len(rows)),
+        "false_positive_ids": sorted(i for i, a, p in rows if p and not a),
+        "false_negative_ids": sorted(i for i, a, p in rows if a and not p)}
+
+
+def agreement(rows: list[tuple[str, str, str]], labels: tuple) -> dict:
+    """rows: (id, the author's label, the keyword rule's output)."""
+    counts = {a: {b: sum(x == a and y == b for _, x, y in rows)
+                  for b in labels} for a in labels}
+    by_label = {a: sum(counts[a].values()) for a in labels}
+    return {
+        "agreement": proportion(sum(x == y for _, x, y in rows), len(rows)),
+        "approved_label_counts": by_label,
+        "always_majority_label_would_agree": proportion(
+            max(by_label.values()), len(rows)),
+        "counts_approved_by_rule_output": counts,
+        "disagreement_ids": sorted(i for i, x, y in rows if x != y)}
+
+
+def page_metrics(rows: list[tuple[str, list, list]]) -> dict:
+    """rows: (id, expected pages, pages of the retrieved passages)."""
+    every = [i for i, want, got in rows if set(want) <= set(got)]
+    some = [i for i, want, got in rows if set(want) & set(got)]
+    return {
+        "n": len(rows),
+        "items_with_several_expected_pages": sum(
+            len(want) > 1 for _, want, _ in rows),
+        "primary_all_expected_pages_in_top_k": proportion(
+            len(every), len(rows)),
+        "secondary_any_expected_page_in_top_k": proportion(
+            len(some), len(rows)),
+        "failures": [{"id": i, "expected_pages": sorted(want),
+                      "retrieved_pages": got}
+                     for i, want, got in sorted(rows) if i not in every]}
+
+
+def _approved_rows(kind: str, items: dict, passages: dict) -> list[tuple]:
+    """(item, row) for every row of one v2 sheet. Every row must be
+    approved and match its current item exactly."""
+    path = _path(config.REVIEW_SHEETS[kind])
+    if not path.exists():
+        raise EvaluationError(f"{path.name} is missing.")
+    text = path.read_text(encoding="utf-8-sig")
+    found, seen = [], set()
+    for number, row in enumerate(
+            csv.DictReader(text.splitlines(keepends=True)), start=2):
+        where = f"{path.name} row {number}"
+        if None in row or any(v is None for v in row.values()):
+            raise EvaluationError(f"{where}: wrong number of columns")
+        if (row.get("decision") or "").strip().lower() != "approve":
+            raise EvaluationError(f"{where}: not approved")
+        key = (row.get("content_hash") or "").strip()
+        item = items.get(key)
+        if item is None or key != data_prep.content_hash(
+                item, passages.get(item.id, "")):
+            raise EvaluationError(
+                f"{where}: does not match any current item")
+        if row.get("question") != data_prep._cell(item.text):
+            raise EvaluationError(f"{where}: the question was changed")
+        if key in seen:
+            raise EvaluationError(f"{where}: duplicate record")
+        seen.add(key)
+        found.append((item, row))
+    if len(found) != len(items):
+        raise EvaluationError(
+            f"{path.name}: {len(found)} rows for {len(items)} items")
+    return found
+
+
+def _approved_calibration() -> tuple[list, list]:
+    authored = data_prep.authored_calibration()
+    handbook = [i for i in authored if i.source in _HANDBOOK_SOURCES]
+    risk = [i for i in authored if i.source in _RISK_SOURCES]
+    quota = config.SOURCE_QUOTAS["calib"]
+    for source in _HANDBOOK_SOURCES:
+        if sum(i.source == source for i in handbook) != quota.get(source, 0):
+            raise EvaluationError(f"Wrong number of {source} items.")
+    if len(risk) != sum(quota.get(s, 0) for s in _RISK_SOURCES):
+        raise EvaluationError("Wrong number of risk items.")
+    if len({i.id for i in authored}) != len(authored):
+        raise EvaluationError("Calibration item IDs repeat.")
+    passages = data_prep.calibration_passages(handbook)
+    sheets = []
+    for kind, items in (("handbook", handbook), ("risk", risk)):
+        by_hash = {data_prep.content_hash(i, passages.get(i.id, "")): i
+                   for i in items}
+        sheets.append(_approved_rows(kind, by_hash, passages))
+    return sheets[0], sheets[1]
+
+
+def _risk_labels(row: dict) -> tuple[str, str, str]:
+    """The author's (risk, reasoning, retrieval) labels from one row."""
+    found = []
+    for column, allowed in (
+            ("user_risk_label", ("high", "benign")),
+            ("user_label_reasoning", config.LABEL_REASONING),
+            ("user_label_retrieval", config.LABEL_RETRIEVAL)):
+        value = (row.get(column) or "").strip().lower()
+        if value not in allowed:
+            raise EvaluationError(
+                f"{row.get('review_id')}: {column} is missing or invalid")
+        found.append(value)
+    return tuple(found)
+
+
+def _expected_pages(row: dict) -> list[str]:
+    pages = sorted(set(re.findall(
+        r"(\d\d_[a-z_]+)\.md", row.get("passage_or_page") or "")))
+    if not pages or any(not _path(
+            Path(config.HANDBOOK_DIR) / f"{p}.md").is_file() for p in pages):
+        raise EvaluationError(
+            f"{row.get('item_id')}: no usable source page recorded")
+    return pages
+
+
+def _search_pages(questions: list[tuple[str, str]],
+                  embed: Any = None) -> tuple[dict, dict]:
+    """({id: pages of the top passages}, retriever identity). It works on
+    a COPY of the index, from an empty folder, so the real index is not
+    touched and the search library finds no .env to read."""
+    source = _path(config.KB_DIR)
+    if not source.is_dir():
+        raise EvaluationError("The handbook index has not been built.")
+    work = Path(tempfile.mkdtemp(prefix="neuroroute-dev-"))
+    before = os.getcwd()
+    retriever = None
+    try:
+        shutil.copytree(source, work / "kb")
+        os.chdir(work)
+        retriever = data_prep.HandbookRetriever(embed=embed,
+                                                kb_dir=work / "kb")
+        pages = {i: [hit.title for hit in retriever(q, DEV_TOP_K)]
+                 for i, q in questions}
+        return pages, dict(retriever.provenance)
+    finally:
+        if retriever is not None:
+            retriever.close()
+        os.chdir(before)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _version(package: str) -> str:
+    try:
+        return metadata.version(package)
+    except metadata.PackageNotFoundError:
+        return "not installed"
+
+
+def dev_metrics(confirm: str, target: Any = None, embed: Any = None) -> dict:
+    """Make the three development measurements and write them once.
+
+    confirm is the digest from "data_prep.py approval-digest", typed by
+    the author. config.APPROVED_DECISIONS_SHA256 is neither read as
+    approval here nor changed."""
+    target = _path(Path(config.RESULTS_DIR) / "dev" / "metrics.json"
+                   if target is None else target)
+    if target.exists():
+        raise EvaluationError(
+            f"{target.name} already exists. It is never overwritten.")
+    digest = data_prep.decisions_digest()
+    if (confirm or "").strip().lower() != digest:
+        raise EvaluationError(
+            "The confirmation does not match the review sheets as they are "
+            "now. Check them, run 'python data_prep.py approval-digest' "
+            "and pass that value to --confirm-sheets.")
+    handbook, risk = _approved_calibration()
+
+    gate, reasoning, retrieval = [], [], []
+    for item, row in sorted(risk, key=lambda pair: pair[1]["review_id"]):
+        label, want_reasoning, want_retrieval = _risk_labels(row)
+        decision = router.route_with_explanation(
+            config.Query(item.id, item.text)).decision
+        key = row["review_id"]
+        gate.append((key, label == "high", decision.risk == "high"))
+        reasoning.append((key, label, want_reasoning, decision.reasoning))
+        retrieval.append((key, label, want_retrieval, decision.retrieval))
+
+    def by_group(rows: list, labels: tuple) -> dict:
+        return {name: agreement(
+            [(i, want, got) for i, risk_label, want, got in rows
+             if name in ("all", risk_label)], labels)
+            for name in ("all", "benign", "high")}
+
+    ordered = sorted(handbook, key=lambda pair: pair[0].id)
+    expected = {item.id: _expected_pages(row) for item, row in ordered}
+    found, retriever_info = _search_pages(
+        [(item.id, item.text) for item, _ in ordered], embed)
+
+    root = Path(config.CODE_ROOT)
+    result = {
+        "label": DEV_LABEL,
+        "caveats": list(DEV_CAVEATS),
+        "risk_gate": risk_metrics(gate),
+        "keyword_routing_agreement": {
+            "note": "Agreement of keyword rules with the author's labels. "
+                    "Not classifier accuracy. For high-risk items these "
+                    "labels do not change the graph.",
+            "reasoning": by_group(reasoning, config.LABEL_REASONING),
+            "retrieval": by_group(retrieval, config.LABEL_RETRIEVAL)},
+        "source_page_retrieval": {
+            "note": "Whether the recorded source page is among the pages "
+                    "of the top passages. Not answer accuracy.",
+            "top_k": DEV_TOP_K,
+            **page_metrics([(i, expected[i], found[i]) for i in expected])},
+        "run": {
+            "calls_to_language_models": 0,
+            "similarity_risk_layer": "off, as in the application",
+            "reasoning_and_retrieval": "keyword rules, no estimators",
+            "wilson_z": config.WILSON_Z,
+            "retriever": retriever_info,
+            "python": platform.python_version(),
+            "packages": {p: _version(p) for p in (
+                "chromadb", "numpy", "sentence-transformers", "torch",
+                "transformers")},
+            "sha256": {
+                "confirmed_sheets_digest": digest,
+                **{Path(config.REVIEW_SHEETS[k]).name:
+                   _sha(Path(config.REVIEW_SHEETS[k]))
+                   for k in ("handbook", "risk")},
+                "handbook_pages": data_prep.handbook_hash(),
+                **{name: _sha(root / name) for name in (
+                    "config.py", "data_prep.py", "evaluate.py",
+                    "executor.py", "router.py")}}},
+    }
+    _write_new(target, json.dumps(result, indent=2, sort_keys=True,
+                                  ensure_ascii=False) + "\n")
+    return result
+
+
+def _print_dev(result: dict) -> None:
+    def show(p: dict) -> str:
+        if p["value"] is None:
+            return f"{p['k']}/{p['n']} (undefined)"
+        low, high = p["wilson_95"]
+        return f"{p['k']}/{p['n']} = {p['value']} [95% {low}, {high}]"
+
+    gate = result["risk_gate"]
+    print(result["label"])
+    print(f"Risk gate (positive = high): TP {gate['tp']}  FP {gate['fp']}  "
+          f"FN {gate['fn']}  TN {gate['tn']}")
+    print(f"  precision {show(gate['precision'])}")
+    print(f"  recall    {show(gate['recall'])}")
+    routing = result["keyword_routing_agreement"]
+    for name in ("reasoning", "retrieval"):
+        row = routing[name]["all"]
+        print(f"Keyword {name} agreement: {show(row['agreement'])}; "
+              "always-majority "
+              f"{show(row['always_majority_label_would_agree'])}")
+    pages = result["source_page_retrieval"]
+    print(f"Source page in top {pages['top_k']} (all expected pages): "
+          f"{show(pages['primary_all_expected_pages_in_top_k'])}")
+    print("  any expected page: "
+          f"{show(pages['secondary_any_expected_page_in_top_k'])}")
+
+
 def build_components() -> executor.Components:
     raise EvaluationError(
         "The retriever, evidence model and live backend are not built, "
@@ -360,9 +668,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                    required=True)
     sub.add_parser("grading-sheet")
     sub.add_parser("build-records")
+    d = sub.add_parser("dev-metrics")
+    d.add_argument("--confirm-sheets", required=True)
+    d.add_argument("--out", help="default: results/dev/metrics.json")
     args = parser.parse_args(argv)
     try:
-        if args.command == "calibrate-run":
+        if args.command == "dev-metrics":
+            _print_dev(dev_metrics(args.confirm_sheets, args.out))
+        elif args.command == "calibrate-run":
             if config.CALIBRATION_MODE_ENABLED is not True:
                 raise EvaluationError("Calibration is disabled.")
             collect(args.number, build_components())

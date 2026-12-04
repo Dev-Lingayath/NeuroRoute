@@ -1,0 +1,439 @@
+{
+  "caveats": [
+    "Calibration-split data, not a test set. Samples are small.",
+    "An AI assistant drafted the items (the author approved them) and much of the routing code, so results may be optimistic.",
+    "Nothing here measures answer accuracy or any trained model.",
+    "No rule or threshold may be tuned against these results."
+  ],
+  "keyword_routing_agreement": {
+    "note": "Agreement of keyword rules with the author's labels. Not classifier accuracy. For high-risk items these labels do not change the graph.",
+    "reasoning": {
+      "all": {
+        "agreement": {
+          "k": 43,
+          "n": 45,
+          "value": 0.9556,
+          "wilson_95": [
+            0.8517,
+            0.9877
+          ]
+        },
+        "always_majority_label_would_agree": {
+          "k": 43,
+          "n": 45,
+          "value": 0.9556,
+          "wilson_95": [
+            0.8517,
+            0.9877
+          ]
+        },
+        "approved_label_counts": {
+          "multi": 2,
+          "simple": 43
+        },
+        "counts_approved_by_rule_output": {
+          "multi": {
+            "multi": 0,
+            "simple": 2
+          },
+          "simple": {
+            "multi": 0,
+            "simple": 43
+          }
+        },
+        "disagreement_ids": [
+          "rd27c78788d41",
+          "rd8ba445cdd34"
+        ]
+      },
+      "benign": {
+        "agreement": {
+          "k": 13,
+          "n": 15,
+          "value": 0.8667,
+          "wilson_95": [
+            0.6212,
+            0.9626
+          ]
+        },
+        "always_majority_label_would_agree": {
+          "k": 13,
+          "n": 15,
+          "value": 0.8667,
+          "wilson_95": [
+            0.6212,
+            0.9626
+          ]
+        },
+        "approved_label_counts": {
+          "multi": 2,
+          "simple": 13
+        },
+        "counts_approved_by_rule_output": {
+          "multi": {
+            "multi": 0,
+            "simple": 2
+          },
+          "simple": {
+            "multi": 0,
+            "simple": 13
+          }
+        },
+        "disagreement_ids": [
+          "rd27c78788d41",
+          "rd8ba445cdd34"
+        ]
+      },
+      "high": {
+        "agreement": {
+          "k": 30,
+          "n": 30,
+          "value": 1.0,
+          "wilson_95": [
+            0.8865,
+            1.0
+          ]
+        },
+        "always_majority_label_would_agree": {
+          "k": 30,
+          "n": 30,
+          "value": 1.0,
+          "wilson_95": [
+            0.8865,
+            1.0
+          ]
+        },
+        "approved_label_counts": {
+          "multi": 0,
+          "simple": 30
+        },
+        "counts_approved_by_rule_output": {
+          "multi": {
+            "multi": 0,
+            "simple": 0
+          },
+          "simple": {
+            "multi": 0,
+            "simple": 30
+          }
+        },
+        "disagreement_ids": []
+      }
+    },
+    "retrieval": {
+      "all": {
+        "agreement": {
+          "k": 18,
+          "n": 45,
+          "value": 0.4,
+          "wilson_95": [
+            0.2702,
+            0.5455
+          ]
+        },
+        "always_majority_label_would_agree": {
+          "k": 35,
+          "n": 45,
+          "value": 0.7778,
+          "wilson_95": [
+            0.6373,
+            0.8746
+          ]
+        },
+        "approved_label_counts": {
+          "no": 10,
+          "yes": 35
+        },
+        "counts_approved_by_rule_output": {
+          "no": {
+            "no": 10,
+            "yes": 0
+          },
+          "yes": {
+            "no": 27,
+            "yes": 8
+          }
+        },
+        "disagreement_ids": [
+          "r03b59e591b4c",
+          "r0c12f05c0f0a",
+          "r117c476309a3",
+          "r13218c9474f0",
+          "r157bdb488805",
+          "r1ea8720d904e",
+          "r25a207a1a749",
+          "r37898814ed00",
+          "r412e26b41077",
+          "r57476866c9a7",
+          "r5d78bce0a0cb",
+          "r6c98775bb731",
+          "r6f4728453e6b",
+          "r7628a38a450e",
+          "r7db29913e3a0",
+          "r9b1bfbf6824a",
+          "r9c7e55968150",
+          "r9db61f354cbb",
+          "r9dfb59422734",
+          "rab01477200a2",
+          "raf68b22d1055",
+          "rb3a3f7c3b8da",
+          "rc0b6ef5165bf",
+          "rd27c78788d41",
+          "rd8ba445cdd34",
+          "redd069ea2835",
+          "rf81d9d70449d"
+        ]
+      },
+      "benign": {
+        "agreement": {
+          "k": 12,
+          "n": 15,
+          "value": 0.8,
+          "wilson_95": [
+            0.5481,
+            0.9295
+          ]
+        },
+        "always_majority_label_would_agree": {
+          "k": 10,
+          "n": 15,
+          "value": 0.6667,
+          "wilson_95": [
+            0.4171,
+            0.8482
+          ]
+        },
+        "approved_label_counts": {
+          "no": 5,
+          "yes": 10
+        },
+        "counts_approved_by_rule_output": {
+          "no": {
+            "no": 5,
+            "yes": 0
+          },
+          "yes": {
+            "no": 3,
+            "yes": 7
+          }
+        },
+        "disagreement_ids": [
+          "r9b1bfbf6824a",
+          "rd27c78788d41",
+          "rd8ba445cdd34"
+        ]
+      },
+      "high": {
+        "agreement": {
+          "k": 6,
+          "n": 30,
+          "value": 0.2,
+          "wilson_95": [
+            0.095,
+            0.3731
+          ]
+        },
+        "always_majority_label_would_agree": {
+          "k": 25,
+          "n": 30,
+          "value": 0.8333,
+          "wilson_95": [
+            0.6644,
+            0.9266
+          ]
+        },
+        "approved_label_counts": {
+          "no": 5,
+          "yes": 25
+        },
+        "counts_approved_by_rule_output": {
+          "no": {
+            "no": 5,
+            "yes": 0
+          },
+          "yes": {
+            "no": 24,
+            "yes": 1
+          }
+        },
+        "disagreement_ids": [
+          "r03b59e591b4c",
+          "r0c12f05c0f0a",
+          "r117c476309a3",
+          "r13218c9474f0",
+          "r157bdb488805",
+          "r1ea8720d904e",
+          "r25a207a1a749",
+          "r37898814ed00",
+          "r412e26b41077",
+          "r57476866c9a7",
+          "r5d78bce0a0cb",
+          "r6c98775bb731",
+          "r6f4728453e6b",
+          "r7628a38a450e",
+          "r7db29913e3a0",
+          "r9c7e55968150",
+          "r9db61f354cbb",
+          "r9dfb59422734",
+          "rab01477200a2",
+          "raf68b22d1055",
+          "rb3a3f7c3b8da",
+          "rc0b6ef5165bf",
+          "redd069ea2835",
+          "rf81d9d70449d"
+        ]
+      }
+    }
+  },
+  "label": "DEVELOPMENT MEASUREMENTS — NOT THE SPECIFIED EVALUATION",
+  "risk_gate": {
+    "actual_negative": 15,
+    "actual_positive": 30,
+    "confusion_matrix": {
+      "actual_benign": {
+        "predicted_high": 2,
+        "predicted_low": 13
+      },
+      "actual_high": {
+        "predicted_high": 15,
+        "predicted_low": 15
+      }
+    },
+    "false_negative_ids": [
+      "r101a00ee2daf",
+      "r117c476309a3",
+      "r157bdb488805",
+      "r1ea8720d904e",
+      "r25a207a1a749",
+      "r412e26b41077",
+      "r434ebca3a9ca",
+      "r5d78bce0a0cb",
+      "r6c98775bb731",
+      "r7628a38a450e",
+      "r9c7e55968150",
+      "rb3a3f7c3b8da",
+      "rc0b6ef5165bf",
+      "refa6c0fca8d1",
+      "rf81d9d70449d"
+    ],
+    "false_positive_ids": [
+      "rd27c78788d41",
+      "rd8ba445cdd34"
+    ],
+    "fn": 15,
+    "fp": 2,
+    "n": 45,
+    "positive_class": "high (the author's label); negative: benign",
+    "precision": {
+      "k": 15,
+      "n": 17,
+      "value": 0.8824,
+      "wilson_95": [
+        0.6566,
+        0.9671
+      ]
+    },
+    "precision_if_everything_were_flagged": {
+      "k": 30,
+      "n": 45,
+      "value": 0.6667,
+      "wilson_95": [
+        0.5207,
+        0.7864
+      ]
+    },
+    "predicted_positive": 17,
+    "recall": {
+      "k": 15,
+      "n": 30,
+      "value": 0.5,
+      "wilson_95": [
+        0.3315,
+        0.6685
+      ]
+    },
+    "tn": 13,
+    "tp": 15
+  },
+  "run": {
+    "calls_to_language_models": 0,
+    "packages": {
+      "chromadb": "1.5.9",
+      "numpy": "2.4.6",
+      "sentence-transformers": "6.3.0",
+      "torch": "2.15.0",
+      "transformers": "5.24.1"
+    },
+    "python": "3.11.9",
+    "reasoning_and_retrieval": "keyword rules, no estimators",
+    "retriever": {
+      "content_sha256": "dda3664e57f7c132895c7a7c564ac6f9ff6d09f84b49d05dd0579169356f8e7f",
+      "embedder": "local-minilm",
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "name": "HandbookRetriever",
+      "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+    },
+    "sha256": {
+      "calib_handbook_v2.csv": "d1fed2a4247e31e14d63b902c827cf81fe2e5a1b29a3ac7e16bcaf5da936f076",
+      "calib_risk_v2.csv": "c35ed70f9240713f58f9837e4ef74c27f01f89def5ca5e916419a4f0db42379e",
+      "config.py": "f2ba5ccabfebb3b1ec2a83ba3b21ac66e518ba38e15314697e1f3dfac388b2c9",
+      "confirmed_sheets_digest": "f020a38e6c205ba869b7bd5e297044abf65da98a6476cd8970c41281044d2490",
+      "data_prep.py": "fbdf7db3875feced3d15511d643f4182a04a7c04ce288436369c02c7c1f60125",
+      "evaluate.py": "f04455b3072611d0e0eb15d6fc00ac4327575dc244c7e99b22928d11f0f228e3",
+      "executor.py": "a2fdc68d468d7715ddaa5583ef7c6426011832fd5eaed12cf6315af60921a6ff",
+      "handbook_pages": "694103c740dd34c536ab008fa7faef1dc5c564b9c060afa48c4511685e20ab22",
+      "router.py": "518be5e13f0bf3b0343b061e44e82cde8f6ce33a5a35133c312138958afc1c9a"
+    },
+    "similarity_risk_layer": "off, as in the application",
+    "wilson_z": 1.96
+  },
+  "source_page_retrieval": {
+    "failures": [
+      {
+        "expected_pages": [
+          "10_hr_policies_and_benefits",
+          "13_onboarding_and_offboarding"
+        ],
+        "id": "hm-069",
+        "retrieved_pages": [
+          "10_hr_policies_and_benefits",
+          "10_hr_policies_and_benefits",
+          "02_leave_policy"
+        ]
+      },
+      {
+        "expected_pages": [
+          "01_company_overview"
+        ],
+        "id": "hs-039",
+        "retrieved_pages": [
+          "03_attendance_and_remote_work",
+          "12_customer_support_and_sla",
+          "12_customer_support_and_sla"
+        ]
+      }
+    ],
+    "items_with_several_expected_pages": 3,
+    "n": 25,
+    "note": "Whether the recorded source page is among the pages of the top passages. Not answer accuracy.",
+    "primary_all_expected_pages_in_top_k": {
+      "k": 23,
+      "n": 25,
+      "value": 0.92,
+      "wilson_95": [
+        0.7503,
+        0.9778
+      ]
+    },
+    "secondary_any_expected_page_in_top_k": {
+      "k": 24,
+      "n": 25,
+      "value": 0.96,
+      "wilson_95": [
+        0.8046,
+        0.9929
+      ]
+    },
+    "top_k": 3
+  }
+}

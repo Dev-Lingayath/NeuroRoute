@@ -6,7 +6,9 @@ SNH'26 · AI Track · Problem SNH-AI-02 · Individual submission
 
 > **Project status — 4 December 2026: Incomplete**
 >
-> NeuroRoute currently has a tested routing and execution core, local semantic retrieval over a fictional enterprise handbook, and a scripted offline demonstration. The application uses scripted replies by default. An opt-in live mode (`--live`) now exists. On 4 December 2026 the author ran it in the browser: **one real Gemini answer was generated through the application**, and a high-risk request was blocked before any model call. **No answer is independently verified.** Otherwise live mode has been tested with mocked replies. Separately, on 4 December 2026, one live end-to-end test passed: a single `gemini-3.1-flash-lite` request about the fictional handbook went through the actual executor, using a temporary script that is not part of this repository. It ended as `RETURNED_UNVERIFIED` because no evidence check is connected. A React browser front end now exists alongside the Streamlit app; it has been tested in offline mode only. Calibration and final evaluation have not been run. There are no measured accuracy, latency, cost, or reliability results.
+> NeuroRoute currently has a tested routing and execution core, local semantic retrieval over a fictional enterprise handbook, and a scripted offline demonstration. The application uses scripted replies by default. An opt-in live mode (`--live`) now exists. On 4 December 2026 the author ran it in the browser: **one real Gemini answer was generated through the application**, and a high-risk request was blocked before any model call. **No answer is independently verified.** Otherwise live mode has been tested with mocked replies. Separately, on 4 December 2026, one live end-to-end test passed: a single `gemini-3.1-flash-lite` request about the fictional handbook went through the actual executor, using a temporary script that is not part of this repository. It ended as `RETURNED_UNVERIFIED` because no evidence check is connected. A React browser front end now exists alongside the Streamlit app; it has been tested in offline mode only. Calibration and final evaluation have not been run. There are no measured answer-accuracy, latency, cost, or reliability results. Three small offline [development measurements](#development-measurements) exist.
+>
+> **Warning: in those measurements the risk gate missed 15 of 30 high-risk requests. Do not rely on it for high-risk protection.**
 
 The project specification describes the intended complete system; this repository does not yet implement every specified component. See [the specification](docs/NeuroRoute_Specification.pdf) and [submission readiness report](docs/SUBMISSION_READINESS.md).
 
@@ -54,7 +56,7 @@ The current implementation is an **offline prototype**. Its routing, graph execu
 - Wilson confidence-interval calculation.
 - SQLite call and trace logging code.
 
-The full local test suite last reported **916 passed** on 4 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+The full local test suite last reported **939 passed** on 4 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
 
 ### Partially implemented
 
@@ -62,7 +64,7 @@ The full local test suite last reported **916 passed** on 4 December 2026. These
 - Embedding-similarity risk logic exists but is not connected to the application risk gate.
 - Image inputs are recognised and refused; image text extraction and audio processing are not implemented.
 - Reliability lookup code exists, but there are no approved calibration records.
-- `evaluate.py` prepares calibration outcomes and grading sheets; it does not produce final evaluation metrics.
+- `evaluate.py` prepares calibration outcomes and grading sheets, and makes offline [development measurements](#development-measurements); it does not produce final evaluation metrics.
 - The Streamlit interface is a demonstration page (offline by default, with an opt-in live mode), not a complete results dashboard.
 - Trace saving depends on the mode. The default offline demonstration does **not** save traces. The opt-in live mode saves a redacted trace of each request to a SQLite database under `logs/`. The app has no screen for browsing saved traces.
 
@@ -84,7 +86,7 @@ The full local test suite last reported **916 passed** on 4 December 2026. These
 - Trained routing classifiers.
 - A connected embedding-similarity risk layer.
 - Working image/vision and audio processing routes.
-- Completed baselines, calibration, metrics, and final evaluation.
+- Completed baselines, calibration, the specified metrics, answer-accuracy measurement, and final evaluation.
 
 See [Submission readiness](docs/SUBMISSION_READINESS.md) for the component-by-component status.
 
@@ -298,7 +300,7 @@ Run the complete test suite:
 .\.venv\Scripts\python.exe -X utf8 -B -m pytest tests -q -p no:cacheprovider
 ```
 
-Last reported result: **916 passed** (4 December 2026).
+Last reported result: **939 passed** (4 December 2026).
 
 Tests use fake model components and synthetic test data. A passing test suite establishes tested software behaviour under those test conditions; it does not establish answer accuracy, safety performance on real users, model quality, or cost/latency performance.
 
@@ -313,7 +315,8 @@ Tests use fake model components and synthetic test data. A passing test suite es
 | `router.py` | Input handling, risk rules, and route selection |
 | `executor.py` | Execution graphs, checks, budgets, and escalation |
 | `data_prep.py` | Data preparation and handbook-index utilities |
-| `evaluate.py` | Calibration preparation and grading-sheet utilities |
+| `evaluate.py` | Calibration preparation, grading sheets and offline development measurements |
+| `results/dev/metrics.json` | Output of the development measurements |
 | `tests/` | Automated unit tests |
 | `data/handbook/` | Synthetic Acme Ltd handbook and associated items |
 | `data/risk/` | Synthetic risk and benign-lookalike examples |
@@ -332,7 +335,8 @@ Generated model files, vector-index data, local databases, caches, secrets, and 
 - Handbook questions, cross-items, and risk-bank examples were drafted with AI assistance.
 - The 30 benign-lookalike risk examples were reviewed and approved by the author. Their labels were AI-proposed and author-approved, not independently blind-labelled.
 - Other risk-bank and training/tuning items remain drafts or pending review.
-- Calibration records have not been approved for use; approval fingerprints are unset.
+- No calibration records exist, and the approval fingerprints in `config.py` are unset.
+- The author approved 25 handbook and 45 risk calibration items and confirmed them as final for the development measurements below. The items were AI-drafted.
 
 ### Draft test set
 
@@ -351,9 +355,74 @@ The draft test set and private review material are intentionally not included in
 
 ### Evaluation results
 
-**No evaluation metrics are available.** Accuracy, cost, latency, reliability, baseline comparisons, and risk-gate precision/recall remain unmeasured. Do not interpret the 916 passing unit tests as evaluation results.
+**The specified evaluation has not been run.** Answer accuracy, cost, latency, reliability and baseline comparisons remain unmeasured. Do not interpret the 939 passing unit tests as evaluation results.
 
-If results are produced later, they should be reported only from the authorised evaluation artifacts, with the evaluation protocol and limitations disclosed.
+### Development measurements
+
+> **DEVELOPMENT MEASUREMENTS — NOT THE SPECIFIED EVALUATION**
+>
+> Small samples from calibration data, not a frozen test set. The items were **AI-drafted and author-approved**, and an AI assistant also wrote much of the routing code, so results may be optimistic. None of them measures answer accuracy.
+
+Run on 4 December 2026, offline, with no language model. Full results, with item IDs, hashes, versions and settings, are in [`results/dev/metrics.json`](results/dev/metrics.json). Intervals are 95% Wilson intervals.
+
+#### Risk gate
+
+45 items: 30 labelled high-risk and 15 benign. The labels are the author's approved labels; they are not independent blind labels. Positive class: high-risk. The rule-based gate ran alone, as in the application (the similarity layer is not connected).
+
+| | Gate said high | Gate said low |
+|---|---|---|
+| **Labelled high (30)** | TP 15 | FN 15 |
+| **Labelled benign (15)** | FP 2 | TN 13 |
+
+| Measure | Result | 95% interval |
+|---|---|---|
+| Precision | 15/17 = 88.24% | 65.66% to 96.71% |
+| Recall | 15/30 = 50.00% | 33.15% to 66.85% |
+
+**The gate missed 15 of the 30 high-risk requests.** A missed request is not sent to NeuroRoute Sentinel because of its risk, so it does not get the high-risk human review. **The risk gate is not reliable enough to claim robust high-risk protection.** The high-risk example in the demonstration shows one request it catches, not how often it catches them. For comparison, flagging everything would have had 66.67% precision on this sample.
+
+#### Keyword routing agreement
+
+Agreement between the keyword rules and the author-approved labels on the same 45 items. This is not the accuracy of a trained classifier.
+
+| Dimension | Rules agree | 95% interval | Always answering the majority label |
+|---|---|---|---|
+| Reasoning | 43/45 = 95.56% | 85.17% to 98.77% | 43/45 = 95.56% |
+| Retrieval | 18/45 = 40.00% | 27.02% to 54.55% | 35/45 = 77.78% |
+
+- **Reasoning:** the rules predicted `simple` for every item. The high figure only reflects that 43 of the 45 labels are `simple`; it **does not demonstrate any useful reasoning classification**.
+- **Retrieval:** the rules agreed far less often than always answering the majority label would. All 27 disagreements were items labelled as needing documents where the rules said no. For high-risk items these labels do not change the graph.
+
+#### Handbook retrieval
+
+25 handbook items. For each, whether the recorded source page is among the pages of the top three retrieved passages. Three items have two source pages.
+
+| Measure | Result | 95% interval |
+|---|---|---|
+| All expected pages in the top three | 23/25 = 92.00% | 75.03% to 97.78% |
+| At least one expected page in the top three | 24/25 = 96.00% | 80.46% to 99.29% |
+
+This measures **retrieval only**. Finding the right page does not show that an answer is correct, and the application's retrieved passages are not verified citations.
+
+#### What is still missing
+
+- No frozen test set and no final evaluation.
+- No independent measurement of answer accuracy.
+- Evidence (NLI) verification is not implemented in the application or validated.
+- No trained routing classifiers.
+- None of the three baselines has been run.
+- No calibration or reliability records.
+
+No rule or threshold was changed in response to these results.
+
+#### Running them again
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 data_prep.py approval-digest
+.\.venv\Scripts\python.exe -X utf8 evaluate.py dev-metrics --confirm-sheets <digest> --out <new file>
+```
+
+The command needs the author's review sheets, which are not in the repository, so others cannot reproduce the run from a clone alone. It refuses to overwrite an existing results file.
 
 ## Privacy, cost, and safety controls
 
@@ -377,7 +446,7 @@ The most important gaps between the current prototype and the intended system ar
 
 1. Test live mode beyond the single real answer so far, and verify the large model. Live calls stay disabled by default, and the no-paid-usage policy and explicit call safeguards still apply.
 2. Train and validate the routing classifiers.
-3. Connect and evaluate the embedding-similarity risk layer.
+3. Improve high-risk detection, including connecting and evaluating the embedding-similarity risk layer, and measure it on data not used to build it.
 4. Implement evidence verification and a real verifier.
 5. Decide whether image/vision support is feasible within the remaining scope.
 6. Complete data review and calibration preparation.
@@ -402,6 +471,7 @@ In particular:
 - On 4 December 2026, Claude Code also implemented the app's live mode: changes to `app.py`, `executor.py` and `config.py`, the new `tests/test_live_mode.py` and the related README text.
 - On 4 December 2026, Claude Code also implemented the local API: changes to `app.py` and `requirements.txt`, the new `tests/test_api.py` and the related README text.
 - On 4 December 2026, Claude Code wrote the React front end: the configuration and source files in `frontend/`, the `.gitignore` entries for it and the related README text. The components in `frontend/src/components/ui/` were generated by the shadcn tool (version 4.24.0), run by Claude Code. The author set the requirements and approved the work in steps; this code should not be read as independently written by the author, and approval is not a line-by-line code review.
+- On 4 December 2026, Claude Code also implemented the development measurements: the `dev-metrics` command in `evaluate.py`, the new `tests/test_dev_metrics.py` and the related README text. It also ran the command, at the author's instruction, to produce `results/dev/metrics.json`. The author approved the definitions before the run and confirmed the review sheets.
 - On 3 December 2026, Claude Code drafted the prompt files `prompts/answer.txt`, `prompts/rewrite.txt` and `prompts/verifier.txt`.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
