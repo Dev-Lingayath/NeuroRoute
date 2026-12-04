@@ -21,6 +21,7 @@ datasets==5.2.0
 dill==0.4.1
 distro==1.9.0
 durationpy==0.12
+fastapi==0.165.1
 filelock==4.3.2
 flatbuffers==25.12.19
 frozenlist==1.8.0

@@ -2,6 +2,8 @@
 
 Run:       streamlit run app.py              (offline, the default)
 Live mode: streamlit run app.py -- --live    (real Gemini calls)
+Local API: python app.py --api [--live]      (127.0.0.1:8000, for the
+           browser front end; same two modes, fixed at startup)
 
 Live mode loads the API key from .env, uses the LIVE_DEMO settings in
 config.py (small model only, daily cap) and sends the question and the
@@ -32,8 +34,11 @@ This file shows what the system does; it measures nothing.
 from __future__ import annotations
 
 import sys
+import threading
 from dataclasses import dataclass
 from typing import Optional
+
+from pydantic import BaseModel, ConfigDict, Field
 
 import config
 import data_prep
@@ -289,11 +294,7 @@ def main() -> None:
 
     live = "--live" in sys.argv[1:]
     if live:
-        from dotenv import load_dotenv
-        # override: a stale key left in the window must not win
-        load_dotenv(config.PROJECT_ROOT / ".env", override=True,
-                    encoding="utf-8-sig")
-        executor.start_live_session()
+        enable_live()
 
     st.set_page_config(page_title="NeuroRoute demo", layout="wide",
                        page_icon=":material/alt_route:")
@@ -454,5 +455,292 @@ def show_result(st, trace: config.Trace, passages: list,
                     st.text(passage.text)
 
 
+# -------------------------------------------------------- local API
+# For the browser front end. It only passes requests to run_demo() or
+# run_live() and describes the result. It decides nothing about routing
+# or safety, it listens on this computer only, and the mode is fixed
+# when the server starts.
+API_HOST, API_PORT = "127.0.0.1", 8000
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+MAX_QUESTION_CHARS = 2000
+MAX_BODY_BYTES = 16_384
+
+API_ERRORS = {
+    400: ("bad_request", "The request was not accepted."),
+    403: ("wrong_origin", "Requests from other web pages are refused."),
+    404: ("not_found", "There is nothing at this address."),
+    405: ("method_not_allowed", "That method is not allowed here."),
+    409: ("busy", "Another request is running. Try again when it ends."),
+    413: ("too_large", "The request is too large."),
+    415: ("not_json", "Send JSON."),
+    422: ("invalid_input", "Send a question of 1 to "
+          f"{MAX_QUESTION_CHARS} characters, and only known fields."),
+    500: ("internal_error", "The server could not complete the request."),
+}
+
+
+class QueryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
+    scenario_id: Optional[str] = Field(default=None, max_length=100)
+
+
+class AnswerOut(BaseModel):
+    text: str
+    label: str
+    source: str                          # scripted | new | cache
+    earlier: bool                        # kept after a later failure
+    failed_checks: list[str]
+    requested_model: Optional[str]
+    served_model: Optional[str]
+
+
+class GraphOut(BaseModel):
+    id: str
+    name: str
+    final_id: str
+    final_name: str
+
+
+class UsageOut(BaseModel):
+    new_replies: Optional[int]           # None: not recorded, not zero
+    cache_hits: Optional[int]
+    attempts: Optional[int]
+    retries: Optional[int]
+    query_rewrites: int
+
+
+class QueryResponse(BaseModel):
+    request_id: str
+    mode: str                            # offline | live
+    status: str
+    status_meaning: str
+    reason: Optional[str]
+    stopped_early: bool
+    problem: Optional[str]
+    high_risk_outcome: Optional[str]
+    warnings: list[str]
+    graph: Optional[GraphOut]
+    route: Optional[dict]
+    answer: Optional[AnswerOut]
+    statement: Optional[str]
+    checks: list[dict]
+    escalations: list[dict]
+    steps: list[dict]
+    usage: Optional[UsageOut]            # None offline: nothing is called
+    passages: list[dict]                 # retrieved, NOT verified
+    reliability_text: Optional[str]
+    trace_saved: bool
+
+
+def build_response(trace: config.Trace, passages: list, live: bool,
+                   problem: Optional[str] = None) -> QueryResponse:
+    """Describe one finished request. Reads the trace; changes nothing."""
+    totals = trace.totals
+    early = stopped_early(trace, problem)
+    failed = [c.name for c in trace.checks.values() if c.status == "fail"]
+
+    graph = route = None
+    if trace.graph is not None:
+        final = totals.get("final_graph") or trace.graph.name
+        graph = GraphOut(
+            id=trace.graph.name,
+            name=config.display_name(trace.graph.name),
+            final_id=final, final_name=config.display_name(final))
+        route = trace.steps[0].detail
+
+    answer = None
+    if trace.answer is not None:
+        replies = [s for s in trace.steps if s.node == "llm"]
+        last = replies[-1] if live and replies else None
+        source = ("scripted" if not live else
+                  "cache" if last and last.cached else "new")
+        answer = AnswerOut(
+            text=trace.answer, label=answer_label(trace, live, problem),
+            source=source, earlier=early, failed_checks=failed,
+            requested_model=last.model if last else None,
+            served_model=last.detail.get("served_model") if last else None)
+
+    warnings = []
+    if not live:
+        warnings.append("Offline demonstration: replies are scripted. No "
+                        "language model was called.")
+    if answer and trace.status != "ACCEPTED":
+        warnings.append("This answer is NOT verified.")
+    if trace.status == "HUMAN_REVIEW":
+        warnings.append(STATUS_MEANING["HUMAN_REVIEW"])
+    if early:
+        why = problem or f"reason {totals.get('reason')}"
+        warnings.append(f"A step failed or a limit was reached: {why}")
+    if failed:
+        warnings.append("Checks not passed: " + ", ".join(failed))
+    if live and answer is None:
+        warnings.append("No answer was produced. Nothing scripted is "
+                        "substituted.")
+
+    steps = []
+    for row, step in zip(step_rows(trace), trace.steps):
+        used = live and step.model is not None
+        steps.append({
+            "n": row["step"], "node": row["node"], "note": row["note"],
+            "model": step.model, "cached": step.cached if used else None,
+            "tokens_in": step.tokens_in if used else None,
+            "tokens_out": step.tokens_out if used else None,
+            "tokens_thinking": step.tokens_thinking if used else None,
+            "ms": step.ms or None})
+
+    usage = None
+    if live:
+        usage = UsageOut(
+            new_replies=totals.get("api_calls"),
+            cache_hits=totals.get("cached_calls"),
+            attempts=totals.get("attempts"),
+            retries=totals.get("retries"),
+            query_rewrites=sum(s.node == "rewrite" and s.model is not None
+                               for s in trace.steps))
+
+    return QueryResponse(
+        request_id=trace.request_id, mode="live" if live else "offline",
+        status=trace.status,
+        status_meaning=STATUS_MEANING.get(trace.status, ""),
+        reason=totals.get("reason"), stopped_early=early, problem=problem,
+        high_risk_outcome=trace.high_risk_outcome, warnings=warnings,
+        graph=graph, route=route, answer=answer, statement=trace.statement,
+        checks=[{"name": c.name, "status": c.status, "reason": c.reason}
+                for c in trace.checks.values()],
+        escalations=[{k: e.get(k) for k in ("n", "reason", "action")}
+                     for e in trace.escalations],
+        steps=steps, usage=usage,
+        passages=[{"id": p.id, "title": p.title, "text": p.text,
+                   "score": p.score, "distance": p.distance}
+                  for p in passages],
+        reliability_text=(executor.describe_reliability(trace.reliability)
+                          if trace.reliability else None),
+        trace_saved=bool(totals.get("trace_saved")))
+
+
+def enable_live() -> None:
+    """The one place live calls are switched on, for --live only."""
+    from dotenv import load_dotenv
+
+    # override: a stale key left in the window must not win
+    load_dotenv(config.PROJECT_ROOT / ".env", override=True,
+                encoding="utf-8-sig")
+    executor.start_live_session()
+
+
+def create_api(live: bool = False, retriever=None):
+    """The FastAPI application. Creating it makes no model call."""
+    from fastapi import FastAPI
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+    from starlette.exceptions import HTTPException
+
+    if live:
+        enable_live()
+    search = retriever or load_retriever()
+    one_at_a_time = threading.Lock()
+    api = FastAPI(title="NeuroRoute", docs_url=None, redoc_url=None,
+                  openapi_url=None)
+
+    def error(status: int) -> JSONResponse:
+        code, message = API_ERRORS.get(status, API_ERRORS[500])
+        return JSONResponse({"error": {"code": code, "message": message}},
+                            status_code=status)
+
+    @api.exception_handler(RequestValidationError)
+    def invalid(_request, _exc):            # never echo the input
+        return error(422)
+
+    @api.exception_handler(HTTPException)
+    def refused(_request, exc):
+        return error(exc.status_code)
+
+    @api.middleware("http")
+    async def guard(request, call_next):
+        # Only this computer's names, so another site cannot point its
+        # own name here (DNS rebinding).
+        host = request.headers.get("host", "")
+        name, colon, port = host.partition(":")
+        if name not in LOCAL_HOSTS or (colon and not port.isdigit()):
+            return error(400)
+        if request.method == "POST":
+            origin = request.headers.get("origin")
+            if origin is not None and origin != f"http://{host}":
+                return error(403)
+            kind = request.headers.get("content-type", "")
+            if kind.split(";")[0].strip().lower() != "application/json":
+                return error(415)
+            length = request.headers.get("content-length", "")
+            if not length.isdigit() or int(length) > MAX_BODY_BYTES:
+                return error(413)
+        try:
+            response = await call_next(request)
+        except Exception:  # noqa: BLE001 - no text leaves the server
+            return error(500)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @api.get("/api/status")
+    def status():
+        unavailable = isinstance(search, UnavailableRetriever)
+        limits = None
+        if live:                          # reads a local count only
+            try:
+                used = executor.LiveLLM().attempts_today()
+            except Exception:  # noqa: BLE001 - unknown, not zero
+                used = None
+            limits = {"daily_cap": config.DAILY_CALL_CAP,
+                      "attempts_today": used}
+        return {
+            "mode": "live" if live else "offline",
+            "model": config.MODELS["small"] if live else None,
+            "limits": limits,
+            "retrieval": {"available": not unavailable,
+                          "message": search.message if unavailable else None},
+            "examples": [{"id": name, "question": s.question,
+                          "shows": None if live else s.shows}
+                         for name, s in SCENARIOS.items()],
+            "max_question_chars": MAX_QUESTION_CHARS,
+            "busy": one_at_a_time.locked(),
+        }
+
+    # A plain "def": the Gemini backend refuses to run in an event loop.
+    @api.post("/api/query", response_model=QueryResponse)
+    def query(body: QueryRequest):
+        question = body.question.strip()
+        if not question or (not live and body.scenario_id is not None
+                            and body.scenario_id not in SCENARIOS):
+            return error(422)
+        if not one_at_a_time.acquire(blocking=False):
+            return error(409)
+        try:
+            if live:
+                trace, passages, problem = run_live(question, search)
+            else:
+                trace, passages = run_demo(
+                    question, body.scenario_id or CUSTOM, search)
+                problem = None
+            return build_response(trace, passages, live, problem)
+        except Exception:  # noqa: BLE001 - no text leaves the server
+            return error(500)
+        finally:
+            one_at_a_time.release()
+
+    return api
+
+
+def serve(argv: list[str]) -> None:
+    """python app.py --api [--live]"""
+    import uvicorn
+
+    uvicorn.run(create_api(live="--live" in argv), host=API_HOST,
+                port=API_PORT)
+
+
 if __name__ == "__main__":
-    main()
+    if "--api" in sys.argv[1:]:
+        serve(sys.argv[1:])
+    else:
+        main()

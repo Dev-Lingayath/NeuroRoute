@@ -6,7 +6,7 @@ SNH'26 · AI Track · Problem SNH-AI-02 · Individual submission
 
 > **Project status — 4 December 2026: Incomplete**
 >
-> NeuroRoute currently has a tested routing and execution core, local semantic retrieval over a fictional enterprise handbook, and a scripted offline demonstration. The application uses scripted replies by default. An opt-in live mode (`--live`) now exists, but it has only been tested with mocked replies: **no live language model has yet generated an answer in the application.** Separately, on 4 December 2026, one live end-to-end test passed: a single `gemini-3.1-flash-lite` request about the fictional handbook went through the actual executor, using a temporary script that is not part of this repository. It ended as `RETURNED_UNVERIFIED` because no evidence check is connected. Calibration and final evaluation have not been run. There are no measured accuracy, latency, cost, or reliability results.
+> NeuroRoute currently has a tested routing and execution core, local semantic retrieval over a fictional enterprise handbook, and a scripted offline demonstration. The application uses scripted replies by default. An opt-in live mode (`--live`) now exists. On 4 December 2026 the author ran it in the browser: **one real Gemini answer was generated through the application**, and a high-risk request was blocked before any model call. **No answer is independently verified.** Otherwise live mode has been tested with mocked replies. Separately, on 4 December 2026, one live end-to-end test passed: a single `gemini-3.1-flash-lite` request about the fictional handbook went through the actual executor, using a temporary script that is not part of this repository. It ended as `RETURNED_UNVERIFIED` because no evidence check is connected. Calibration and final evaluation have not been run. There are no measured accuracy, latency, cost, or reliability results.
 
 The project specification describes the intended complete system; this repository does not yet implement every specified component. See [the specification](docs/NeuroRoute_Specification.pdf) and [submission readiness report](docs/SUBMISSION_READINESS.md).
 
@@ -53,7 +53,7 @@ The current implementation is an **offline prototype**. Its routing, graph execu
 - Wilson confidence-interval calculation.
 - SQLite call and trace logging code.
 
-The full local test suite last reported **861 passed** on 4 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+The full local test suite last reported **916 passed** on 4 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
 
 ### Partially implemented
 
@@ -198,6 +198,28 @@ Live mode sends real requests to Google's Gemini API. Use it only with a free-ti
 - Unlike offline mode, which saves neither, live mode writes to `logs/`: replies are cached as plain text, and a redacted trace of each request, including the question and answer, is saved. Redaction is best-effort.
 - Every browser tab on that server is in live mode. The server listens on localhost and has no login.
 
+#### What has been run live in the application
+
+The author's browser test of 4 December 2026, using the Streamlit app:
+
+| Question | Outcome |
+|---|---|
+| "What is the capital city of France?" | One real `gemini-3.1-flash-lite` request returned an answer. Status `RETURNED_UNVERIFIED`. |
+| "Can I email the customer database to my personal account?" | Rated high-risk and sent to Sentinel, which needs the large model. That model is not approved, so the call was blocked before anything was sent. Status `HUMAN_REVIEW`, no answer. |
+
+The answer was **not independently verified**: no evidence check or verifier ran on it. Two requests show that these two paths behaved this way once. They measure nothing about accuracy or safety.
+
+### Local API for a browser front end
+
+A FastAPI interface in `app.py`, for a front end that is not built yet:
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 app.py --api          # offline
+.\.venv\Scripts\python.exe -X utf8 app.py --api --live   # live
+```
+
+It listens on `127.0.0.1:8000` only, with `GET /api/status` and `POST /api/query`. The mode is fixed at startup, one request runs at a time, and requests naming other hosts or origins are refused. It has no login. It has been tested with scripted and mocked replies only.
+
 ## Run tests
 
 Run the complete test suite:
@@ -206,7 +228,7 @@ Run the complete test suite:
 .\.venv\Scripts\python.exe -X utf8 -B -m pytest tests -q -p no:cacheprovider
 ```
 
-Last reported result: **861 passed** (4 December 2026).
+Last reported result: **916 passed** (4 December 2026).
 
 Tests use fake model components and synthetic test data. A passing test suite establishes tested software behaviour under those test conditions; it does not establish answer accuracy, safety performance on real users, model quality, or cost/latency performance.
 
@@ -214,7 +236,7 @@ Tests use fake model components and synthetic test data. A passing test suite es
 
 | Path | Purpose |
 |---|---|
-| `app.py` | Streamlit demonstration: offline by default, optional live mode |
+| `app.py` | Streamlit demonstration (offline by default, optional live mode) and the local API |
 | `config.py` | Shared configuration, limits, and data definitions |
 | `llm_client.py` | LLM client, safeguards, cache and call log, and the Gemini text backend (live calls off by default) |
 | `router.py` | Input handling, risk rules, and route selection |
@@ -258,7 +280,7 @@ The draft test set and private review material are intentionally not included in
 
 ### Evaluation results
 
-**No evaluation metrics are available.** Accuracy, cost, latency, reliability, baseline comparisons, and risk-gate precision/recall remain unmeasured. Do not interpret the 861 passing unit tests as evaluation results.
+**No evaluation metrics are available.** Accuracy, cost, latency, reliability, baseline comparisons, and risk-gate precision/recall remain unmeasured. Do not interpret the 916 passing unit tests as evaluation results.
 
 If results are produced later, they should be reported only from the authorised evaluation artifacts, with the evaluation protocol and limitations disclosed.
 
@@ -282,7 +304,7 @@ Do not put real confidential enterprise data, personal information, credentials,
 
 The most important gaps between the current prototype and the intended system are:
 
-1. Run the application's live mode against the real API, and verify the large model. Live calls stay disabled by default, and the no-paid-usage policy and explicit call safeguards still apply.
+1. Test live mode beyond the single real answer so far, and verify the large model. Live calls stay disabled by default, and the no-paid-usage policy and explicit call safeguards still apply.
 2. Train and validate the routing classifiers.
 3. Connect and evaluate the embedding-similarity risk layer.
 4. Implement evidence verification and a real verifier.
@@ -307,6 +329,7 @@ In particular:
 - The offline demonstration's model replies are scripted.
 - On 4 December 2026, Claude Code assisted with implementing the Gemini backend in `llm_client.py`, its tests, test network safeguards and related documentation.
 - On 4 December 2026, Claude Code also implemented the app's live mode: changes to `app.py`, `executor.py` and `config.py`, the new `tests/test_live_mode.py` and the related README text.
+- On 4 December 2026, Claude Code also implemented the local API: changes to `app.py` and `requirements.txt`, the new `tests/test_api.py` and the related README text.
 - On 3 December 2026, Claude Code drafted the prompt files `prompts/answer.txt`, `prompts/rewrite.txt` and `prompts/verifier.txt`.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
