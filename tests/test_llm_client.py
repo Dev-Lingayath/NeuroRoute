@@ -8,7 +8,10 @@ obviously fake.
 LLMClient() takes no arguments. Tests change settings by patching
 config.py values (the "configure" and "live" fixtures in conftest.py).
 """
+import asyncio
 import inspect
+import json
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -25,6 +28,8 @@ import llm_client
 from llm_client import LLMBlockedError, LLMError, TransientLLMError
 
 from conftest import FAKE_KEY
+
+_REAL_CONNECT = socket.socket.connect   # saved before conftest blocks it
 
 
 # ------------------------- production design: no way to override
@@ -563,10 +568,10 @@ def test_every_call_and_trace_is_logged(make_client, live, tmp_path):
     assert traces == [("r1",)]
 
 
-def test_default_backend_placeholder_cannot_call_gemini(live):
-    live()  # temporary databases; the REAL backend placeholder is used
+def test_default_backend_without_a_key_sends_nothing(live):
+    live()  # temporary databases; the REAL backend, no key set
     client = llm_client.LLMClient()
-    with pytest.raises(LLMError, match="not implemented"):
+    with pytest.raises(LLMError, match="GEMINI_API_KEY is not set"):
         client.call("small", "fake question 1")
 
 
@@ -630,3 +635,765 @@ def test_caller_limits_stop_retries(live, make_client, fake_backend,
     with pytest.raises(llm_client.LLMBudgetError) as info:
         make_client().call("small", "hi", **limits)
     assert info.value.reason == reason and fake_backend.count == sent
+
+
+# ------------------------------------------------- Gemini backend
+# Two kinds of fake. "sdk" replaces genai.Client. "wire" keeps the REAL
+# installed SDK and replaces only the HTTP send, so what the SDK would
+# put on the network is checked offline.
+SECRET_BODY = "SECRET-BODY-TEXT"
+
+
+def reply_of(text="ANSWER: Paris", finish="STOP", usage=True,
+             version="served-model-1"):
+    from google.genai import types
+
+    parts = [] if text is None else [types.Part(text=text)]
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(
+            content=types.Content(parts=parts), finish_reason=finish)],
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=7, candidates_token_count=3,
+            thoughts_token_count=2) if usage else None,
+        model_version=version)
+
+
+class FakeSDK:
+    def __init__(self):
+        self.outcome = reply_of()
+        self.created, self.requests, self.seconds = [], [], []
+        self.closed = self.aclosed = 0
+        self.create_error = self.close_error = None
+        self.delay = 0.0                 # real seconds before answering
+        self.cancelled = False
+        self.during = None               # called while "on the wire"
+
+    def __call__(self, **kwargs):              # genai.Client(...)
+        self.created.append(kwargs)
+        if self.create_error:
+            raise self.create_error
+        return self
+
+    @property
+    def models(self):
+        return self
+
+    @property
+    def aio(self):
+        return self
+
+    async def generate_content(self, **kwargs):
+        self.requests.append(kwargs)
+        self.seconds.append(llm_client._attempt_seconds.get())
+        try:
+            await asyncio.sleep(self.delay)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        if self.during:
+            self.during()
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+    async def aclose(self):
+        self.aclosed += 1
+        if self.close_error:
+            raise self.close_error
+
+    def close(self):
+        self.closed += 1
+        if self.close_error:
+            raise self.close_error
+
+
+@pytest.fixture
+def loopback(monkeypatch):
+    """asyncio on Windows connects to itself. Allow only this computer."""
+    def connect(sock, address):
+        if address[0] not in ("127.0.0.1", "::1"):
+            raise RuntimeError("Network access is blocked in tests.")
+        return _REAL_CONNECT(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+
+
+def allow_direct_calls(configure):
+    configure(LIVE_CALLS_ENABLED=True, APPROVED_LIVE_MODELS=frozenset(
+        {"fake-small", "any-model-from-config"}))
+
+
+@pytest.fixture
+def sdk(monkeypatch, configure, loopback):
+    from google import genai
+
+    allow_direct_calls(configure)
+
+    fake = FakeSDK()
+    monkeypatch.setattr(genai, "Client", fake)
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    return fake
+
+
+def generate(**changes):
+    values = dict(model_id="fake-small", prompt="fake question",
+                  image_path=None, max_tokens=64, temperature=0,
+                  thinking_budget=None)
+    values.update(changes)
+    # Stand in for LLMClient, which reserves each attempt.
+    ticket = llm_client._reserved_model.set(values["model_id"])
+    try:
+        return llm_client.GeminiBackend().generate(**values)
+    finally:
+        llm_client._reserved_model.reset(ticket)
+
+
+def direct_generate():
+    """A call that skips LLMClient: no reservation."""
+    return llm_client.GeminiBackend().generate(
+        model_id="fake-small", prompt="fake question", image_path=None,
+        max_tokens=64, temperature=0, thinking_budget=None)
+
+
+def api_error(code):
+    from google.genai import errors
+
+    return errors.APIError(code, {"error": {
+        "code": code, "status": "X",
+        "message": f"{SECRET_BODY} {FAKE_KEY}"}})
+
+
+def assert_clean(error):
+    shown = str(error)
+    assert SECRET_BODY not in shown and FAKE_KEY not in shown
+    assert error.__cause__ is None and error.__suppress_context__
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_gemini_without_a_key_creates_no_client(sdk, monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("GEMINI_API_KEY")
+    else:
+        monkeypatch.setenv("GEMINI_API_KEY", value)
+    with pytest.raises(LLMError, match="not set"):
+        generate()
+    assert sdk.created == []
+
+
+def test_gemini_refuses_images_before_creating_a_client(sdk):
+    with pytest.raises(LLMError, match="Image input is not supported"):
+        generate(image_path="picture.png")
+    assert sdk.created == []
+
+
+def test_gemini_returns_text_tokens_and_served_model(sdk):
+    result = generate()
+    assert result == llm_client.BackendResult(
+        "ANSWER: Paris", 7, 3, 2, "served-model-1")
+    assert sdk.closed == 1
+
+
+def test_gemini_missing_usage_and_version_become_zero_and_blank(sdk):
+    sdk.outcome = reply_of(usage=False, version=None)
+    assert generate() == llm_client.BackendResult("ANSWER: Paris")
+
+
+def test_gemini_client_and_request_settings(sdk):
+    generate(model_id="any-model-from-config", max_tokens=99,
+             temperature=0.25)
+    (made,), (sent,) = sdk.created, sdk.requests
+    assert made["api_key"] == FAKE_KEY and made["vertexai"] is False
+    options = made["http_options"]
+    assert options.base_url == "https://generativelanguage.googleapis.com/"
+    assert options.timeout == 15_000
+    assert options.retry_options.attempts == 1
+    assert options.client_args == {"follow_redirects": False}
+    assert options.async_client_args["follow_redirects"] is False
+    assert type(options.async_client_args["transport"]).__name__ == (
+        "AsyncHTTPTransport")
+    assert sent["model"] == "any-model-from-config"
+    assert sent["contents"] == "fake question"
+    settings = sent["config"]
+    assert (settings.max_output_tokens, settings.temperature,
+            settings.candidate_count) == (99, 0.25, 1)
+    assert settings.thinking_config is None and settings.tools is None
+
+
+def test_gemini_thinking_settings(sdk, monkeypatch):
+    generate(thinking_budget=8)
+    assert sdk.requests[-1]["config"].thinking_config.thinking_budget == 8
+    monkeypatch.setattr(config, "THINKING_LEVEL", "minimal", raising=False)
+    generate(thinking_budget=8)                  # the level wins
+    thinking = sdk.requests[-1]["config"].thinking_config
+    assert thinking.thinking_level.name == "MINIMAL"
+    assert thinking.thinking_budget is None
+
+
+@pytest.mark.parametrize("code", [408, 429, 500, 502, 503, 504])
+def test_gemini_temporary_http_errors(sdk, code):
+    sdk.outcome = api_error(code)
+    with pytest.raises(TransientLLMError, match=str(code)) as info:
+        generate()
+    assert_clean(info.value)
+    assert sdk.closed == 1
+
+
+@pytest.mark.parametrize("code", [302, 400, 401, 403, 404])
+def test_gemini_permanent_http_errors(sdk, code):
+    sdk.outcome = api_error(code)
+    with pytest.raises(LLMError, match=str(code)) as info:
+        generate()
+    assert not isinstance(info.value, TransientLLMError)
+    assert_clean(info.value)
+
+
+@pytest.mark.parametrize("library", ["httpx", "httpx2"])
+@pytest.mark.parametrize("name", ["ReadTimeout", "ConnectTimeout",
+                                  "ConnectError", "RemoteProtocolError"])
+def test_gemini_network_errors_are_temporary(sdk, library, name):
+    module = pytest.importorskip(library)
+    sdk.outcome = getattr(module, name)(SECRET_BODY)
+    with pytest.raises(TransientLLMError, match=name) as info:
+        generate()
+    assert_clean(info.value)
+
+
+@pytest.mark.parametrize("where", ["create_error", "outcome"])
+def test_gemini_unexpected_errors_never_repeat_their_text(sdk, where):
+    setattr(sdk, where, ValueError(f"{SECRET_BODY} {FAKE_KEY}"))
+    with pytest.raises(LLMError, match="ValueError") as info:
+        generate()
+    assert_clean(info.value)
+
+
+@pytest.mark.parametrize("code,kind", [(429, TransientLLMError),
+                                       (401, LLMError)])
+def test_gemini_close_error_never_hides_the_request_error(sdk, code, kind):
+    sdk.outcome = api_error(code)
+    sdk.close_error = RuntimeError("close failed")
+    with pytest.raises(kind, match=str(code)):
+        generate()
+    assert sdk.closed == 1 and sdk.aclosed == 1
+
+
+def test_gemini_close_error_does_not_lose_a_good_reply(sdk):
+    sdk.close_error = RuntimeError("close failed")
+    assert generate().text == "ANSWER: Paris"
+
+
+@pytest.mark.parametrize("bad,message", [
+    (dict(finish="MAX_TOKENS"), "MAX_TOKENS"),
+    (dict(finish="SAFETY"), "SAFETY"),
+    (dict(finish=None), "NO_FINISH_REASON"),
+    (dict(text=None), "no text"),
+    (dict(text="   "), "no text")])
+def test_gemini_incomplete_replies_fail_and_are_not_cached(
+        live, sdk, bad, message):
+    live()
+    sdk.outcome = reply_of(**bad)
+    with pytest.raises(LLMError, match=message):
+        llm_client.LLMClient().call("small", "fake question 1")
+    assert cached_rows() == [] and len(sdk.requests) == 1
+
+
+def test_gemini_no_candidate_fails(sdk):
+    from google.genai import types
+
+    sdk.outcome = types.GenerateContentResponse(candidates=[])
+    with pytest.raises(LLMError, match="not complete"):
+        generate()
+
+
+def test_gemini_live_off_never_creates_a_client(sandbox, sdk, configure):
+    configure(LIVE_CALLS_ENABLED=False)
+    with pytest.raises(LLMBlockedError):
+        llm_client.LLMClient().call("small", "fake question 1")
+    assert sdk.created == []
+
+
+def test_gemini_goes_through_cache_cap_and_served_model(live, sdk):
+    live(DAILY_CALL_CAP=1)
+    client = llm_client.LLMClient()
+    text, step = client.call("small", "fake question 1")
+    assert text == "ANSWER: Paris"
+    assert step.detail["served_model"] == "served-model-1"
+    assert client.call("small", "fake question 1")[1].cached
+    with pytest.raises(LLMBlockedError):
+        client.call("small", "fake question 2")
+    assert len(sdk.requests) == 1 and client.attempts_today() == 1
+
+
+def test_gemini_retries_are_counted_one_attempt_each(live, sdk, fake_clock):
+    live()
+    sdk.outcome = api_error(503)
+    client = llm_client.LLMClient()
+    with pytest.raises(LLMError, match="after 3 retries"):
+        client.call("small", "fake question 1")
+    assert len(sdk.requests) == 4 and client.attempts_today() == 4
+    assert fake_clock.sleeps == [2, 4, 8]
+
+
+def test_cache_key_changes_with_the_thinking_level(make_client, monkeypatch):
+    client = make_client()
+    before = client.cache_key("small", "q")
+    monkeypatch.setattr(config, "THINKING_LEVEL", "low", raising=False)
+    assert client.cache_key("small", "q") != before
+
+
+@pytest.fixture
+def wire(monkeypatch, configure, loopback):
+    """The real SDK; only the HTTP send is replaced."""
+    allow_direct_calls(configure)
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    for name in ("GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL",
+                 "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"):
+        monkeypatch.delenv(name, raising=False)
+
+    class Wire:
+        status, error = 200, None
+        sent: list = []
+        follow: list = []
+
+    state = Wire()
+    state.sent, state.follow = [], []
+
+    def patch(module):
+        async def send(client, request, **_kwargs):
+            state.sent.append(request)
+            state.follow.append(client.follow_redirects)
+            if state.error:
+                raise getattr(module, state.error)("down", request=request)
+            body = {"error": {"code": state.status, "status": "X",
+                              "message": SECRET_BODY}}
+            if state.status == 200:
+                body = {"candidates": [{
+                    "content": {"parts": [{"text": "ANSWER: Paris"}]},
+                    "finishReason": "STOP"}],
+                    "usageMetadata": {"promptTokenCount": 7,
+                                      "candidatesTokenCount": 3},
+                    "modelVersion": "served-model-1"}
+            return module.Response(
+                state.status, json=body, request=request,
+                headers={"location": "https://elsewhere.invalid/"})
+
+        monkeypatch.setattr(module.AsyncClient, "send", send)
+
+    for library in ("httpx", "httpx2"):
+        try:
+            patch(__import__(library))
+        except ImportError:
+            pass
+    return state
+
+
+def test_real_sdk_request_is_what_we_asked_for(wire, monkeypatch):
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "https://evil.invalid/")
+    result = generate()
+    assert result == llm_client.BackendResult(
+        "ANSWER: Paris", 7, 3, 0, "served-model-1")
+    (request,), (follow,) = wire.sent, wire.follow
+    assert request.url.host == "generativelanguage.googleapis.com"
+    assert request.url.path.endswith("/models/fake-small:generateContent")
+    assert request.headers["x-goog-api-key"] == FAKE_KEY
+    assert FAKE_KEY not in str(request.url)
+    assert set(request.extensions["timeout"].values()) == {15.0}
+    assert follow is False
+    body = json.loads(request.content)
+    assert body["generationConfig"]["maxOutputTokens"] == 64
+    assert body["generationConfig"]["temperature"] == 0
+
+
+@pytest.mark.parametrize("status,kind", [
+    (302, LLMError), (400, LLMError), (429, TransientLLMError),
+    (500, TransientLLMError), (503, TransientLLMError)])
+def test_real_sdk_sends_once_on_failure(wire, status, kind):
+    wire.status = status
+    with pytest.raises(kind) as info:
+        generate()
+    assert type(info.value) is kind and len(wire.sent) == 1
+    assert SECRET_BODY not in str(info.value)
+
+
+@pytest.mark.parametrize("error", ["ReadTimeout", "ConnectError"])
+def test_real_sdk_sends_once_on_network_error(wire, error):
+    wire.error = error
+    with pytest.raises(TransientLLMError, match=error):
+        generate()
+    assert len(wire.sent) == 1
+
+
+# ------------------------------------------------- direct-call guard
+def test_direct_call_with_live_off_sends_nothing(wire, configure):
+    configure(LIVE_CALLS_ENABLED=False)
+    with pytest.raises(LLMBlockedError) as info:
+        generate()
+    assert info.value.reason == llm_client.LIVE_DISABLED
+    assert wire.sent == []
+
+
+def test_direct_call_with_the_shipped_settings_is_refused(sdk, monkeypatch):
+    monkeypatch.undo()                     # back to config.py as written
+    with pytest.raises(LLMBlockedError):
+        generate()
+    assert sdk.created == []
+
+
+def test_direct_call_for_a_model_not_allowed_sends_nothing(wire):
+    with pytest.raises(LLMBlockedError) as info:
+        generate(model_id="some-other-model")
+    assert info.value.reason == llm_client.MODEL_NOT_ALLOWED
+    assert wire.sent == []
+
+
+def test_backend_refuses_inside_an_event_loop(sdk):
+    async def inside():
+        generate()
+
+    with pytest.raises(LLMError, match="event loop"):
+        asyncio.run(inside())
+    assert sdk.created == []
+
+
+# ------------------------------------------------- one time budget
+@pytest.mark.parametrize("left", [0, -1])
+def test_expired_deadline_starts_no_attempt(live, sdk, left):
+    live()
+    client = llm_client.LLMClient()
+    with pytest.raises(llm_client.LLMBudgetError) as info:
+        client.call("small", "fake question 1", time_left_s=left)
+    assert info.value.reason == "budget_time"
+    assert sdk.created == [] and client.attempts_today() == 0
+
+
+def test_throttle_past_the_deadline_uses_no_attempt(live, sdk, fake_clock):
+    live(MIN_REQUEST_INTERVAL_S=6.0)
+    client = llm_client.LLMClient()
+    client.call("small", "fake question 1")
+    with pytest.raises(llm_client.LLMBudgetError):
+        client.call("small", "fake question 2", time_left_s=3)
+    assert len(sdk.requests) == 1 and client.attempts_today() == 1
+
+
+def test_a_slow_request_is_cancelled_at_the_deadline(live, sdk):
+    live()
+    sdk.delay = 30.0
+    client = llm_client.LLMClient()
+    start = time.monotonic()
+    with pytest.raises(llm_client.LLMBudgetError) as info:
+        client.call("small", "fake question 1", time_left_s=0.5)
+    assert info.value.reason == "budget_time"
+    assert time.monotonic() - start < 3.0
+    assert sdk.cancelled and sdk.aclosed == 1 and sdk.closed == 1
+    assert len(sdk.requests) == 1 and client.attempts_today() == 1
+    assert cached_rows() == []
+
+
+def test_a_late_reply_is_not_cached(live, sdk, fake_clock):
+    live()
+    sdk.during = lambda: fake_clock.sleep(30)      # good, but too late
+    client = llm_client.LLMClient()
+    with pytest.raises(llm_client.LLMBudgetError):
+        client.call("small", "fake question 1", time_left_s=20)
+    assert cached_rows() == [] and client.attempts_today() == 1
+
+
+def test_retries_share_one_deadline(live, sdk, fake_clock):
+    live()
+    sdk.outcome = api_error(503)
+    sdk.during = lambda: fake_clock.sleep(7)       # each attempt takes 7 s
+    client = llm_client.LLMClient()
+    start = fake_clock.now()
+    with pytest.raises(llm_client.LLMBudgetError) as info:
+        client.call("small", "fake question 1", time_left_s=20)
+    assert info.value.reason == "budget_time"
+    assert sdk.seconds == [pytest.approx(20), pytest.approx(11)]
+    assert len(sdk.requests) == 2 and client.attempts_today() == 2
+    assert fake_clock.now() - start <= 20
+
+
+def test_no_deadline_means_no_caller_limit(live, sdk):
+    live()
+    llm_client.LLMClient().call("small", "fake question 1")
+    assert sdk.seconds == [None]
+
+
+# ------------------------------------------------- database locks
+@pytest.mark.parametrize("which", ["CALLS_DB_PATH", "CACHE_DB_PATH"])
+def test_database_lock_wait_is_bounded_by_the_budget(live, sdk, which):
+    live()
+    client = llm_client.LLMClient()
+    holder = sqlite3.connect(getattr(config, which), isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        start = time.monotonic()
+        with pytest.raises(llm_client.LLMBudgetError) as info:
+            client.call("small", "fake question 1", time_left_s=0.5)
+        took = time.monotonic() - start
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert info.value.reason == "budget_time" and took < 3.0
+    assert sdk.requests == [] and client.attempts_today() == 0
+
+
+def test_lock_after_a_timely_reply_keeps_the_reply(live, sdk):
+    live()
+    client = llm_client.LLMClient()
+    holder = sqlite3.connect(config.CACHE_DB_PATH, isolation_level=None)
+    sdk.during = lambda: holder.execute("BEGIN EXCLUSIVE")
+    try:
+        text, step = client.call("small", "fake question 1", time_left_s=2)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert text == "ANSWER: Paris"
+    assert step.detail["cache"] == "skipped_locked" and cached_rows() == []
+
+
+# ------------------------------------------------- real sockets
+def local_server(mode):
+    """A server on 127.0.0.1 that never finishes its reply."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(5)
+    seen = {"connections": 0, "hung_up": threading.Event()}
+
+    def serve():
+        try:
+            connection, _ = listener.accept()
+            seen["connections"] += 1
+            connection.recv(65536)
+            if mode == "trickle":          # bytes keep arriving
+                connection.sendall(b"HTTP/1.1 200 OK" + bytes([13, 10])
+                                   + b"Content-Length: 500"
+                                   + bytes([13, 10, 13, 10]))
+                for _ in range(200):
+                    time.sleep(0.1)
+                    connection.sendall(b" ")
+            else:                          # silent
+                connection.settimeout(20)
+                while connection.recv(1024):
+                    pass
+                seen["hung_up"].set()
+        except OSError:
+            seen["hung_up"].set()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return listener, thread, seen
+
+
+@pytest.mark.parametrize("mode", ["silent", "trickle"])
+def test_real_connection_is_closed_at_the_deadline(
+        live, monkeypatch, configure, loopback, mode):
+    live()
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    listener, server, seen = local_server(mode)
+    monkeypatch.setattr(llm_client, "_GEMINI_URL",
+                        f"http://127.0.0.1:{listener.getsockname()[1]}/")
+    client = llm_client.LLMClient()
+    before = threading.active_count()
+    start = time.monotonic()
+    try:
+        with pytest.raises(llm_client.LLMBudgetError):
+            client.call("small", "fake question 1", time_left_s=3)
+        assert time.monotonic() - start < 6.0
+        assert seen["hung_up"].wait(3), "the connection stayed open"
+        server.join(3)
+        assert seen["connections"] == 1 and client.attempts_today() == 1
+        assert threading.active_count() < before       # only server ended
+        assert cached_rows() == []
+    finally:
+        listener.close()
+
+
+# ------------------------------------------------- one-use reservation
+def test_direct_call_with_live_on_is_refused(sdk):
+    with pytest.raises(LLMBlockedError) as info:
+        direct_generate()
+    assert info.value.reason == llm_client.NOT_RESERVED
+    assert sdk.created == []
+
+
+def test_reservation_for_another_model_is_refused(sdk):
+    ticket = llm_client._reserved_model.set("any-model-from-config")
+    try:
+        with pytest.raises(LLMBlockedError):
+            direct_generate()
+    finally:
+        llm_client._reserved_model.reset(ticket)
+    assert sdk.created == []
+
+
+def test_client_call_is_accepted_and_leaves_no_reservation(live, sdk):
+    live()
+    text, _ = llm_client.LLMClient().call("small", "fake question 1")
+    assert text == "ANSWER: Paris" and len(sdk.requests) == 1
+    assert llm_client._reserved_model.get() is None
+    with pytest.raises(LLMBlockedError):
+        direct_generate()
+    assert len(sdk.requests) == 1
+
+
+def test_one_reservation_allows_only_one_request(live, sdk, monkeypatch):
+    live()
+
+    class Twice(llm_client.GeminiBackend):
+        def generate(self, **kwargs):
+            super().generate(**kwargs)
+            return super().generate(**kwargs)
+
+    monkeypatch.setattr(llm_client, "_make_backend", Twice)
+    client = llm_client.LLMClient()
+    with pytest.raises(LLMBlockedError) as info:
+        client.call("small", "fake question 1")
+    assert info.value.reason == llm_client.NOT_RESERVED
+    assert len(sdk.requests) == 1 and client.attempts_today() == 1
+    assert llm_client._reserved_model.get() is None
+
+
+@pytest.mark.parametrize("failure", [
+    TransientLLMError("busy"), LLMError("bad"), RuntimeError("boom"),
+    KeyboardInterrupt()])
+def test_a_failure_leaves_no_reservation(live, make_client, fake_backend,
+                                         failure):
+    live()
+    seen = []
+
+    def generate_and_fail(**_kwargs):        # never uses the reservation
+        seen.append(llm_client._reserved_model.get())
+        raise failure
+
+    fake_backend.generate = generate_and_fail
+    with pytest.raises((LLMError, KeyboardInterrupt)):
+        make_client().call("small", "fake question 1")
+    assert seen and set(seen) == {"fake-small"}
+    assert llm_client._reserved_model.get() is None
+
+
+def test_a_real_backend_failure_uses_up_the_reservation(live, sdk):
+    live()
+    sdk.outcome = api_error(400)
+    with pytest.raises(LLMError, match="400"):
+        llm_client.LLMClient().call("small", "fake question 1")
+    assert llm_client._reserved_model.get() is None
+    with pytest.raises(LLMBlockedError):
+        direct_generate()
+    assert len(sdk.requests) == 1
+
+
+def test_only_llm_client_touches_the_gemini_sdk():
+    others = [p for p in config.PROJECT_ROOT.glob("*.py")
+              if p.name != "llm_client.py"]
+    assert len(others) == 6
+    for path in others:
+        source = path.read_text(encoding="utf-8")
+        for word in ("google.genai", "from google import", "GeminiBackend",
+                     "_reserved_model"):
+            assert word not in source, f"{path.name}: {word}"
+
+
+# ------------------------------------------------- the live path
+def test_executor_runs_one_request_through_the_real_backend(
+        live, wire, tmp_path):
+    import executor
+
+    live()
+    for expected_cached in (0, 1):
+        client = llm_client.LLMClient()
+        trace = executor.run(
+            config.Query("r", "What is the capital city of France?"),
+            executor.Components(
+                llm=client, verifier=executor.FakeVerifier(),
+                reliability_path=tmp_path / "none.json"))
+        assert trace.status == "RETURNED_UNVERIFIED"
+        assert trace.graph.name == "fast" and trace.answer == "Paris"
+        assert trace.totals["cached_calls"] == expected_cached
+        assert trace.totals["trace_saved"]
+    assert len(wire.sent) == 1 and client.attempts_today() == 1
+
+
+def test_the_gemini_key_is_used_even_if_google_api_key_is_set(
+        wire, monkeypatch):
+    monkeypatch.setenv("GOOGLE_API_KEY", "FAKE-OTHER-key")
+    generate()
+    (request,) = wire.sent
+    assert request.headers["x-goog-api-key"] == FAKE_KEY
+
+
+def test_slow_dns_overruns_but_connects_to_nothing_afterwards(
+        live, monkeypatch, loopback):
+    """A KNOWN LIMIT: a DNS lookup cannot be cancelled, so the call
+    returns late. It must still send nothing."""
+    live()
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    monkeypatch.setattr(llm_client, "_GEMINI_URL",
+                        f"http://slow.invalid:{port}/")
+    real_lookup, lookups = socket.getaddrinfo, []
+
+    def slow_lookup(host, *args, **kwargs):
+        if host in ("slow.invalid", b"slow.invalid"):
+            lookups.append(host)
+            time.sleep(6)
+            return real_lookup("127.0.0.1", *args, **kwargs)
+        return real_lookup(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", slow_lookup)
+    client = llm_client.LLMClient()
+    start = time.monotonic()
+    try:
+        with pytest.raises(llm_client.LLMBudgetError):
+            client.call("small", "fake question 1", time_left_s=4)
+        assert time.monotonic() - start >= 6          # late
+        assert len(lookups) == 1
+        listener.settimeout(1)
+        with pytest.raises(socket.timeout):           # nothing connected
+            listener.accept()
+        assert cached_rows() == [] and client.attempts_today() == 1
+    finally:
+        listener.close()
+
+
+# ------------------------------------------------- async network block
+LOOP_CLASSES = [getattr(asyncio, name) for name in
+                ("ProactorEventLoop", "SelectorEventLoop")
+                if hasattr(asyncio, name)]
+
+
+@pytest.mark.parametrize("loop_class", LOOP_CLASSES)
+@pytest.mark.parametrize("address", ["192.0.2.1", "198.51.100.7"])
+def test_async_connections_outside_this_computer_are_blocked(
+        loopback, loop_class, address):
+    loop = loop_class()
+    try:
+        with pytest.raises(RuntimeError, match="Async network access"):
+            loop.run_until_complete(asyncio.wait_for(
+                asyncio.open_connection(address, 9), 2))
+    finally:
+        loop.close()
+
+
+@pytest.mark.parametrize("loop_class", LOOP_CLASSES)
+def test_async_connections_to_this_computer_still_work(loopback, loop_class):
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    async def connect():
+        _, writer = await asyncio.wait_for(
+            asyncio.open_connection(*listener.getsockname()), 5)
+        writer.close()
+        await writer.wait_closed()
+
+    loop = loop_class()
+    try:
+        loop.run_until_complete(connect())
+        listener.settimeout(5)
+        listener.accept()[0].close()
+    finally:
+        loop.close()
+        listener.close()

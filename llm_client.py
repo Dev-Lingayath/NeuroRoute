@@ -30,11 +30,13 @@ never switch a safeguard off.
 
 The API key is read only from the environment at the moment of a live
 call, is never logged, and is scrubbed from any error text. This file
-never opens .env. In Phase 3a the real Gemini backend is deliberately
-NOT written yet.
+never opens .env. The Gemini backend handles text only; images are
+refused. It stays blocked until config.py allows live calls.
 """
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import hashlib
 import json
 import os
@@ -55,6 +57,7 @@ LIVE_DISABLED = "LIVE_DISABLED"
 MODEL_NOT_ALLOWED = "MODEL_NOT_ALLOWED"
 CAP_UNSET = "CAP_UNSET"
 CAP_REACHED = "CAP_REACHED"
+NOT_RESERVED = "NOT_RESERVED"
 
 
 class LLMError(Exception):
@@ -87,6 +90,7 @@ class BackendResult:
     tokens_in: int = 0
     tokens_out: int = 0
     tokens_thinking: int = 0
+    model_version: str = ""        # the model that actually answered
 
 
 class Backend(Protocol):
@@ -96,18 +100,180 @@ class Backend(Protocol):
                  thinking_budget: Optional[int]) -> BackendResult: ...
 
 
+# Fixed address, so an environment variable cannot redirect the key.
+_GEMINI_URL = "https://generativelanguage.googleapis.com/"
+# The longest one attempt may take in total. The same value is the SDK's
+# per-operation timeout and the server deadline it sends.
+_HTTP_TIMEOUT_MS = 15_000
+# Seconds the caller still has for the attempt being made (None: no
+# caller limit). A context variable, so concurrent requests stay apart.
+_attempt_seconds: contextvars.ContextVar = contextvars.ContextVar(
+    "attempt_seconds", default=None)
+# The model of the ONE attempt that LLMClient has just checked and counted.
+# GeminiBackend refuses without it and uses it up. This stops accidental
+# direct calls; it cannot stop code that sets it on purpose.
+_reserved_model: contextvars.ContextVar = contextvars.ContextVar(
+    "reserved_model", default=None)
+
+
+def _async_transport() -> Any:
+    """An explicit HTTP transport. It makes the SDK use httpx2 (or httpx)
+    instead of aiohttp, which would retry and follow redirects itself."""
+    try:
+        import httpx2 as library
+    except ImportError:
+        import httpx as library
+    return library.AsyncHTTPTransport()
+
+
+async def _send(client: Any, deadline: float, request: dict) -> Any:
+    """One request that is CANCELLED at the deadline (time.monotonic).
+    Cancelling closes the connection; nothing is left running here."""
+    try:
+        return await asyncio.wait_for(
+            client.aio.models.generate_content(**request),
+            max(deadline - time.monotonic(), 0.0))
+    finally:
+        try:
+            await client.aio.aclose()
+        except Exception:  # noqa: BLE001 - never hide the result
+            pass
+
+
+def _network_errors() -> tuple:
+    """Timeout and connection errors of whichever HTTP library the SDK
+    uses."""
+    found: list = []
+    for name in ("httpx", "httpx2"):
+        try:
+            module = __import__(name)
+        except ImportError:
+            continue
+        found += [module.TimeoutException, module.TransportError]
+    return tuple(found)
+
+
 class GeminiBackend:
-    """Placeholder for the real Gemini call. NOT built in Phase 3a.
+    """One text request to the Gemini API.
 
-    It is written only after the author approves the models and checks
-    the free-tier limits, and after the google-genai call syntax
-    (including the thinking-budget parameter, spec [TO VERIFY]) is
-    confirmed from the official docs.
-    """
+    The safeguards, the cache and the retries live in LLMClient. This
+    makes exactly ONE HTTP attempt, cancelled at its deadline. Its error
+    messages are built from status codes and type names only, never from
+    a response body.
 
-    def generate(self, **_kwargs: Any) -> BackendResult:
-        raise LLMError(
-            "The live Gemini backend is not implemented yet.")
+    It also refuses on its own when live calls are off, the model is not
+    allowed, or LLMClient has not reserved this attempt. The daily cap
+    and the throttle exist only in LLMClient, so LLMClient.call() is the
+    one supported way in."""
+
+    def generate(self, *, model_id: str, prompt: str,
+                 image_path: Optional[str], max_tokens: int,
+                 temperature: float,
+                 thinking_budget: Optional[int]) -> BackendResult:
+        if not config.LIVE_CALLS_ENABLED:
+            raise LLMBlockedError(LIVE_DISABLED,
+                                  "Live API calls are switched off.")
+        if model_id not in config.APPROVED_LIVE_MODELS:
+            raise LLMBlockedError(
+                MODEL_NOT_ALLOWED,
+                f"Model '{model_id}' is not on the approved list.")
+        if _reserved_model.get() != model_id:
+            raise LLMBlockedError(NOT_RESERVED,
+                                  "Call the model through LLMClient.call().")
+        _reserved_model.set(None)        # one reservation, one request
+        if image_path is not None:
+            raise LLMError("Image input is not supported in this build.")
+        key = os.environ.get("GEMINI_API_KEY")
+        if not key:
+            raise LLMError("GEMINI_API_KEY is not set.")
+
+        limit = _HTTP_TIMEOUT_MS / 1000.0
+        left = _attempt_seconds.get()
+        if left is not None:
+            limit = min(limit, left)
+        if limit <= 0:
+            raise LLMBudgetError("budget_time")
+        deadline = time.monotonic() + limit
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass                                    # the normal case
+        else:
+            raise LLMError("The backend cannot run inside an event loop.")
+
+        client = None
+        try:
+            from google import genai        # imported only when used
+            from google.genai import errors, types
+
+            level = getattr(config, "THINKING_LEVEL", None)
+            thinking = None
+            if level is not None:
+                thinking = types.ThinkingConfig(thinking_level=level)
+            elif thinking_budget is not None:
+                thinking = types.ThinkingConfig(
+                    thinking_budget=thinking_budget)
+
+            client = genai.Client(
+                api_key=key, vertexai=False,
+                http_options=types.HttpOptions(
+                    base_url=_GEMINI_URL, timeout=_HTTP_TIMEOUT_MS,
+                    # No hidden requests: a retry or a redirect would
+                    # not be counted against the daily cap.
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                    client_args={"follow_redirects": False},
+                    async_client_args={"follow_redirects": False,
+                                       "transport": _async_transport()}))
+            request = {
+                "model": model_id, "contents": prompt,
+                "config": types.GenerateContentConfig(
+                    temperature=temperature, max_output_tokens=max_tokens,
+                    candidate_count=1, thinking_config=thinking)}
+            try:
+                reply = asyncio.run(_send(client, deadline, request))
+            except asyncio.TimeoutError:
+                raise TransientLLMError(
+                    "Gemini request exceeded its time limit") from None
+            except errors.APIError as exc:
+                message = f"Gemini HTTP {int(exc.code or 0)}"
+                if exc.code in (408, 429) or (exc.code or 0) >= 500:
+                    raise TransientLLMError(message) from None
+                raise LLMError(message) from None
+            except _network_errors() as exc:
+                raise TransientLLMError(
+                    f"Gemini network error {type(exc).__name__}") from None
+            return self._result(reply, types)
+        except LLMError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - text may hold a body
+            raise LLMError(
+                f"Gemini request failed: {type(exc).__name__}") from None
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:  # noqa: BLE001 - never hide the result
+                    pass
+
+    @staticmethod
+    def _result(reply: Any, types: Any) -> BackendResult:
+        """Accept only a complete reply with text."""
+        candidates = reply.candidates or []
+        reason = candidates[0].finish_reason if candidates else None
+        if reason != types.FinishReason.STOP:
+            name = getattr(reason, "name", "NO_FINISH_REASON")
+            raise LLMError(f"Gemini reply not complete: {name}")
+        text = reply.text
+        if not text or not text.strip():
+            raise LLMError("Gemini reply had no text.")
+        usage = reply.usage_metadata
+        return BackendResult(
+            text=text,
+            tokens_in=getattr(usage, "prompt_token_count", None) or 0,
+            tokens_out=getattr(usage, "candidates_token_count", None) or 0,
+            tokens_thinking=getattr(
+                usage, "thoughts_token_count", None) or 0,
+            model_version=reply.model_version or "")
 
 
 # -------------------------------------------------------------------
@@ -199,13 +365,34 @@ def prompt_file_hash(path: Path) -> str:
 _BUSY_TIMEOUT_S = 30.0
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def _db_wait(deadline: Optional[float]) -> float:
+    """How long to wait for a database lock: never past the deadline."""
+    if deadline is None:
+        return _BUSY_TIMEOUT_S
+    return min(_BUSY_TIMEOUT_S, max(deadline - _now(), 0.0))
+
+
+def _lock_error(deadline: Optional[float], what: str) -> LLMError:
+    """The error for a lock we gave up on. Fail CLOSED: no call."""
+    if deadline is not None and deadline - _now() < _BUSY_TIMEOUT_S:
+        return LLMBudgetError("budget_time")    # the budget cut it short
+    return LLMError(f"Could not {what}; no call was made.")
+
+
+def _check_time(deadline: Optional[float]) -> None:
+    if deadline is not None and _now() >= deadline:
+        raise LLMBudgetError("budget_time")
+
+
+def _connect(path: Path,
+             timeout: Optional[float] = None) -> sqlite3.Connection:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # isolation_level=None: we start transactions ourselves, using
     # BEGIN IMMEDIATE.
-    return sqlite3.connect(path, timeout=_BUSY_TIMEOUT_S,
-                           isolation_level=None)
+    return sqlite3.connect(
+        path, timeout=_BUSY_TIMEOUT_S if timeout is None else timeout,
+        isolation_level=None)
 
 
 _CALLS_SCHEMA = """
@@ -268,38 +455,58 @@ class LLMClient:
         key = self.cache_key(model_key, prompt, image_path, max_tokens,
                              prompt_version)
 
-        hit = self._cache_get(key)                   # safeguard 0
+        # ONE deadline for the whole call: cache, locks, throttle,
+        # every attempt and every back-off.
+        deadline = None if time_left_s is None else _now() + time_left_s
+
+        try:
+            hit = self._cache_get(key, _db_wait(deadline))    # safeguard 0
+        except sqlite3.OperationalError:
+            raise _lock_error(deadline, "read the cache") from None
         if hit is not None:
             step = self._make_step(
                 model_id, model_key, prompt_version, True,
                 hit["tokens_in"], hit["tokens_out"],
                 hit["tokens_thinking"], hit["ms"])
-            self._log(request_id, model_id, prompt_hash, step, None)
+            self._log_success(request_id, model_id, prompt_hash, step,
+                              deadline)
             return hit["text"], step
 
         try:
             # Safeguards 1-4 are all inside _live_call.
             result, ms = self._live_call(model_id, prompt, image_path,
                                          max_tokens, request_id,
-                                         max_attempts, time_left_s)
+                                         max_attempts, deadline)
         except LLMError as exc:
             try:
                 self._log(request_id, model_id, prompt_hash,
                           config.Step(node="llm", model=model_id),
-                          redact(str(exc)))
+                          redact(str(exc)), _db_wait(deadline))
             except sqlite3.Error:
                 pass  # a failed audit write must never hide the error
             raise
         sensitive = looks_sensitive(prompt) or looks_sensitive(result.text)
+        cache_locked = False
         if not sensitive:
-            self._cache_put(key, model_id, result, ms)
+            try:
+                self._cache_put(key, model_id, result, ms,
+                                _db_wait(deadline))
+            except sqlite3.OperationalError:
+                if deadline is None:
+                    raise
+                cache_locked = True      # keep the reply, in time
         step = self._make_step(
             model_id, model_key, prompt_version, False,
             result.tokens_in, result.tokens_out,
             result.tokens_thinking, ms)
         if sensitive:
             step.detail["cache"] = "skipped_sensitive"
-        self._log(request_id, model_id, prompt_hash, step, None)
+        elif cache_locked:
+            step.detail["cache"] = "skipped_locked"
+        if result.model_version:
+            step.detail["served_model"] = result.model_version
+        self._log_success(request_id, model_id, prompt_hash, step,
+                          deadline)
         return result.text, step
 
     # ----------------------------------------------------- safeguards
@@ -317,7 +524,8 @@ class LLMClient:
                                   "The daily call cap is not set.")
 
     def _reserve_attempt(self, kind: str, model_id: str,
-                         request_id: str) -> float:
+                         request_id: str,
+                         deadline: Optional[float] = None) -> float:
         """Atomically claim one API attempt and schedule it. Returns
         the seconds to wait first. This single locked transaction is
         what makes the cap and the throttle safe against concurrent
@@ -330,7 +538,8 @@ class LLMClient:
         now = _now()
         day = pacific_day(now)
         try:
-            with closing(_connect(self._calls_path)) as conn:
+            with closing(_connect(self._calls_path,
+                                  _db_wait(deadline))) as conn:
                 # BEGIN IMMEDIATE takes SQLite's write lock NOW. Any
                 # other caller (thread or program) that tries the same
                 # waits here until we COMMIT or ROLLBACK. So "count,
@@ -352,6 +561,11 @@ class LLMClient:
                         now if last is None
                         else max(now, last + interval))
                     wait = scheduled - now
+                    # An attempt that could only start too late is not
+                    # recorded, so it does not use up the cap.
+                    if deadline is not None and max(
+                            scheduled, _now()) >= deadline:
+                        raise LLMBudgetError("budget_time")
                     conn.execute(
                         "INSERT INTO api_attempts (day, scheduled_ts,"
                         " wait_s, kind, model_id, request_id)"
@@ -367,18 +581,15 @@ class LLMClient:
                     raise
         except sqlite3.OperationalError as exc:
             # Could not get the lock in time. Fail CLOSED: no call.
-            raise LLMError(
-                f"Could not claim an API attempt slot ({exc}); "
-                "no call was made.") from None
+            raise _lock_error(
+                deadline, f"claim an API attempt slot ({exc})") from None
         return wait
 
     def _live_call(self, model_id: str, prompt: str,
                    image_path: Optional[str], max_tokens: int,
                    request_id: str, max_attempts: Optional[int] = None,
-                   time_left_s: Optional[float] = None
+                   deadline: Optional[float] = None
                    ) -> tuple[BackendResult, float]:
-        deadline = None if time_left_s is None else _now() + time_left_s
-
         def wait_for(seconds: float) -> None:
             if deadline is not None and _now() + seconds >= deadline:
                 raise LLMBudgetError("budget_time")
@@ -391,12 +602,18 @@ class LLMClient:
             # Checked again on EVERY attempt, so switching the
             # safeguards back on stops retries at once.
             self._require_live_allowed(model_id)
+            _check_time(deadline)
             kind = "first" if attempt == 0 else "retry"
-            wait = self._reserve_attempt(kind, model_id, request_id)
+            wait = self._reserve_attempt(kind, model_id, request_id,
+                                         deadline)
             if wait > 0:
                 wait_for(wait)                       # throttle wait
                 self._require_live_allowed(model_id)
+            _check_time(deadline)
             start = time.perf_counter()
+            token = _attempt_seconds.set(
+                None if deadline is None else deadline - _now())
+            ticket = _reserved_model.set(model_id)   # counted above
             try:
                 result = self._backend.generate(
                     model_id=model_id, prompt=prompt,
@@ -404,6 +621,7 @@ class LLMClient:
                     temperature=config.TEMPERATURE,
                     thinking_budget=config.THINKING_BUDGET)
             except TransientLLMError as exc:
+                _check_time(deadline)
                 delays = tuple(config.RETRY_DELAYS_S)
                 if attempt >= len(delays):
                     raise LLMError(
@@ -414,12 +632,18 @@ class LLMClient:
                     raise LLMBudgetError("budget_calls") from None
                 wait_for(delays[attempt - 1])        # retry back-off
                 continue
+            except (LLMBlockedError, LLMBudgetError):
+                raise                            # keep the reason code
             except LLMError as exc:
                 raise LLMError(redact(str(exc))) from None
             except Exception as exc:  # noqa: BLE001
                 raise LLMError(
                     f"Backend error {type(exc).__name__}: "
                     f"{redact(str(exc))}") from None
+            finally:                     # success, error or retry
+                _reserved_model.reset(ticket)
+                _attempt_seconds.reset(token)
+            _check_time(deadline)       # a late reply is thrown away
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             return result, elapsed_ms
 
@@ -429,7 +653,7 @@ class LLMClient:
                   max_tokens: int = config.MAX_TOKENS["answer"],
                   prompt_version: Optional[str] = None) -> str:
         """The fingerprint of a call. Two calls share a cached answer
-        only if EVERY one of these seven things is identical."""
+        only if EVERY one of these eight things is identical."""
         image_hash = None
         if image_path:
             image_hash = hashlib.sha256(
@@ -442,11 +666,14 @@ class LLMClient:
             "temperature": config.TEMPERATURE,     # 5 temperature
             "thinking_budget": config.THINKING_BUDGET,  # 6 thinking
             "max_tokens": max_tokens,              # 7 token limit
+            # 8 thinking level (None until config.py defines one)
+            "thinking_level": getattr(config, "THINKING_LEVEL", None),
         }
         return _sha256(json.dumps(payload, sort_keys=True))
 
-    def _cache_get(self, key: str) -> Optional[dict]:
-        with closing(_connect(self._cache_path)) as conn:
+    def _cache_get(self, key: str,
+                   timeout: Optional[float] = None) -> Optional[dict]:
+        with closing(_connect(self._cache_path, timeout)) as conn:
             row = conn.execute(
                 "SELECT response_text, tokens_in, tokens_out,"
                 " tokens_thinking, ms FROM cache WHERE key = ?",
@@ -458,8 +685,9 @@ class LLMClient:
                 "ms": row[4]}
 
     def _cache_put(self, key: str, model_id: str,
-                   result: BackendResult, ms: float) -> None:
-        with closing(_connect(self._cache_path)) as conn:
+                   result: BackendResult, ms: float,
+                   timeout: Optional[float] = None) -> None:
+        with closing(_connect(self._cache_path, timeout)) as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO cache"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -479,18 +707,33 @@ class LLMClient:
             tokens_thinking=tthink, ms=ms, shadow_usd=cost,
             detail={"model_key": model_key})
 
+    def _log_success(self, request_id: str, model_id: str,
+                     prompt_hash: str, step: config.Step,
+                     deadline: Optional[float]) -> None:
+        """With a deadline, a locked log is noted in the step instead of
+        losing a reply that arrived in time."""
+        try:
+            self._log(request_id, model_id, prompt_hash, step, None,
+                      _db_wait(deadline))
+        except sqlite3.OperationalError:
+            if deadline is None:
+                raise
+            step.detail["log"] = "skipped_locked"
+
     def _log(self, request_id: str, model_id: str, prompt_hash: str,
-             step: config.Step, error: Optional[str]) -> None:
+             step: config.Step, error: Optional[str],
+             timeout: Optional[float] = None) -> None:
         self.log_call(config.CallLog(
             request_id=request_id, model=model_id,
             prompt_hash=prompt_hash, cached=step.cached,
             tokens_in=step.tokens_in, tokens_out=step.tokens_out,
             tokens_thinking=step.tokens_thinking, ms=step.ms,
             shadow_usd=step.shadow_usd, error=error,
-            timestamp=_now()))
+            timestamp=_now()), timeout)
 
-    def log_call(self, entry: config.CallLog) -> None:
-        with closing(_connect(self._calls_path)) as conn:
+    def log_call(self, entry: config.CallLog,
+                 timeout: Optional[float] = None) -> None:
+        with closing(_connect(self._calls_path, timeout)) as conn:
             conn.execute(
                 "INSERT INTO calls (timestamp, request_id, model,"
                 " prompt_hash, cached, tokens_in, tokens_out,"

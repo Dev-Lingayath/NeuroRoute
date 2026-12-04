@@ -4,9 +4,9 @@
 
 SNH'26 · AI Track · Problem SNH-AI-02 · Individual submission
 
-> **Project status — 3 December 2026: Incomplete**
+> **Project status — 4 December 2026: Incomplete**
 >
-> NeuroRoute currently has a tested routing and execution core, local semantic retrieval over a fictional enterprise handbook, and a scripted offline demonstration. **No live language model has generated an answer in the application.** Calibration and final evaluation have not been run. There are no measured accuracy, latency, cost, or reliability results.
+> NeuroRoute currently has a tested routing and execution core, local semantic retrieval over a fictional enterprise handbook, and a scripted offline demonstration. **No live language model has generated an answer in the application,** which uses scripted replies. Separately, on 4 December 2026, one live end-to-end test passed: a single `gemini-3.1-flash-lite` request about the fictional handbook went through the actual executor, using a temporary script that is not part of this repository. It ended as `RETURNED_UNVERIFIED` because no evidence check is connected. Calibration and final evaluation have not been run. There are no measured accuracy, latency, cost, or reliability results.
 
 The project specification describes the intended complete system; this repository does not yet implement every specified component. See [the specification](docs/NeuroRoute_Specification.pdf) and [submission readiness report](docs/SUBMISSION_READINESS.md).
 
@@ -53,7 +53,7 @@ The current implementation is an **offline prototype**. Its routing, graph execu
 - Wilson confidence-interval calculation.
 - SQLite call and trace logging code.
 
-The full local test suite last reported **729 passed** on 3 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+The full local test suite last reported **813 passed** on 4 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
 
 ### Partially implemented
 
@@ -73,7 +73,12 @@ The full local test suite last reported **729 passed** on 3 December 2026. These
 
 ### Not implemented
 
-- A live LLM backend. The backend is a placeholder, and live calls are disabled.
+- Live model replies in the application. A Gemini text backend exists in `llm_client.py`, but the Streamlit demonstration does not use it, and **live API calls are disabled by default**. Only the small model has been tried live; this does not show that every graph can generate live, and the large model is untested. Image input is not supported. The backend's safeguards are:
+  - a daily call cap, unset by default, which blocks all live calls;
+  - a model allow-list, empty by default;
+  - a one-use reservation for each counted attempt, which prevents accidental calls that bypass `LLMClient` (not deliberate bypass by code in the same process);
+  - deadlines that cancel the network request (DNS lookup and local setup cannot be cancelled and may overrun);
+  - SDK retries and redirects disabled; any retry is made by `LLMClient` and counts towards the cap.
 - An evidence/NLI check connected to the execution pipeline. An NLI model was tested separately in exploratory scripts but is not used by the application.
 - Trained routing classifiers.
 - A connected embedding-similarity risk layer.
@@ -105,7 +110,7 @@ flowchart TD
     K --> L
 ```
 
-The five graph names are the current text execution paths. The graph code includes budgets and failure-targeted escalation. The live generation and evidence-verification portions of the intended architecture are not connected.
+The five graph names are the current text execution paths. The graph code includes budgets and failure-targeted escalation. A Gemini text backend exists, but the Streamlit app does not use it: its replies are still scripted, and live calls are disabled by default. The evidence-verification portion of the intended architecture is not connected.
 
 ### Handbook retrieval
 
@@ -167,7 +172,7 @@ After the pinned MiniLM model has been made available locally, build the index:
 .\.venv\Scripts\python.exe -X utf8 data_prep.py kb-handbook
 ```
 
-This command uses the local model; it does not configure a live LLM backend.
+This command uses the local model only. It does not use or enable the Gemini backend in `llm_client.py`; live calls remain disabled by default, and the Streamlit app still uses scripted replies.
 
 ### Launch the offline demonstration
 
@@ -185,7 +190,7 @@ Run the complete test suite:
 .\.venv\Scripts\python.exe -X utf8 -B -m pytest tests -q -p no:cacheprovider
 ```
 
-Last reported result: **729 passed** (3 December 2026).
+Last reported result: **813 passed** (4 December 2026).
 
 Tests use fake model components and synthetic test data. A passing test suite establishes tested software behaviour under those test conditions; it does not establish answer accuracy, safety performance on real users, model quality, or cost/latency performance.
 
@@ -195,7 +200,7 @@ Tests use fake model components and synthetic test data. A passing test suite es
 |---|---|
 | `app.py` | Streamlit offline demonstration |
 | `config.py` | Shared configuration, limits, and data definitions |
-| `llm_client.py` | LLM client interface and safeguards; live backend is a placeholder |
+| `llm_client.py` | LLM client, safeguards, cache and call log, and the Gemini text backend (live calls off by default) |
 | `router.py` | Input handling, risk rules, and route selection |
 | `executor.py` | Execution graphs, checks, budgets, and escalation |
 | `data_prep.py` | Data preparation and handbook-index utilities |
@@ -237,7 +242,7 @@ The draft test set and private review material are intentionally not included in
 
 ### Evaluation results
 
-**No evaluation metrics are available.** Accuracy, cost, latency, reliability, baseline comparisons, and risk-gate precision/recall remain unmeasured. Do not interpret the 729 passing unit tests as evaluation results.
+**No evaluation metrics are available.** Accuracy, cost, latency, reliability, baseline comparisons, and risk-gate precision/recall remain unmeasured. Do not interpret the 813 passing unit tests as evaluation results.
 
 If results are produced later, they should be reported only from the authorised evaluation artifacts, with the evaluation protocol and limitations disclosed.
 
@@ -250,7 +255,7 @@ The current design includes safeguards intended to prevent accidental or unautho
 - The daily call cap is unset, which blocks live calls.
 - The project budget for paid API usage is INR 0; paid API use is not part of the approved plan.
 - Local tests use fake LLM clients.
-- The LLM client applies cache-first handling, call limits, and a minimum request interval when live calling is eventually configured.
+- The LLM client applies cache-first handling, call limits, and a minimum request interval to calls made through the Gemini backend.
 
 These controls do not make the prototype a complete security or privacy solution. In particular, the existing response cache stores model replies as plain text without expiry or redaction. Trace redaction is best-effort and pattern-based. Names, email addresses, other personal data, and unrecognised secrets may remain in stored data. Review [`docs/PRIVACY_AND_RETENTION.md`](docs/PRIVACY_AND_RETENTION.md) before using the software with sensitive information.
 
@@ -260,7 +265,7 @@ Do not put real confidential enterprise data, personal information, credentials,
 
 The most important gaps between the current prototype and the intended system are:
 
-1. Implement and separately approve a real model backend while preserving the no-paid-usage policy and explicit call safeguards.
+1. Connect the existing Gemini backend to the application, which still uses scripted replies, and verify the large model. Live calls stay disabled by default, and the no-paid-usage policy and explicit call safeguards still apply.
 2. Train and validate the routing classifiers.
 3. Connect and evaluate the embedding-similarity risk layer.
 4. Implement evidence verification and a real verifier.
@@ -283,6 +288,8 @@ In particular:
 - Some calibration labels and grading rules were AI-proposed and author-approved; they are not independent blind labels.
 - The 170-question draft test set and answer keys are AI-generated and have not been frozen or evaluated.
 - The demonstration's model replies are scripted.
+- On 4 December 2026, Claude Code assisted with implementing the Gemini backend in `llm_client.py`, its tests, test network safeguards and related documentation.
+- On 3 December 2026, Claude Code drafted the prompt files `prompts/answer.txt`, `prompts/rewrite.txt` and `prompts/verifier.txt`.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
 
@@ -298,4 +305,4 @@ AI assistance and data provenance are disclosed because they affect how the curr
 
 ---
 
-*Status and test information in this README reflect the project state reported on 3 December 2026. Update this document when implementation or verification status changes; do not replace unmeasured results with estimates.*
+*Status and test information in this README reflect the project state reported on 4 December 2026. Update this document when implementation or verification status changes; do not replace unmeasured results with estimates.*

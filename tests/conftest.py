@@ -2,7 +2,8 @@
 
 Beginner note: pytest loads this file automatically. It gives every
 test:
-  * a network block, so no test can reach the internet by accident;
+  * a network block on ordinary and asyncio connections. It does NOT
+    block DNS lookups, UDP or child processes;
   * a fake language model (FakeLLMBackend) with scripted answers;
   * a fake clock, so "waiting" tests finish instantly.
 No real API key is ever used. The key shown below is made up.
@@ -14,6 +15,8 @@ every change after each test, so nothing leaks into production code.
 """
 from __future__ import annotations
 
+import asyncio.proactor_events
+import asyncio.selector_events
 import json
 
 import hashlib
@@ -52,6 +55,21 @@ def _block_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket.socket, "connect_ex", refuse)
     monkeypatch.setattr(socket, "create_connection", refuse)
+
+    # asyncio on Windows (Proactor) connects without socket.connect, so
+    # both event-loop types need their own block. This computer is
+    # still allowed.
+    for loop_class in (asyncio.proactor_events.BaseProactorEventLoop,
+                       asyncio.selector_events.BaseSelectorEventLoop):
+        original = loop_class.sock_connect
+
+        async def local_only(self, sock, address, _original=original):
+            if address[0] not in ("127.0.0.1", "::1"):
+                raise RuntimeError(
+                    "Async network access is blocked in tests.")
+            return await _original(self, sock, address)
+
+        monkeypatch.setattr(loop_class, "sock_connect", local_only)
 
 
 @pytest.fixture(autouse=True)
