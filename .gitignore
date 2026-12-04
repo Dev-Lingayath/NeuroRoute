@@ -40,3 +40,7 @@ logs/
 
 # Private grading maps
 results/calib/private/
+
+# React front end: installed packages and build output
+frontend/node_modules/
+frontend/dist/

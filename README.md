@@ -6,7 +6,7 @@ SNH'26 · AI Track · Problem SNH-AI-02 · Individual submission
 
 > **Project status — 4 December 2026: Incomplete**
 >
-> NeuroRoute currently has a tested routing and execution core, local semantic retrieval over a fictional enterprise handbook, and a scripted offline demonstration. The application uses scripted replies by default. An opt-in live mode (`--live`) now exists. On 4 December 2026 the author ran it in the browser: **one real Gemini answer was generated through the application**, and a high-risk request was blocked before any model call. **No answer is independently verified.** Otherwise live mode has been tested with mocked replies. Separately, on 4 December 2026, one live end-to-end test passed: a single `gemini-3.1-flash-lite` request about the fictional handbook went through the actual executor, using a temporary script that is not part of this repository. It ended as `RETURNED_UNVERIFIED` because no evidence check is connected. Calibration and final evaluation have not been run. There are no measured accuracy, latency, cost, or reliability results.
+> NeuroRoute currently has a tested routing and execution core, local semantic retrieval over a fictional enterprise handbook, and a scripted offline demonstration. The application uses scripted replies by default. An opt-in live mode (`--live`) now exists. On 4 December 2026 the author ran it in the browser: **one real Gemini answer was generated through the application**, and a high-risk request was blocked before any model call. **No answer is independently verified.** Otherwise live mode has been tested with mocked replies. Separately, on 4 December 2026, one live end-to-end test passed: a single `gemini-3.1-flash-lite` request about the fictional handbook went through the actual executor, using a temporary script that is not part of this repository. It ended as `RETURNED_UNVERIFIED` because no evidence check is connected. A React browser front end now exists alongside the Streamlit app; it has been tested in offline mode only. Calibration and final evaluation have not been run. There are no measured accuracy, latency, cost, or reliability results.
 
 The project specification describes the intended complete system; this repository does not yet implement every specified component. See [the specification](docs/NeuroRoute_Specification.pdf) and [submission readiness report](docs/SUBMISSION_READINESS.md).
 
@@ -20,6 +20,7 @@ The project specification describes the intended complete system; this repositor
 - [Technology](#technology)
 - [Quick start](#quick-start)
 - [Build the handbook index](#build-the-handbook-index)
+- [React front end](#react-front-end)
 - [Run tests](#run-tests)
 - [Repository structure](#repository-structure)
 - [Data and evaluation status](#data-and-evaluation-status)
@@ -73,7 +74,7 @@ The full local test suite last reported **916 passed** on 4 December 2026. These
 
 ### Not implemented
 
-- Live model replies by default, or for every graph. The Gemini text backend in `llm_client.py` is used by the Streamlit app only in its opt-in live mode; **live API calls are disabled by default**. Only the small model has been tried live; this does not show that every graph can generate live, and the large model is untested. Image input is not supported. The backend's safeguards are:
+- Live model replies by default, or for every graph. The Gemini text backend in `llm_client.py` is used by the Streamlit app and the local API only in their opt-in live mode; **live API calls are disabled by default**. Only the small model has been tried live; this does not show that every graph can generate live, and the large model is untested. Image input is not supported. The backend's safeguards are:
   - a daily call cap, unset by default, which blocks all live calls;
   - a model allow-list, empty by default;
   - a one-use reservation for each counted attempt, which prevents accidental calls that bypass `LLMClient` (not deliberate bypass by code in the same process);
@@ -110,7 +111,7 @@ flowchart TD
     K --> L
 ```
 
-The five graph names are the current text execution paths. The graph code includes budgets and failure-targeted escalation. The Streamlit app uses scripted replies by default and calls the Gemini backend only in its opt-in live mode. The evidence-verification portion of the intended architecture is not connected.
+The five graph names are the current text execution paths. The graph code includes budgets and failure-targeted escalation. The Streamlit app and the local API use scripted replies by default and call the Gemini backend only in their opt-in live mode. The evidence-verification portion of the intended architecture is not connected.
 
 ### Handbook retrieval
 
@@ -129,7 +130,8 @@ Retrieval does not cover SQuAD or other public knowledge sources. Search quality
 | Area | Technology |
 |---|---|
 | Language | Python 3.11 |
-| Application interface | Streamlit |
+| Application interface | Streamlit; also React 19, Vite and TypeScript with Tailwind CSS and shadcn/ui |
+| Local API | FastAPI |
 | Routing and execution | Python modules |
 | Semantic embeddings | Sentence Transformers (`all-MiniLM-L6-v2`) |
 | Vector store | ChromaDB |
@@ -138,7 +140,7 @@ Retrieval does not cover SQuAD or other public knowledge sources. Search quality
 | Testing | pytest |
 | Configuration | Python configuration and `python-dotenv` |
 
-Exact pinned package versions are recorded in [`requirements.txt`](requirements.txt). The installed dependency set was checked in the development environment; a clean-machine installation has not yet been verified.
+Exact pinned package versions are recorded in [`requirements.txt`](requirements.txt) and, for the React front end, [`frontend/package.json`](frontend/package.json). The installed dependency set was checked in the development environment; a clean-machine installation has not yet been verified.
 
 ## Quick start
 
@@ -209,16 +211,84 @@ The author's browser test of 4 December 2026, using the Streamlit app:
 
 The answer was **not independently verified**: no evidence check or verifier ran on it. Two requests show that these two paths behaved this way once. They measure nothing about accuracy or safety.
 
-### Local API for a browser front end
+## React front end
 
-A FastAPI interface in `app.py`, for a front end that is not built yet:
+A browser interface in `frontend/`, in addition to the Streamlit app. Streamlit remains available as a fallback, with the commands above.
+
+### Setup
+
+You need the Python environment and handbook index described under [Quick start](#quick-start), and Node.js `>=22.12.0` with npm (developed with Node 23.6.1 and npm 10.9.2). Install the front-end packages once:
 
 ```powershell
-.\.venv\Scripts\python.exe -X utf8 app.py --api          # offline
-.\.venv\Scripts\python.exe -X utf8 app.py --api --live   # live
+cd frontend
+npm ci
+cd ..
 ```
 
-It listens on `127.0.0.1:8000` only, with `GET /api/status` and `POST /api/query`. The mode is fixed at startup, one request runs at a time, and requests naming other hosts or origins are refused. It has no login. It has been tested with scripted and mocked replies only.
+### Start it (offline demonstration)
+
+Use two PowerShell windows, both starting in the project folder.
+
+Window 1, the FastAPI backend:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python app.py --api
+```
+
+If PowerShell prevents activation, run `.\.venv\Scripts\python.exe app.py --api` instead.
+
+Window 2, the React development server:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Then open <http://127.0.0.1:5173>. Press `Ctrl+C` in each window to stop. Both ports (8000 and 5173) must be free.
+
+To type-check and build, run `npm run build` in `frontend/`. FastAPI does not serve the built files, so use the development server to view the interface.
+
+### Offline and live modes
+
+The mode is chosen when the backend starts and cannot be changed from the browser. The page header shows which one is running, or that the backend is disconnected.
+
+| Mode | Backend command | Behaviour |
+|---|---|---|
+| Offline demonstration (default) | `python app.py --api` | Replies are scripted. Gemini is not called. A question without a script gets a fixed "not found" style reply, not a generated answer. |
+| Live | `python app.py --api --live` | Real Gemini calls, under the same safeguards and `.env` requirements as [Optional live mode](#optional-live-mode). |
+
+> **Warning: live mode can consume API quota.** Every question sent may use one or more of the 10 attempts allowed per quota day, retries included, and the question and any retrieved passages go to Google. Use only fictional data and a free-tier key from a project with billing disabled. In the React screen, **Send** or Enter submits at once.
+
+The React screen has not been tried in live mode.
+
+### How the parts fit together
+
+```mermaid
+flowchart LR
+    R[React + Vite + TypeScript<br/>display only] -->|/api, through the Vite proxy| A[FastAPI in app.py]
+    S[Streamlit in app.py] --> C
+    A --> C[NeuroRoute routing, retrieval,<br/>execution and safety logic]
+    C -->|live mode only| G[Gemini backend]
+```
+
+Routing, risk rating, checks and statuses are decided in Python. The React code displays what the API returns, and it holds no API key.
+
+The API listens on `127.0.0.1:8000` only, with `GET /api/status` and `POST /api/query`. One request runs at a time, and requests naming other hosts or origins are refused. It has no login. Its automated tests use scripted and mocked replies only.
+
+### What the screen shows, and its limits
+
+- Answers are not independently verified, and `RETURNED UNVERIFIED` is shown with them.
+- Classification is by keyword rules, not a trained classifier.
+- Passages are labelled "Retrieved passages (not verified citations)".
+- Each question is handled on its own. Recent requests are kept only until the page is closed.
+- No image upload, budget profile choice or results page.
+- Below 1024 px width the right-hand panel is hidden.
+- There are no automated front-end tests in the repository. It has been checked by hand-run browser scripts in offline mode.
+
+### Relation to the specification
+
+The [specification](docs/NeuroRoute_Specification.pdf) describes a **Streamlit** interface with two pages, a live demo and results. The React front end is an additional interface, not something the specification asks for. It does not replace the Streamlit app and does not by itself fulfil any outstanding requirement; in particular, neither interface has the specified results page.
 
 ## Run tests
 
@@ -237,6 +307,7 @@ Tests use fake model components and synthetic test data. A passing test suite es
 | Path | Purpose |
 |---|---|
 | `app.py` | Streamlit demonstration (offline by default, optional live mode) and the local API |
+| `frontend/` | React browser front end for the local API |
 | `config.py` | Shared configuration, limits, and data definitions |
 | `llm_client.py` | LLM client, safeguards, cache and call log, and the Gemini text backend (live calls off by default) |
 | `router.py` | Input handling, risk rules, and route selection |
@@ -330,6 +401,7 @@ In particular:
 - On 4 December 2026, Claude Code assisted with implementing the Gemini backend in `llm_client.py`, its tests, test network safeguards and related documentation.
 - On 4 December 2026, Claude Code also implemented the app's live mode: changes to `app.py`, `executor.py` and `config.py`, the new `tests/test_live_mode.py` and the related README text.
 - On 4 December 2026, Claude Code also implemented the local API: changes to `app.py` and `requirements.txt`, the new `tests/test_api.py` and the related README text.
+- On 4 December 2026, Claude Code wrote the React front end: the configuration and source files in `frontend/`, the `.gitignore` entries for it and the related README text. The components in `frontend/src/components/ui/` were generated by the shadcn tool (version 4.24.0), run by Claude Code. The author set the requirements and approved the work in steps; this code should not be read as independently written by the author, and approval is not a line-by-line code review.
 - On 3 December 2026, Claude Code drafted the prompt files `prompts/answer.txt`, `prompts/rewrite.txt` and `prompts/verifier.txt`.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.

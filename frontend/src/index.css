@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* One dark theme. System fonts only: nothing is fetched from outside. */
+:root {
+  --background: #080b12;
+  --foreground: #e2e8f0;
+  --card: #0f1420;
+  --card-foreground: #e2e8f0;
+  --popover: #0f1420;
+  --popover-foreground: #e2e8f0;
+  --primary: #22b8d6;
+  --primary-foreground: #041217;
+  --secondary: #1a2231;
+  --secondary-foreground: #e2e8f0;
+  --muted: #141b28;
+  --muted-foreground: #8b98ad;
+  --accent: #1a2231;
+  --accent-foreground: #e2e8f0;
+  --destructive: #ef4444;
+  --warning: #f5a524;
+  --border: #1f2838;
+  --input: #2a3447;
+  --ring: #22b8d6;
+  --sidebar: #0b0f18;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-warning: var(--warning);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+}
+
+@layer base {
+  * { border-color: var(--border); }
+  html, body, #root { height: 100%; }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    color-scheme: dark;
+    font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}
