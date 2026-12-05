@@ -1,7 +1,9 @@
 # Specification compliance matrix
 
 Source: `docs/NeuroRoute_Specification.pdf` v3.0. Checked 5 December 2026 on
-branch `feature/graph-explorer-m1` at `00f95eb` **plus uncommitted changes**.
+branch `feature/graph-explorer-m1`. The changes are committed and pushed; the
+latest commit is `fa654887eb75968aeef41dc6314bc740ceeb93c4`. `main` remains at
+`84f7621`.
 
 ## Status and evidence
 
