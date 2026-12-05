@@ -34,12 +34,18 @@ Requirement-by-requirement detail: docs/SPECIFICATION_COMPLIANCE_MATRIX.md.
 
 ## State of the repository
 
-- Branch `feature/graph-explorer-m1`, last commit `00f95eb`.
-- The evidence-check work of 5 December (code, tests, diagnostics, these
-  documents) is **not committed**.
-- The branch's remote copy is at `9e29ea3`; `origin/main` is at `84f7621`,
-  which has neither the Graph Explorer nor anything after it. **A reviewer
-  looking at GitHub today does not see the current work.**
+As of commit `0c5aaec` (5 December 2026).
+
+- The repository is **public** (confirmed by the author).
+- Branch `feature/graph-explorer-m1`, commit `0c5aaec`, "Add optional local NLI
+  verification, diagnostics and compliance audit".
+- Phase 0 and Phase 1, 1.1 and 1.2 work, with the diagnostic documents, is
+  committed and pushed to this branch.
+- Nothing has been merged into `main`, which remains at `84f7621`. It has
+  neither the Graph Explorer nor anything after it. **A reviewer who opens the
+  repository on `main`, the default branch, does not see the current work.**
+- `data/review/` and `docs/d3_review/` are deliberately not committed;
+  `data/draft_test/` is ignored by Git. GitHub holds no backup of them.
 - No release tag. No `final-eval` tag.
 
 ## Mandatory requirements
@@ -214,7 +220,7 @@ no language model was called. 95% Wilson intervals.
 | train (450), tune (150), calib (150) split files | **Not done**: `data/train.jsonl`, `tune.jsonl`, `calib.jsonl` do not exist |
 | 60-item label audit | **Needs you**: `data/audit/` is empty |
 | Test set (170, approved) | **Needs you**: you must write the questions and keys. The existing draft is AI-generated and seen by the assisting AI. |
-| Risk banks | AI-drafted, reviewed |
+| Risk banks | **Needs you**: AI-drafted. The benign bank is marked approved; the positive bank (60 items) is still draft |
 | Blind grading | **Needs you** |
 | Baselines, calibration run, final run | **Not done** |
 | Accuracy, cost, latency, bootstrap results | **[TO MEASURE]** |
@@ -287,15 +293,18 @@ The NLI model is not needed for the default demonstration.
 
 ## Before upload
 
-- [ ] **Needs you:** approve a commit, then push, and decide about `main`.
+- [x] Commit and push the current work to `feature/graph-explorer-m1`.
+- [ ] **Needs you:** decide whether to update `main`, or submit a link to the
+  feature branch.
 - [ ] **Needs you:** try setup from a fresh clone.
 - [ ] **Needs you:** confirm deadline and time zone; video rules; required files
-  and form fields; repository access; AI-assistance rules; registration. Ask in
+  and form fields; which branch link to give; AI-assistance rules;
+  registration. Ask in
   writing what counts as prior work (specification section 1.4).
 - [ ] **Needs you:** rehearse, record, keep a backup copy.
 - [ ] **Needs you:** fill the form listing only what works.
-- [ ] **Needs you:** decide whether reviewers may see the specification PDF.
-- [ ] Keep `data/review/`, `docs/d3_review/`, `data/draft_test/` and
-  `data/test/` out of any commit unless you decide otherwise.
+- [ ] **Needs you:** the specification PDF is already public (tracked on both
+  branches). Decide whether that is acceptable.
+- [ ] Keep `data/review/` and `docs/d3_review/` private and out of any commit, and keep a separate private backup of them: the repository is public and GitHub holds no backup of these folders. Also keep `data/draft_test/` and `data/test/` out of any commit.
 - [ ] Check that no `.env`, key, database or model file is staged.
 - [ ] Submit early and save the confirmation.
