@@ -135,7 +135,7 @@ def test_missing_retriever_raises(setup):
     (None, "A claim.", "unavailable"),
     (nli(0.5, 0.9), "A claim.", "contradiction"),
     (nli(0.1, 0.49), "A claim.", "unsupported"),
-    (nli(0.1, float("nan")), "A claim.", "unsupported"),
+    (nli(0.1, float("nan")), "A claim.", "unavailable"),   # invalid output
     (nli(), None, "unsupported"),
     (nli(), "One. Two. Three. Four.", "unsupported")])
 def test_nli_failures(scorer, statement, code):

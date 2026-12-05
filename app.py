@@ -4,6 +4,8 @@ Run:       streamlit run app.py              (offline, the default)
 Live mode: streamlit run app.py -- --live    (real Gemini calls)
 Local API: python app.py --api [--live]      (127.0.0.1:8000, for the
            browser front end; same two modes, fixed at startup)
+Add --nli to any of these to switch on the local evidence model. It is
+off by default; the notes about "no evidence model" apply when it is off.
 
 Live mode loads the API key from .env, uses the LIVE_DEMO settings in
 config.py (small model only, daily cap) and sends the question and the
@@ -149,28 +151,67 @@ def load_retriever():
             f"could not start ({type(exc).__name__})")
 
 
+# ----------------------------------------------- local evidence model
+def preload(nli) -> None:
+    """Load before the request starts, so loading does not use up the
+    request's time limit. A failure is kept on the object and shows in the
+    check result; it is not raised here."""
+    try:
+        nli.load()
+    except executor.NLIUnavailable:
+        pass
+
+
+def _evidence(nli, search: "Recording"):
+    """The scorer for one request, or None. Without handbook search there
+    is nothing to compare, and adding a search would only fail."""
+    if nli is None or isinstance(search.inner, UnavailableRetriever):
+        return None
+    preload(nli)
+    return nli
+
+
+def evidence_status(nli) -> str:
+    """Never says "loaded" before a load has succeeded."""
+    if nli.load_error is not None:
+        return f"Evidence model UNAVAILABLE: {nli.load_error}."
+    if nli.loaded:
+        return "Evidence model loaded from this computer (CPU)."
+    return "Evidence model switched on, not loaded yet."
+
+
 # ------------------------------------------------------ one request
 def run_demo(question: str, scenario_name: str = CUSTOM,
-             retriever=None) -> tuple[config.Trace, list]:
+             retriever=None, nli=None) -> tuple[config.Trace, list]:
     """(trace, passages found). A script is used only for its own exact
     question, so a changed question never gets a canned answer."""
     scenario = SCENARIOS.get(scenario_name)
     if scenario and question.strip() != scenario.question:
         scenario = None
     search = Recording(retriever or load_retriever())
+    evidence = _evidence(nli, search)
+    # With real evidence there is no point adding a fake review: it
+    # reviews nothing and would read like a failed one.
     components = executor.Components(
-        llm=ScriptedModel(scenario), retriever=search, nli=None,
-        verifier=executor.FakeVerifier())      # reviews nothing
+        llm=ScriptedModel(scenario), retriever=search, nli=evidence,
+        verifier=None if evidence else executor.FakeVerifier())
     trace = executor.run(config.Query("demo", question), components)
     return trace, search.found
 
 
-def run_live(question: str, retriever, llm=None):
+def run_live(question: str, retriever, llm=None, nli=None):
     """(trace, passages, problem). Real model only; never a script."""
     llm = llm or executor.LiveLLM()
     llm.problem = None
     search = Recording(retriever)
-    components = executor.Components(llm=llm, retriever=search, nli=None)
+    evidence = _evidence(nli, search)
+    components = executor.Components(llm=llm, retriever=search, nli=evidence)
+    # The evidence check can lead to "add a verifier". Offer one only if
+    # its model is approved, so an answered request is not turned into an
+    # ERROR by a call that must be blocked. Nothing is accepted without it.
+    if evidence and (config.MODELS.get("verifier")
+                     not in config.APPROVED_LIVE_MODELS):
+        components.verifier = None
     trace = executor.run(config.Query("live", question), components)
     return trace, search.found, llm.problem
 
@@ -392,6 +433,29 @@ def check_rows(trace: config.Trace) -> list[dict]:
             for c in trace.checks.values()]
 
 
+def claim_rows(trace: config.Trace) -> list[dict]:
+    """Per-claim evidence results of the last answer, if a scorer ran."""
+    check = trace.checks.get("nli")
+    if check is None:
+        return []
+
+    def number(value) -> str:
+        return NOT_RECORDED if value is None else f"{value:.2f}"
+
+    def source(c, key) -> str:
+        return check.detail["windows"][c[key]]["passage_id"]
+
+    return [{"claim": c["claim"],
+             "result": ("conflicting evidence" if c["conflicting_evidence"]
+                        else c["label"]),
+             "contradiction": number(c["contradiction"]),
+             "entailment": number(c["entailment"]),
+             "neutral": number(c["neutral"]),
+             "best passage": source(c, "entailment_window"),
+             "most contradicting passage": source(c, "contradiction_window")}
+            for c in check.detail.get("claims", [])]
+
+
 def escalation_rows(trace: config.Trace) -> list[dict]:
     rows = []
     for item in trace.escalations:
@@ -474,6 +538,8 @@ def flow_stages(trace: config.Trace, live: bool = False
         checked = [
             f"{c.name}: unavailable, no model"
             if c.reason == "no evidence model is available"
+            else f"{c.name}: unavailable"
+            if c.detail.get("code") == "unavailable"
             else f"{c.name}: {CHECK_WORDS.get(c.status, c.status)}"
             for c in trace.checks.values() if c.status != "n/a"]
         if checked:
@@ -494,6 +560,7 @@ def main() -> None:
     import streamlit as st
 
     live = "--live" in sys.argv[1:]
+    nli_on = "--nli" in sys.argv[1:]
     if live:
         enable_live()
 
@@ -507,6 +574,13 @@ def main() -> None:
             "LIVE MODE. Your question and the handbook passages found are "
             "sent to Google's Gemini free tier. Use fictional data only. "
             "No answer is verified.", icon=":material/cloud_upload:")
+    elif nli_on:
+        st.warning(
+            "OFFLINE DEMONSTRATION with the local evidence check switched "
+            "on. Model replies are scripted and were not written for this "
+            "path, so some requests end differently or fail the check. No "
+            "verifier is connected. Nothing here is a performance "
+            "measurement.", icon=":material/warning:")
     else:
         st.warning(
             "OFFLINE DEMONSTRATION. Model replies are scripted and no "
@@ -527,10 +601,23 @@ def main() -> None:
         retriever = UnavailableRetriever(reason)
         st.error(f"RETRIEVAL UNAVAILABLE: {reason}")
 
+    @st.cache_resource
+    def evidence_model(folder: str):    # one load for the whole server
+        return executor.LocalNLI(folder=folder)
+
+    nli = None
+    if nli_on:
+        nli = evidence_model(str(executor.LocalNLI().folder))
+        if isinstance(retriever, UnavailableRetriever):
+            st.error("The evidence check needs handbook search, so it is "
+                     "off for now.")
+        status_line = st.empty()
+        status_line.caption(evidence_status(nli))
+
     with st.container(border=True):
         name = st.selectbox("Scenario", [*SCENARIOS, CUSTOM])
         scenario = SCENARIOS.get(name)
-        if scenario and not live:
+        if scenario and not live and not nli_on:
             st.caption(scenario.shows)
         question = st.text_area(
             "Question", scenario.question if scenario else "",
@@ -542,13 +629,19 @@ def main() -> None:
     if not question.strip():
         st.error("Type a question first.")
         return
+    if nli is not None and not isinstance(retriever, UnavailableRetriever):
+        with st.spinner("Loading the local evidence model..."):
+            preload(nli)
+        status_line.caption(evidence_status(nli))
+        if nli.load_error is not None:
+            st.error(evidence_status(nli))
     if not live:
-        trace, passages = run_demo(question, name, retriever)
+        trace, passages = run_demo(question, name, retriever, nli)
         show_result(st, trace, passages)
         return
     try:
         with st.spinner("Calling Gemini..."):
-            trace, passages, problem = run_live(question, retriever)
+            trace, passages, problem = run_live(question, retriever, nli=nli)
     except Exception as exc:        # type name only
         st.error(f"Live mode could not start ({type(exc).__name__}).")
         return
@@ -646,6 +739,18 @@ def show_result(st, trace: config.Trace, passages: list,
                 if detailed:
                     with st.expander("Check details"):
                         st.json(detailed)
+
+    claims = claim_rows(trace)
+    if claims:
+        st.subheader("Evidence check per claim")
+        st.table([{k: _plain(v) for k, v in row.items()} for row in claims],
+                 alt="Evidence check results for each claim")
+        st.caption(
+            "Local NLI model, last answer only. It compares each claim "
+            "with two-sentence windows of the passages found. It is not the "
+            "LLM verifier and not reliability acceptance: those are separate "
+            "checks, and a pass here does not make an answer accepted. Its "
+            "accuracy on this handbook has not been measured.")
 
     st.subheader("Escalation summary")
     if trace.escalations:
@@ -998,7 +1103,8 @@ class GraphCatalogue(BaseModel):
     limitations: list[str]
 
 
-def _definition(name: str, live: bool, search_ok: bool) -> GraphDefinition:
+def _definition(name: str, live: bool, search_ok: bool,
+                evidence=None) -> GraphDefinition:
     """One configuration, with availability for THIS server's wiring.
     "needs_component" also covers anything that cannot be reached."""
     searches = "retrieve" in config.GRAPH_STEPS[name]
@@ -1018,6 +1124,11 @@ def _definition(name: str, live: bool, search_ok: bool) -> GraphDefinition:
             failures=list(failures)))
 
     need = "needs_component"
+    # What a working evidence check makes possible. Verifier and
+    # reliability transitions stay unavailable either way.
+    ready = (evidence is not None and evidence.load_error is None
+             and search_ok)
+    ev = "active" if ready else need
     first = "retrieve" if searches else "llm"
     edge("route", first, "risk rated high" if safe
          else "low risk, and the labels select this configuration")
@@ -1061,15 +1172,15 @@ def _definition(name: str, live: bool, search_ok: bool) -> GraphDefinition:
          action="reask_with_calculator_results", failures=("calculator",))
     if searches:
         edge("triage", again, "a claim is contradicted: quote the passage",
-             need, "reask_quoting_passage", ("nli_contradiction",))
+             ev, "reask_quoting_passage", ("nli_contradiction",))
         rewrite = "rewrite_query_and_retrieve_more"
         if large:
-            edge("triage", "rewrite", "a claim is not supported", need,
+            edge("triage", "rewrite", "a claim is not supported", ev,
                  rewrite, ("nli_unsupported",))
         else:
             edge("triage", "rewrite", "answer not found, or empty or "
                  "refused", action=rewrite, failures=("format_not_found",))
-            edge("triage", "rewrite", "a claim is not supported", need,
+            edge("triage", "rewrite", "a claim is not supported", ev,
                  rewrite, ("nli_unsupported",))
         edge("rewrite", "retrieve",
              f"search again, top {config.ESCALATION_TOP_K}")
@@ -1088,7 +1199,7 @@ def _definition(name: str, live: bool, search_ok: bool) -> GraphDefinition:
          "same request would repeat")
     if searches and not safe:
         edge("triage", "HUMAN_REVIEW", "a contradiction stays unresolved",
-             need)
+             ev)
         edge("triage", "HUMAN_REVIEW",
              "the verifier fails or asks for a person", need)
     if safe:
@@ -1096,7 +1207,8 @@ def _definition(name: str, live: bool, search_ok: bool) -> GraphDefinition:
              "the verifier fails or asks for a person", need)
 
     # ---- no failure
-    passed = need if searches else "active"    # evidence check is missing
+    # Sentinel also needs the verifier before "no check failed".
+    passed = "active" if not searches else (need if safe else ev)
     edge("triage", "decide", "no check failed", passed)
     if safe:
         edge("decide", "gate", "enough evidence, at or above "
@@ -1121,7 +1233,7 @@ def _definition(name: str, live: bool, search_ok: bool) -> GraphDefinition:
         else:
             handoff = "to_grounded_reason" if large else "to_grounded"
             edge("decide", handoff, "add search and the evidence check",
-                 need, "add_retrieval_and_nli")
+                 ev, "add_retrieval_and_nli")
     if large:
         edge("decide", again, "multi-step, below the bar and no arithmetic "
              "tags: try a different method", need,
@@ -1136,6 +1248,10 @@ def _definition(name: str, live: bool, search_ok: bool) -> GraphDefinition:
                          "reviews nothing; live mode has no approved "
                          "verifier model."),
     }
+    if ready:
+        del nodes_down["nli"]
+    elif evidence is not None and evidence.load_error is not None:
+        nodes_down["nli"] = (need, evidence_status(evidence))
     if not search_ok:
         nodes_down["retrieve"] = (need, "Handbook search is unavailable.")
     if not model_ok:
@@ -1147,6 +1263,8 @@ def _definition(name: str, live: bool, search_ok: bool) -> GraphDefinition:
         "decide": "No reliability records exist, so evidence is never "
                   "enough.",
     }
+    if ready:
+        notes["nli"] = evidence_status(evidence)
 
     # Anything not reachable over active edges cannot happen today.
     reach, todo = {"route"}, ["route"]
@@ -1186,19 +1304,29 @@ def _definition(name: str, live: bool, search_ok: bool) -> GraphDefinition:
         edges=edges)
 
 
-def graph_catalogue(live: bool = False,
-                    search_ok: bool = True) -> GraphCatalogue:
-    """Plain data for GET /api/graphs. Calls and loads nothing."""
+def graph_catalogue(live: bool = False, search_ok: bool = True,
+                    evidence=None) -> GraphCatalogue:
+    """Plain data for GET /api/graphs. Calls and loads nothing.
+    evidence is the LocalNLI object when --nli is on, else None."""
+    if evidence is None:
+        about_evidence = ("The evidence (NLI) check is not connected, so a "
+                          "request that uses retrieval cannot pass it.")
+    else:
+        about_evidence = (evidence_status(evidence) + " It is not the LLM "
+                          "verifier: no verifier is offered unless its model "
+                          "is approved, and offline there is none.")
     limits = dict(config.PROFILES[config.DEFAULT_PROFILE],
                   max_verifier_calls=config.MAX_VERIFIER_CALLS)
     return GraphCatalogue(
         version=GRAPH_DEFINITION_VERSION,
         mode="live" if live else "offline",
         outcomes=list(OUTCOMES), limits=limits,
-        graphs=[_definition(n, live, search_ok) for n in EXPLORER_GRAPHS],
+        graphs=[_definition(n, live, search_ok, evidence)
+                for n in EXPLORER_GRAPHS],
         limitations=[
-            "The evidence (NLI) check is not connected, so a request that "
-            "uses retrieval cannot pass it.",
+            about_evidence,
+            "Offline replies are scripted. No offline step is independent "
+            "verification by a language model." if evidence is not None else
             "Offline replies are scripted and the offline verifier is "
             "fake. It is not independent verification.",
             "A high-risk request normally reaches human review before any "
@@ -1222,7 +1350,7 @@ def enable_live() -> None:
     executor.start_live_session()
 
 
-def create_api(live: bool = False, retriever=None):
+def create_api(live: bool = False, retriever=None, nli=None):
     """The FastAPI application. Creating it makes no model call."""
     import fastapi
     from fastapi.exceptions import RequestValidationError
@@ -1305,7 +1433,7 @@ def create_api(live: bool = False, retriever=None):
     @api.get("/api/graphs", response_model=GraphCatalogue)
     def graphs():                         # description only
         return graph_catalogue(
-            live, not isinstance(search, UnavailableRetriever))
+            live, not isinstance(search, UnavailableRetriever), nli)
 
     # A plain "def": the Gemini backend refuses to run in an event loop.
     @api.post("/api/query", response_model=QueryResponse)
@@ -1317,11 +1445,12 @@ def create_api(live: bool = False, retriever=None):
         if not one_at_a_time.acquire(blocking=False):
             return error(409)
         try:
+            extra = {} if nli is None else {"nli": nli}
             if live:
-                trace, passages, problem = run_live(question, search)
+                trace, passages, problem = run_live(question, search, **extra)
             else:
                 trace, passages = run_demo(
-                    question, body.scenario_id or CUSTOM, search)
+                    question, body.scenario_id or CUSTOM, search, **extra)
                 problem = None
             return build_response(trace, passages, live, problem)
         except Exception:  # noqa: BLE001 - no text leaves the server
@@ -1333,10 +1462,11 @@ def create_api(live: bool = False, retriever=None):
 
 
 def serve(argv: list[str]) -> None:
-    """python app.py --api [--live]"""
+    """python app.py --api [--live] [--nli]"""
     import uvicorn
 
-    uvicorn.run(create_api(live="--live" in argv), host=API_HOST,
+    nli = executor.LocalNLI() if "--nli" in argv else None
+    uvicorn.run(create_api(live="--live" in argv, nli=nli), host=API_HOST,
                 port=API_PORT)
 
 
