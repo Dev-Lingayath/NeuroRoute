@@ -56,7 +56,7 @@ The current implementation is an **offline prototype**. Its routing, graph execu
 - Wilson confidence-interval calculation.
 - SQLite call and trace logging code.
 
-The full local test suite last reported **941 passed** on 4 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+The full local test suite last reported **1101 passed** on 5 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
 
 ### Partially implemented
 
@@ -82,7 +82,7 @@ The full local test suite last reported **941 passed** on 4 December 2026. These
   - a one-use reservation for each counted attempt, which prevents accidental calls that bypass `LLMClient` (not deliberate bypass by code in the same process);
   - deadlines that cancel the network request (DNS lookup and local setup cannot be cancelled and may overrun);
   - SDK retries and redirects disabled; any retry is made by `LLMClient` and counts towards the cap.
-- An evidence/NLI check connected to the execution pipeline. An NLI model was tested separately in exploratory scripts but is not used by the application.
+- A validated evidence check. A local NLI model can be [switched on](#optional-local-evidence-check) but is off by default. The real model has been run directly in a smoke test, but not yet through the application's pages or API, and it showed [false contradictions](#smoke-test-of-the-real-model).
 - Trained routing classifiers.
 - A connected embedding-similarity risk layer.
 - Working image/vision and audio processing routes.
@@ -186,6 +186,10 @@ This command uses the local model only. It does not use or enable the Gemini bac
 
 The app demonstrates the routing and execution flow with scripted replies. It does not call a live model, and its displayed answers are not generated from the retrieved handbook passages.
 
+### What the Streamlit result page shows
+
+An overview, recorded steps, searches, checks, an escalation summary and metrics, all read from the finished trace. It is a summary, not a complete history: failed or blocked calls and the format and calculator checks have no step. Missing values read "Not recorded". Offline, scripted replies are not counted as API use. The React front end does not have these additions.
+
 ### Optional live mode
 
 Live mode sends real requests to Google's Gemini API. Use it only with a free-tier key from a project with billing disabled, and only with fictional data. Put `GEMINI_API_KEY` in a `.env` file (never commit it), check the `LIVE_DEMO_*` settings in `config.py`, then run:
@@ -212,6 +216,62 @@ The author's browser test of 4 December 2026, using the Streamlit app:
 | "Can I email the customer database to my personal account?" | Rated high-risk and sent to Sentinel, which needs the large model. That model is not approved, so the call was blocked before anything was sent. Status `HUMAN_REVIEW`, no answer. |
 
 The answer was **not independently verified**: no evidence check or verifier ran on it. Two requests show that these two paths behaved this way once. They measure nothing about accuracy or safety.
+
+### Optional local evidence check
+
+> Local NLI verification has been implemented and successfully tested using the local model. Diagnostic testing has identified false-contradiction behaviour, particularly with unrelated retrieved evidence. NLI therefore remains disabled in the demonstration while contradiction handling is investigated.
+
+"Successfully tested" means the model loads and runs; its accuracy is not validated.
+
+Off by default. Add `--nli` to switch it on:
+
+```powershell
+.\.venv\Scripts\streamlit.exe run app.py -- --nli
+.\.venv\Scripts\python.exe app.py --api --nli
+```
+
+It can be combined with `--live`.
+
+- **Model:** `cross-encoder/nli-deberta-v3-small` (Apache-2.0), revision `fa2804872c3b4bd748f38c0185cc85775361e735`. It must already be in `models/`, which is not in the repository. Nothing is downloaded, and no external service is called.
+- **How it runs:** on the CPU, loaded when first needed and then reused. If it cannot be loaded, the page says why and the check reports "unavailable", never a pass. A failed load is not retried until the app is restarted.
+- **What it checks:** a STATEMENT of one to three sentences against two-sentence windows of the passages found. A claim fails if contradiction is 0.50 or higher, or entailment is below 0.50. Neutral never counts as support. Invalid scores or a scorer error make the check "unavailable".
+- **Not the same as acceptance:** this NLI check is separate from the LLM verifier and from reliability acceptance. There are no reliability records, so no answer becomes `ACCEPTED`. Offline there is no verifier; live, one is offered only if its model is approved. Sentinel requests still go to a person.
+- **Behaviour changes when on:** a low-risk answer that passes its checks can be sent on to add search and the evidence check. Offline scripted replies were not written for these paths, so some requests end differently.
+- **Limitations:** accuracy on the handbook is unmeasured, the automated tests use fake scorers only, long inputs may be cut off by the model's length limit (512 tokens), and this is not full verifier compliance with the specification.
+
+#### Smoke test of the real model
+
+On 5 December 2026 the pinned local snapshot was loaded and run offline on the CPU, with network connections from Python blocked.
+
+| Measurement | Observed |
+|---|---|
+| First load, including importing the libraries | about 33.2 s |
+| Later inference, per pair of short sentences | about 45 ms (the first pair took 143 ms) |
+| Peak process working set | about 1.2 GB (peak committed memory about 2.1 GB) |
+
+These are single measurements from one machine and one run, not guaranteed benchmarks. They are not in `metrics.json`.
+
+**The model got important cases wrong.** On six synthetic pairs about one two-sentence premise ("Visitors must wear a red badge at all times. A staff member escorts them inside the building."), it called two claims contradictions that a reader would call neutral:
+
+| Claim | Contradiction score |
+|---|---|
+| "Visitors receive a free lunch." | 0.9907 |
+| "Visitors may walk around the building alone." (neutral on the author's reading; arguable) | 0.9993 |
+
+Further probes found:
+
+- The input order, input format and label mapping were checked and are not the cause: the same scores come from calling `transformers` directly, and swapping the pair still gives contradiction.
+- The "walk alone" claim scored 0.999 contradiction even against the badge sentence alone, which says nothing about walking.
+- Scores can be fragile: reversing the two premise sentences moved the lunch claim from 0.99 to 0.19.
+- **A supported claim can be rejected.** "Visitors have to wear a badge." passed against its supporting passage (entailment 0.997), but failed as contradicted once three unrelated passages were added, because the rule rejects a claim if any window contradicts it. Real search returns several passages.
+
+The cause inside the model is **unknown**. The score is not a probability of being right. A few hand-made examples do not measure general accuracy, and they were not used to set thresholds. Expect many unnecessary human reviews with `--nli`.
+
+#### Thirty-pair diagnostic
+
+On 5 December 2026 the same snapshot was run offline on 30 synthetic pairs with expected labels supplied by the author ([report](results/diagnostics/nli_30_pair_evaluation.md)). It agreed on 24: entailment 6 of 8, contradiction 8 of 8, neutral 10 of 14, with all four neutral errors called contradictions. Separately, 31 of 120 passages on other topics scored as contradicting a supported claim. This is a diagnostic, not an accuracy benchmark; it is not in `metrics.json` and nothing was tuned on it.
+
+**What a contradiction does:** the answer is re-asked once, quoting the passage. Unless a later evidence check passes, the request goes to `HUMAN_REVIEW`, also when the later attempt is unsupported or unavailable or another check fails. A claim that one window supports and another contradicts is shown as **conflicting evidence**. It still cannot pass, because the specification requires that no window contradicts a claim, so the unrelated-passage problem above is **not solved**: such answers now go to a person instead of being accepted or labelled as plainly contradicted.
 
 ## React front end
 
@@ -288,6 +348,20 @@ The API listens on `127.0.0.1:8000` only, with `GET /api/status` and `POST /api/
 - Below 1024 px width the right-hand panel is hidden.
 - There are no automated front-end tests in the repository. It has been checked by hand-run browser scripts in offline mode.
 
+### Graph Explorer ("See the route")
+
+The **Graph Explorer** view draws the five configurations of the one execution engine from `GET /api/graphs`, and highlights what the latest response recorded.
+
+- The definitions are a hand-written description in `app.py`, not generated from the engine, so they must be updated with it. `tests/test_graph_definitions.py` holds the exact expected edges and availability, and checks the engine's real function calls, in scripted runs with fake components, against them. These runs do not reach every described transition.
+- Amber dashed items cannot happen with today's wiring: there is no evidence model (unless `--nli` is on), no real verifier and no reliability data. In live mode the large model is also unavailable. Dotted violet lines labelled "dormant" are switched off by a setting.
+- Highlighting shows only what the response establishes. A blocked call is marked BLOCKED, not executed. Steps are not tagged with a configuration, so after a move some steps stay unmarked even though they may have run. Format and calculator checks are final results, not timed steps.
+- The Sentinel high-risk gate is marked APPLIED after execution stops, with no arrow into it.
+- The highlighting is tested from Python by running `frontend/src/lib/api.ts` with Node. Those tests are skipped if Node is not installed, and need a Node version that can run TypeScript files directly (run here with 23.6.1).
+- It is not live progress: nothing is shown until the request has finished.
+- The vision configuration cannot be reached and is not shown.
+
+It was checked offline only. It measures nothing about accuracy or safety.
+
 ### Relation to the specification
 
 The [specification](docs/NeuroRoute_Specification.pdf) describes a **Streamlit** interface with two pages, a live demo and results. The React front end is an additional interface, not something the specification asks for. It does not replace the Streamlit app and does not by itself fulfil any outstanding requirement; in particular, neither interface has the specified results page.
@@ -300,7 +374,7 @@ Run the complete test suite:
 .\.venv\Scripts\python.exe -X utf8 -B -m pytest tests -q -p no:cacheprovider
 ```
 
-Last reported result: **941 passed** (4 December 2026).
+Last reported result: **999 passed** (4 December 2026).
 
 Tests use fake model components and synthetic test data. A passing test suite establishes tested software behaviour under those test conditions; it does not establish answer accuracy, safety performance on real users, model quality, or cost/latency performance.
 
@@ -355,7 +429,7 @@ The draft test set and private review material are intentionally not included in
 
 ### Evaluation results
 
-**The specified evaluation has not been run.** Answer accuracy, cost, latency, reliability and baseline comparisons remain unmeasured. Do not interpret the 941 passing unit tests as evaluation results.
+**The specified evaluation has not been run.** Answer accuracy, cost, latency, reliability and baseline comparisons remain unmeasured. Do not interpret the 999 passing unit tests as evaluation results.
 
 ### Development measurements
 
@@ -408,7 +482,7 @@ This measures **retrieval only**. Finding the right page does not show that an a
 
 - No frozen test set and no final evaluation.
 - No independent measurement of answer accuracy.
-- Evidence (NLI) verification is not implemented in the application or validated.
+- Evidence (NLI) verification is not validated. It can be switched on, but was not part of these measurements.
 - No trained routing classifiers.
 - None of the three baselines has been run.
 - No calibration or reliability records.
@@ -447,7 +521,7 @@ The most important gaps between the current prototype and the intended system ar
 1. Test live mode beyond the single real answer so far, and verify the large model. Live calls stay disabled by default, and the no-paid-usage policy and explicit call safeguards still apply.
 2. Train and validate the routing classifiers.
 3. Improve high-risk detection, including connecting and evaluating the embedding-similarity risk layer, and measure it on data not used to build it.
-4. Implement evidence verification and a real verifier.
+4. Try the local evidence model for real, validate it, and add a real verifier.
 5. Decide whether image/vision support is feasible within the remaining scope.
 6. Complete data review and calibration preparation.
 7. Freeze an eligible test set only after the required review and approval.
@@ -473,6 +547,13 @@ In particular:
 - On 4 December 2026, Claude Code wrote the React front end: the configuration and source files in `frontend/`, the `.gitignore` entries for it and the related README text. The components in `frontend/src/components/ui/` were generated by the shadcn tool (version 4.24.0), run by Claude Code. The author set the requirements and approved the work in steps; this code should not be read as independently written by the author, and approval is not a line-by-line code review.
 - On 4 December 2026, Claude Code also implemented the development measurements: the `dev-metrics` command in `evaluate.py`, the new `tests/test_dev_metrics.py` and the related README text. It also ran the command, at the author's instruction, to produce `results/dev/metrics.json`. The author approved the definitions before the run and confirmed the review sheets.
 - On 4 December 2026, Claude Code rewrote `docs/FINAL_DEMO_SCRIPT.md` and `docs/SUBMISSION_READINESS.md`, and fixed a fault it had introduced with the local API, which stopped `streamlit run app.py` from starting: a change to `app.py` and the new `tests/test_streamlit_startup.py`.
+- On 4 December 2026, Claude Code implemented the Graph Explorer: the graph definitions and `GET /api/graphs` in `app.py`, the new `tests/test_graph_definitions.py`, `frontend/src/components/Journey.tsx`, changes to `frontend/src/App.tsx` and `frontend/src/lib/api.ts`, and the related README text.
+- On 4 and 5 December 2026, Claude Code improved how the Streamlit page presents recorded execution details: formatting functions and page layout in `app.py`, the new `tests/test_trace_view.py`, one added test in `tests/test_live_mode.py` and the related README text.
+- On 5 December 2026, Claude Code investigated the risk gate's missed development cases and audited the repository against the specification: `results/diagnostics/risk_gate_fn_investigation.md`, `docs/SPECIFICATION_COMPLIANCE_MATRIX.md`, added retry-limit tests, and updated related documents. No risk rule was changed.
+- On 5 December 2026, Claude Code saved the author's 30 diagnostic pairs, ran them through the local model, wrote the files in `results/diagnostics/`, rewrote `docs/SUBMISSION_READINESS.md` and `docs/FINAL_DEMO_SCRIPT.md`, and updated the related README text.
+- On 5 December 2026, Claude Code changed how contradictions are handled: `executor.py`, `app.py`, tests in `tests/test_nli.py` and the related README text.
+- On 5 December 2026, Claude Code ran the evidence model smoke test and diagnostics on synthetic sentences it drafted (the author gave the neutral reading of the "walk alone" claim), added the diagnostic tests and wrote the related README text. These sentences are not evaluation labels.
+- On 5 December 2026, Claude Code implemented the optional local evidence check: changes to `executor.py`, `config.py`, `app.py`, one expected value in `tests/test_executor.py`, the new `tests/test_nli.py` and the related README text.
 - On 3 December 2026, Claude Code drafted the prompt files `prompts/answer.txt`, `prompts/rewrite.txt` and `prompts/verifier.txt`.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.

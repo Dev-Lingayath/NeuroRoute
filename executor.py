@@ -6,7 +6,8 @@ ever uses eval() or exec().
 
 All model calls go through an object with LLMClient's call() method, so
 llm_client.py's money safeguards always apply. The retriever and the
-evidence (NLI) scorer are passed in: neither is built yet.
+evidence (NLI) scorer are passed in. LocalNLI is a scorer that reads a
+model already on this computer; nothing uses it unless it is passed in.
 
 A passing check is not proof of a correct answer. In particular the
 calculator check proves the arithmetic, NOT that the right sum was
@@ -22,8 +23,11 @@ import hashlib
 import inspect
 import json
 import math
+import numbers
 import operator
+import os
 import re
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -438,7 +442,8 @@ class LLM(Protocol):
 
 
 Retriever = Callable[[str, int], list]        # (query, k) -> [Passage]
-# (premise, hypothesis) -> (contradiction, entailment) probabilities
+# (premise, hypothesis) -> (contradiction, entailment) or
+# (contradiction, entailment, neutral) probabilities
 NLIScorer = Callable[[str, str], tuple]
 
 
@@ -490,7 +495,9 @@ class Components:
     llm: LLM
     retriever: Optional[Retriever] = None
     nli: Optional[NLIScorer] = None
-    verifier: Verifier = field(default_factory=LLMVerifier)
+    # None means no verifier can be called. A graph that needs one then
+    # records it as unavailable; it is never treated as a pass.
+    verifier: Optional[Verifier] = field(default_factory=LLMVerifier)
     reasoning_estimator: Optional[router.Estimator] = None
     retrieval_estimator: Optional[router.Estimator] = None
     similarity: Optional[router.SimilarityScorer] = None
@@ -594,35 +601,180 @@ def _windows(passage: str) -> list[str]:
     return [f"{a} {b}" for a, b in zip(parts, parts[1:])]
 
 
+class NLIUnavailable(Exception):
+    """The evidence model cannot be used. The message is written here, so
+    it holds no file path or library text."""
+
+
+# The output order of the model (spec 6.2). LocalNLI refuses a model whose
+# own configuration says anything else.
+NLI_LABELS = {0: "contradiction", 1: "entailment", 2: "neutral"}
+
+
+def _check_labels(id2label: Any) -> None:
+    try:
+        found = {int(k): str(v).lower() for k, v in dict(id2label).items()}
+    except (TypeError, ValueError):
+        found = None
+    if found != NLI_LABELS:
+        raise NLIUnavailable("the model's labels are not the expected "
+                             "contradiction, entailment, neutral")
+
+
+def _load_cross_encoder(folder: Path) -> Any:
+    """Load from disk only, on the CPU. Offline mode is set first, so a
+    missing file fails instead of being downloaded."""
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+    from sentence_transformers import CrossEncoder
+    return CrossEncoder(str(folder), device="cpu", local_files_only=True,
+                        revision=config.NLI_MODEL_REVISION,
+                        trust_remote_code=False)
+
+
+class LocalNLI:
+    """The local evidence model as an NLIScorer. Nothing is loaded until
+    load() or the first score; it loads once and is then reused. A failed
+    load is remembered, not retried."""
+
+    def __init__(self, loader: Optional[Callable[[Path], Any]] = None,
+                 folder: Any = None):
+        self._loader = loader
+        self.folder = Path(folder) if folder is not None else (
+            Path(config.MODELS_DIR)
+            / ("models--" + config.NLI_MODEL_NAME.replace("/", "--"))
+            / "snapshots" / config.NLI_MODEL_REVISION)
+        self._model: Any = None
+        self._lock = threading.Lock()
+        self.load_error: Optional[str] = None
+
+    @property
+    def provenance(self) -> dict:
+        return {"name": "LocalNLI", "model": config.NLI_MODEL_NAME,
+                "revision": config.NLI_MODEL_REVISION}
+
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
+
+    def load(self) -> None:
+        with self._lock:
+            if self._model is not None:
+                return
+            if self.load_error is None:
+                try:
+                    self._model = self._load()
+                    return
+                except NLIUnavailable as exc:
+                    self.load_error = str(exc)
+                except Exception as exc:  # noqa: BLE001 - type name only
+                    self.load_error = ("the model could not be loaded "
+                                       f"({type(exc).__name__})")
+            raise NLIUnavailable(self.load_error)
+
+    def _load(self) -> Any:
+        try:
+            settings = json.loads((self.folder / "config.json").read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            raise NLIUnavailable("the model is not on this computer, or its "
+                                 "configuration is unreadable") from None
+        _check_labels(settings.get("id2label"))
+        model = (self._loader or _load_cross_encoder)(self.folder)
+        _check_labels(model.model.config.id2label)   # what really loaded
+        return model
+
+    def __call__(self, premise: str, claim: str) -> tuple:
+        self.load()
+        with self._lock:
+            scores = self._model.predict(
+                [(premise, claim)], apply_softmax=True,
+                show_progress_bar=False)
+        return tuple(float(x) for x in scores[0])
+
+
+def _probabilities(output: Any) -> Optional[tuple]:
+    """(contradiction, entailment, neutral or None), or None if the output
+    is not two or three probabilities."""
+    if hasattr(output, "tolist"):
+        output = output.tolist()
+    if not isinstance(output, (tuple, list)) or len(output) not in (2, 3):
+        return None
+    for value in output:
+        if (isinstance(value, bool) or not isinstance(value, numbers.Real)
+                or not math.isfinite(value) or not 0.0 <= value <= 1.0):
+            return None
+    values = [float(v) for v in output]
+    return (values[0], values[1], values[2] if len(values) == 3 else None)
+
+
+def _claim_label(contradiction: float, entailment: float) -> str:
+    if contradiction >= config.NLI_CONTRA:
+        return "contradiction"
+    return "entailment" if entailment >= config.NLI_ENTAIL else "neutral"
+
+
 def check_nli(statement: Optional[str], passages: list,
               scorer: Optional[NLIScorer]) -> config.CheckResult:
     """Every claim must be entailed and none contradicted. A missing
     scorer, statement or passage is a FAIL, never "n/a", so an unchecked
-    answer cannot be accepted."""
+    answer cannot be accepted. A scorer that fails or returns anything but
+    probabilities makes the check "unavailable"."""
     def fail(code: str, reason: str, **detail: Any) -> config.CheckResult:
         return _result("nli", FAIL, code, reason, **detail)
 
     if scorer is None:
         return fail("unavailable", "no evidence model is available")
     claims = router.sentences(statement or "")
-    windows = [w for p in passages for w in _windows(p.text)]
+    windows = [{"passage_id": p.id, "text": w}
+               for p in passages for w in _windows(p.text)]
     if not claims or not windows:
         return fail("unsupported", "no claim or no passage to compare")
     if len(claims) > config.MAX_CLAIMS:
         return fail("unsupported", "more claims than can be checked")
     scored = []
-    for claim in claims:
-        pairs = [scorer(window, claim) for window in windows]
-        scored.append({"claim": claim,
-                       "contradiction": max(p[0] for p in pairs),
-                       "entailment": max(p[1] for p in pairs)})
-    if any(s["contradiction"] >= config.NLI_CONTRA for s in scored):
-        return fail("contradiction", "a claim is contradicted",
-                    claims=scored)
+    try:
+        for claim in claims:
+            pairs = [_probabilities(scorer(w["text"], claim))
+                     for w in windows]
+            if any(p is None for p in pairs):
+                return fail("unavailable", "the evidence model returned "
+                            "invalid output", error="invalid_output")
+            against = max(range(len(pairs)), key=lambda i: pairs[i][0])
+            support = max(range(len(pairs)), key=lambda i: pairs[i][1])
+            contradiction, entailment = pairs[against][0], pairs[support][1]
+            scored.append({
+                "claim": claim, "contradiction": contradiction,
+                "entailment": entailment,
+                # From the window that supports the claim best.
+                "neutral": pairs[support][2],
+                "label": _claim_label(contradiction, entailment),
+                # One window supports it and one contradicts it. This
+                # does not say which is right, so it still cannot pass.
+                "conflicting_evidence": (
+                    contradiction >= config.NLI_CONTRA
+                    and entailment >= config.NLI_ENTAIL),
+                "entailment_window": support,
+                "contradiction_window": against})
+    except NLIUnavailable as exc:
+        return fail("unavailable", f"evidence model unavailable: {exc}",
+                    error="NLIUnavailable")
+    except Exception as exc:  # noqa: BLE001 - type name only, fail closed
+        return fail("unavailable", "the evidence model failed",
+                    error=type(exc).__name__)
+    detail = {"claims": scored, "windows": windows}
+    against = [s for s in scored if s["contradiction"] >= config.NLI_CONTRA]
+    if against:
+        # The code stays "contradiction" (spec 6.2); only the wording and
+        # the flag tell a conflict apart from an unopposed contradiction.
+        conflict = all(s["conflicting_evidence"] for s in against)
+        return fail("contradiction",
+                    "the evidence conflicts: a claim is both supported and "
+                    "contradicted" if conflict else "a claim is contradicted",
+                    conflicting_evidence=conflict, **detail)
     if any(not s["entailment"] >= config.NLI_ENTAIL for s in scored):
-        return fail("unsupported", "a claim is not entailed",
-                    claims=scored)
-    return _result("nli", PASS, claims=scored)
+        return fail("unsupported", "a claim is not entailed", **detail)
+    return _result("nli", PASS, **detail)
 
 
 # ===================================================================
@@ -783,10 +935,17 @@ class Execution:
             start = time.perf_counter()
             result = check_nli(parse_template(answer).statement,
                                self.passages, self.c.nli)
+            record = {"result": result.status,
+                      "code": result.detail.get("code")}
+            # Kept on the step too, so an earlier attempt is not lost
+            # when its check result is replaced.
+            if result.reason:
+                record["reason"] = result.reason
+            record.update({k: result.detail[k] for k in ("claims", "windows")
+                           if k in result.detail})
             self.trace.steps.append(config.Step(
                 node="nli", ms=(time.perf_counter() - start) * 1000.0,
-                detail={"result": result.status,
-                        "code": result.detail.get("code")}))
+                detail=record))
         else:
             result = _result("nli", NA, reason="no retrieval")
         checks["nli"] = result
@@ -795,6 +954,9 @@ class Execution:
 
     def verify(self, answer: str) -> config.CheckResult:
         """One review, plus one re-ask if the JSON is unreadable."""
+        if self.c.verifier is None:
+            return _result("verifier", FAIL, "unavailable",
+                           "no verifier is available")
         template, digest = _template("verifier")
         ids = {p.id for p in self.passages}
         result = _result("verifier", FAIL, "unreadable", "not run")
@@ -1240,10 +1402,15 @@ def _record_failures(trace: config.Trace, checks: Mapping,
                 "reason": result.reason})
 
 
+def _evidence_ready(c: Components) -> bool:
+    """A scorer that already failed to load cannot add a check."""
+    return c.nli is not None and getattr(c.nli, "load_error", None) is None
+
+
 def _stronger_available(state: State, c: Components) -> bool:
     if not state.use_retrieval:
-        return c.retriever is not None and c.nli is not None
-    return not state.use_verifier
+        return c.retriever is not None and _evidence_ready(c)
+    return not state.use_verifier and c.verifier is not None
 
 
 def _drive(run: Execution, state: State,
@@ -1274,7 +1441,13 @@ def _drive(run: Execution, state: State,
         while True:
             _record_failures(trace, checks, current.graph_name)
             failure = failure_key(checks)
-            contradiction = failure == "nli_contradiction"
+            # A contradiction stays unresolved until a later evidence check
+            # passes, even if the next failure is a different one.
+            evidence = checks["nli"]
+            if evidence.detail.get("code") == "contradiction":
+                contradiction = True
+            elif evidence.status == PASS:
+                contradiction = False
             verdict = checks["verifier"]
             if verdict.detail.get("needs_owner"):
                 return stop(REVIEW, "needs_owner")
@@ -1313,7 +1486,7 @@ def _drive(run: Execution, state: State,
                         score = max((p.score for p in found), default=None)
                 plan = next_escalation(
                     failure, current, checks, used,
-                    c.retriever is not None and c.nli is not None, score)
+                    c.retriever is not None and _evidence_ready(c), score)
                 if plan is None:
                     return stop(failed_status(), f"no_step_for_{failure}")
                 used.add(failure)
@@ -1477,7 +1650,7 @@ def _finish(trace: config.Trace, outcome: Outcome,
         "api_calls": sum(not s.cached for s in llm_steps),
         "cached_calls": sum(s.cached for s in llm_steps),
         "verifier_calls": execution.verifier_calls if execution else 0,
-        "verifier_kind": components.verifier.kind,
+        "verifier_kind": getattr(components.verifier, "kind", "none"),
         "escalations": len(trace.escalations),
         "shadow_usd": sum(s.shadow_usd for s in llm_steps),
         "ms": (time.perf_counter() - started) * 1000.0})

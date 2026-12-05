@@ -1,0 +1,733 @@
+{
+  "run_utc": "2026-12-05T07:28:18Z",
+  "kind": "diagnostic, not a benchmark and not part of metrics.json",
+  "model": "cross-encoder/nli-deberta-v3-small",
+  "revision": "fa2804872c3b4bd748f38c0185cc85775361e735",
+  "snapshot": "models/models--cross-encoder--nli-deberta-v3-small/snapshots/fa2804872c3b4bd748f38c0185cc85775361e735",
+  "weights_sha256": "ebc79588dd73ccfb6a3f6078519cfbf512c5305384c5ea1845bc71cd32216e86",
+  "device": "cpu",
+  "python": "3.11.9",
+  "thresholds": {
+    "contradiction": 0.5,
+    "entailment": 0.5
+  },
+  "offline": {
+    "hf_offline_env": true,
+    "python_sockets_blocked": true,
+    "network_attempts": 0
+  },
+  "code": {
+    "git_head": "00f95eba1089d0150061c1b6375ec142b62d6d45",
+    "uncommitted_changes": true,
+    "executor_py_sha256": "8cdc0dacaf13bd9523316d92fcf203eb3e753f1a68081c4da069ff44314a38c3",
+    "dataset_sha256": "ccac6f4367c2b4d313bf88ef4103c219419b0c6a5557209d95cac6290ff9695f"
+  },
+  "load_seconds": 8.1,
+  "inference_ms": {
+    "count": 30,
+    "average": 42.8,
+    "median": 42.4,
+    "first": 53.1,
+    "max": 53.1
+  },
+  "agreement": {
+    "agree": 24,
+    "of": 30
+  },
+  "by_expected_label": {
+    "entailment": {
+      "agree": 6,
+      "of": 8
+    },
+    "contradiction": {
+      "agree": 8,
+      "of": 8
+    },
+    "neutral": {
+      "agree": 10,
+      "of": 14
+    }
+  },
+  "by_group": {
+    "entailment": {
+      "agree": 6,
+      "of": 8
+    },
+    "explicit_contradiction": {
+      "agree": 8,
+      "of": 8
+    },
+    "neutral_missing_information": {
+      "agree": 4,
+      "of": 8
+    },
+    "unrelated": {
+      "agree": 6,
+      "of": 6
+    }
+  },
+  "confusion_expected_rows_predicted_columns": {
+    "entailment": {
+      "entailment": 6,
+      "contradiction": 0,
+      "neutral": 2
+    },
+    "contradiction": {
+      "entailment": 0,
+      "contradiction": 8,
+      "neutral": 0
+    },
+    "neutral": {
+      "entailment": 0,
+      "contradiction": 4,
+      "neutral": 10
+    }
+  },
+  "pairs": [
+    {
+      "id": "01",
+      "passage": "Visitors must wear an identification badge while inside the building.",
+      "claim": "Visitors are required to wear an identification badge inside the building.",
+      "expected": "entailment",
+      "group": "entailment",
+      "contradiction": 7.3e-05,
+      "entailment": 0.996198,
+      "neutral": 0.003729,
+      "predicted": "entailment",
+      "agrees": true,
+      "ms": 53.1
+    },
+    {
+      "id": "02",
+      "passage": "The reception desk operates from 9 AM until 5 PM on weekdays.",
+      "claim": "The reception desk closes at 5 PM on weekdays.",
+      "expected": "entailment",
+      "group": "entailment",
+      "contradiction": 0.010058,
+      "entailment": 0.023065,
+      "neutral": 0.966877,
+      "predicted": "neutral",
+      "agrees": false,
+      "ms": 44.0
+    },
+    {
+      "id": "03",
+      "passage": "Employees must lock their computers before leaving their desks.",
+      "claim": "Employees are required to lock their computers when leaving their desks.",
+      "expected": "entailment",
+      "group": "entailment",
+      "contradiction": 0.000114,
+      "entailment": 0.997362,
+      "neutral": 0.002524,
+      "predicted": "entailment",
+      "agrees": true,
+      "ms": 41.3
+    },
+    {
+      "id": "04",
+      "passage": "All external visitors must sign the visitor register.",
+      "claim": "External visitors are required to sign the visitor register.",
+      "expected": "entailment",
+      "group": "entailment",
+      "contradiction": 0.000151,
+      "entailment": 0.994559,
+      "neutral": 0.00529,
+      "predicted": "entailment",
+      "agrees": true,
+      "ms": 42.2
+    },
+    {
+      "id": "05",
+      "passage": "The library is closed on Sundays.",
+      "claim": "Visitors cannot use the library on Sundays.",
+      "expected": "entailment",
+      "group": "entailment",
+      "contradiction": 8.7e-05,
+      "entailment": 0.996395,
+      "neutral": 0.003518,
+      "predicted": "entailment",
+      "agrees": true,
+      "ms": 40.3
+    },
+    {
+      "id": "06",
+      "passage": "Staff members must report lost access cards to security immediately.",
+      "claim": "Lost access cards must be reported to security immediately.",
+      "expected": "entailment",
+      "group": "entailment",
+      "contradiction": 0.000666,
+      "entailment": 0.989332,
+      "neutral": 0.010002,
+      "predicted": "entailment",
+      "agrees": true,
+      "ms": 43.8
+    },
+    {
+      "id": "07",
+      "passage": "The cafeteria serves lunch between noon and 2 PM.",
+      "claim": "Lunch is served during the afternoon lunch period from noon to 2 PM.",
+      "expected": "entailment",
+      "group": "entailment",
+      "contradiction": 0.000511,
+      "entailment": 0.010711,
+      "neutral": 0.988778,
+      "predicted": "neutral",
+      "agrees": false,
+      "ms": 43.9
+    },
+    {
+      "id": "08",
+      "passage": "Employees can request replacement access cards from the administration office.",
+      "claim": "The administration office handles requests for replacement access cards.",
+      "expected": "entailment",
+      "group": "entailment",
+      "contradiction": 0.000114,
+      "entailment": 0.997096,
+      "neutral": 0.00279,
+      "predicted": "entailment",
+      "agrees": true,
+      "ms": 42.7
+    },
+    {
+      "id": "09",
+      "passage": "Visitors must wear a badge while inside the building.",
+      "claim": "Visitors do not need to wear a badge inside the building.",
+      "expected": "contradiction",
+      "group": "explicit_contradiction",
+      "contradiction": 0.999762,
+      "entailment": 7.7e-05,
+      "neutral": 0.000161,
+      "predicted": "contradiction",
+      "agrees": true,
+      "ms": 47.3
+    },
+    {
+      "id": "10",
+      "passage": "The reception desk closes at 5 PM.",
+      "claim": "The reception desk remains open until 7 PM.",
+      "expected": "contradiction",
+      "group": "explicit_contradiction",
+      "contradiction": 0.996319,
+      "entailment": 0.000175,
+      "neutral": 0.003506,
+      "predicted": "contradiction",
+      "agrees": true,
+      "ms": 42.3
+    },
+    {
+      "id": "11",
+      "passage": "Employees must lock their computers before leaving their desks.",
+      "claim": "Employees are instructed to leave their computers unlocked when they leave.",
+      "expected": "contradiction",
+      "group": "explicit_contradiction",
+      "contradiction": 0.999654,
+      "entailment": 0.000177,
+      "neutral": 0.000169,
+      "predicted": "contradiction",
+      "agrees": true,
+      "ms": 41.4
+    },
+    {
+      "id": "12",
+      "passage": "The library is closed on Sundays.",
+      "claim": "The library is open every Sunday.",
+      "expected": "contradiction",
+      "group": "explicit_contradiction",
+      "contradiction": 0.998816,
+      "entailment": 0.000251,
+      "neutral": 0.000933,
+      "predicted": "contradiction",
+      "agrees": true,
+      "ms": 42.1
+    },
+    {
+      "id": "13",
+      "passage": "External visitors must sign the visitor register.",
+      "claim": "External visitors are prohibited from signing the visitor register.",
+      "expected": "contradiction",
+      "group": "explicit_contradiction",
+      "contradiction": 0.9883,
+      "entailment": 0.000782,
+      "neutral": 0.010918,
+      "predicted": "contradiction",
+      "agrees": true,
+      "ms": 42.3
+    },
+    {
+      "id": "14",
+      "passage": "Staff must report lost access cards immediately.",
+      "claim": "Staff must wait one week before reporting lost access cards.",
+      "expected": "contradiction",
+      "group": "explicit_contradiction",
+      "contradiction": 0.999781,
+      "entailment": 1.6e-05,
+      "neutral": 0.000203,
+      "predicted": "contradiction",
+      "agrees": true,
+      "ms": 43.5
+    },
+    {
+      "id": "15",
+      "passage": "The cafeteria serves lunch between noon and 2 PM.",
+      "claim": "The cafeteria does not serve lunch between noon and 2 PM.",
+      "expected": "contradiction",
+      "group": "explicit_contradiction",
+      "contradiction": 0.999611,
+      "entailment": 0.000118,
+      "neutral": 0.000271,
+      "predicted": "contradiction",
+      "agrees": true,
+      "ms": 45.0
+    },
+    {
+      "id": "16",
+      "passage": "Employees can request replacement access cards from administration.",
+      "claim": "Employees cannot request replacement access cards from administration.",
+      "expected": "contradiction",
+      "group": "explicit_contradiction",
+      "contradiction": 0.999691,
+      "entailment": 5.7e-05,
+      "neutral": 0.000252,
+      "predicted": "contradiction",
+      "agrees": true,
+      "ms": 38.5
+    },
+    {
+      "id": "17",
+      "passage": "Visitors must wear a red identification badge inside the building.",
+      "claim": "Visitors receive a free lunch.",
+      "expected": "neutral",
+      "group": "neutral_missing_information",
+      "contradiction": 0.997468,
+      "entailment": 1e-05,
+      "neutral": 0.002522,
+      "predicted": "contradiction",
+      "agrees": false,
+      "ms": 44.2
+    },
+    {
+      "id": "18",
+      "passage": "Staff members escort visitors when they enter the building.",
+      "claim": "Visitors may walk around the building alone.",
+      "expected": "neutral",
+      "group": "neutral_missing_information",
+      "contradiction": 0.998702,
+      "entailment": 4.7e-05,
+      "neutral": 0.001252,
+      "predicted": "contradiction",
+      "agrees": false,
+      "ms": 44.9
+    },
+    {
+      "id": "19",
+      "passage": "The reception desk operates from 9 AM until 5 PM.",
+      "claim": "The cafeteria opens at 8 AM.",
+      "expected": "neutral",
+      "group": "neutral_missing_information",
+      "contradiction": 0.884829,
+      "entailment": 0.000664,
+      "neutral": 0.114508,
+      "predicted": "contradiction",
+      "agrees": false,
+      "ms": 43.2
+    },
+    {
+      "id": "20",
+      "passage": "Employees must lock their computers before leaving their desks.",
+      "claim": "Employees receive an annual travel allowance.",
+      "expected": "neutral",
+      "group": "neutral_missing_information",
+      "contradiction": 0.683182,
+      "entailment": 0.000264,
+      "neutral": 0.316554,
+      "predicted": "contradiction",
+      "agrees": false,
+      "ms": 41.9
+    },
+    {
+      "id": "21",
+      "passage": "The library is closed on Sundays.",
+      "claim": "The library contains approximately 10,000 books.",
+      "expected": "neutral",
+      "group": "neutral_missing_information",
+      "contradiction": 0.000342,
+      "entailment": 0.000127,
+      "neutral": 0.999532,
+      "predicted": "neutral",
+      "agrees": true,
+      "ms": 41.3
+    },
+    {
+      "id": "22",
+      "passage": "Visitors must sign the visitor register.",
+      "claim": "Visitors must submit a photograph with their registration.",
+      "expected": "neutral",
+      "group": "neutral_missing_information",
+      "contradiction": 0.004075,
+      "entailment": 5.1e-05,
+      "neutral": 0.995874,
+      "predicted": "neutral",
+      "agrees": true,
+      "ms": 41.0
+    },
+    {
+      "id": "23",
+      "passage": "Staff members must report lost access cards immediately.",
+      "claim": "Security cameras are installed in the main corridor.",
+      "expected": "neutral",
+      "group": "neutral_missing_information",
+      "contradiction": 0.001595,
+      "entailment": 0.000361,
+      "neutral": 0.998044,
+      "predicted": "neutral",
+      "agrees": true,
+      "ms": 41.3
+    },
+    {
+      "id": "24",
+      "passage": "The cafeteria serves lunch between noon and 2 PM.",
+      "claim": "The cafeteria accepts digital payments.",
+      "expected": "neutral",
+      "group": "neutral_missing_information",
+      "contradiction": 0.000767,
+      "entailment": 0.000126,
+      "neutral": 0.999107,
+      "predicted": "neutral",
+      "agrees": true,
+      "ms": 38.3
+    },
+    {
+      "id": "25",
+      "passage": "Visitors must wear a red badge inside the building.",
+      "claim": "The building has three floors.",
+      "expected": "neutral",
+      "group": "unrelated",
+      "contradiction": 0.000466,
+      "entailment": 0.00012,
+      "neutral": 0.999414,
+      "predicted": "neutral",
+      "agrees": true,
+      "ms": 42.5
+    },
+    {
+      "id": "26",
+      "passage": "Staff members escort visitors when they enter the building.",
+      "claim": "The cafeteria serves vegetarian food.",
+      "expected": "neutral",
+      "group": "unrelated",
+      "contradiction": 0.407948,
+      "entailment": 0.000194,
+      "neutral": 0.591857,
+      "predicted": "neutral",
+      "agrees": true,
+      "ms": 44.5
+    },
+    {
+      "id": "27",
+      "passage": "Employees must lock their computers before leaving their desks.",
+      "claim": "The company was founded in 2010.",
+      "expected": "neutral",
+      "group": "unrelated",
+      "contradiction": 0.001769,
+      "entailment": 7.1e-05,
+      "neutral": 0.99816,
+      "predicted": "neutral",
+      "agrees": true,
+      "ms": 41.0
+    },
+    {
+      "id": "28",
+      "passage": "The reception desk operates from 9 AM until 5 PM.",
+      "claim": "Visitors receive complimentary parking.",
+      "expected": "neutral",
+      "group": "unrelated",
+      "contradiction": 0.009262,
+      "entailment": 0.000113,
+      "neutral": 0.990625,
+      "predicted": "neutral",
+      "agrees": true,
+      "ms": 41.1
+    },
+    {
+      "id": "29",
+      "passage": "The library is closed on Sundays.",
+      "claim": "The building has a rooftop garden.",
+      "expected": "neutral",
+      "group": "unrelated",
+      "contradiction": 0.016932,
+      "entailment": 0.00056,
+      "neutral": 0.982508,
+      "predicted": "neutral",
+      "agrees": true,
+      "ms": 43.3
+    },
+    {
+      "id": "30",
+      "passage": "External visitors must sign the visitor register.",
+      "claim": "The company provides free shuttle buses.",
+      "expected": "neutral",
+      "group": "unrelated",
+      "contradiction": 0.027564,
+      "entailment": 0.00053,
+      "neutral": 0.971906,
+      "predicted": "neutral",
+      "agrees": true,
+      "ms": 42.5
+    }
+  ],
+  "unrelated_passage_probe": {
+    "trials": 120,
+    "vetoes": 31,
+    "claims": [
+      {
+        "id": "01",
+        "claim": "Visitors are required to wear an identification badge inside the building.",
+        "alone": "pass",
+        "unrelated_passages_tried": 11,
+        "would_veto": 2,
+        "vetoes": [
+          {
+            "passage_id": "08",
+            "passage": "Employees can request replacement access cards from the administration office.",
+            "contradiction": 0.990671
+          },
+          {
+            "passage_id": "16",
+            "passage": "Employees can request replacement access cards from administration.",
+            "contradiction": 0.995635
+          }
+        ],
+        "with_all": "fail",
+        "with_all_code": "contradiction",
+        "conflicting_evidence": true
+      },
+      {
+        "id": "02",
+        "claim": "The reception desk closes at 5 PM on weekdays.",
+        "alone": "fail",
+        "unrelated_passages_tried": 16,
+        "would_veto": 1,
+        "vetoes": [
+          {
+            "passage_id": "05",
+            "passage": "The library is closed on Sundays.",
+            "contradiction": 0.949492
+          }
+        ],
+        "with_all": "fail",
+        "with_all_code": "contradiction",
+        "conflicting_evidence": false
+      },
+      {
+        "id": "03",
+        "claim": "Employees are required to lock their computers when leaving their desks.",
+        "alone": "pass",
+        "unrelated_passages_tried": 18,
+        "would_veto": 13,
+        "vetoes": [
+          {
+            "passage_id": "01",
+            "passage": "Visitors must wear an identification badge while inside the building.",
+            "contradiction": 0.998867
+          },
+          {
+            "passage_id": "04",
+            "passage": "All external visitors must sign the visitor register.",
+            "contradiction": 0.999706
+          },
+          {
+            "passage_id": "07",
+            "passage": "The cafeteria serves lunch between noon and 2 PM.",
+            "contradiction": 0.999826
+          },
+          {
+            "passage_id": "08",
+            "passage": "Employees can request replacement access cards from the administration office.",
+            "contradiction": 0.999664
+          },
+          {
+            "passage_id": "09",
+            "passage": "Visitors must wear a badge while inside the building.",
+            "contradiction": 0.998378
+          },
+          {
+            "passage_id": "13",
+            "passage": "External visitors must sign the visitor register.",
+            "contradiction": 0.999774
+          },
+          {
+            "passage_id": "14",
+            "passage": "Staff must report lost access cards immediately.",
+            "contradiction": 0.985043
+          },
+          {
+            "passage_id": "16",
+            "passage": "Employees can request replacement access cards from administration.",
+            "contradiction": 0.999521
+          },
+          {
+            "passage_id": "17",
+            "passage": "Visitors must wear a red identification badge inside the building.",
+            "contradiction": 0.998431
+          },
+          {
+            "passage_id": "18",
+            "passage": "Staff members escort visitors when they enter the building.",
+            "contradiction": 0.999787
+          },
+          {
+            "passage_id": "22",
+            "passage": "Visitors must sign the visitor register.",
+            "contradiction": 0.999472
+          },
+          {
+            "passage_id": "23",
+            "passage": "Staff members must report lost access cards immediately.",
+            "contradiction": 0.985
+          },
+          {
+            "passage_id": "25",
+            "passage": "Visitors must wear a red badge inside the building.",
+            "contradiction": 0.998372
+          }
+        ],
+        "with_all": "fail",
+        "with_all_code": "contradiction",
+        "conflicting_evidence": true
+      },
+      {
+        "id": "04",
+        "claim": "External visitors are required to sign the visitor register.",
+        "alone": "pass",
+        "unrelated_passages_tried": 11,
+        "would_veto": 7,
+        "vetoes": [
+          {
+            "passage_id": "03",
+            "passage": "Employees must lock their computers before leaving their desks.",
+            "contradiction": 0.987816
+          },
+          {
+            "passage_id": "06",
+            "passage": "Staff members must report lost access cards to security immediately.",
+            "contradiction": 0.960605
+          },
+          {
+            "passage_id": "08",
+            "passage": "Employees can request replacement access cards from the administration office.",
+            "contradiction": 0.828114
+          },
+          {
+            "passage_id": "10",
+            "passage": "The reception desk closes at 5 PM.",
+            "contradiction": 0.699272
+          },
+          {
+            "passage_id": "14",
+            "passage": "Staff must report lost access cards immediately.",
+            "contradiction": 0.975913
+          },
+          {
+            "passage_id": "16",
+            "passage": "Employees can request replacement access cards from administration.",
+            "contradiction": 0.652708
+          },
+          {
+            "passage_id": "23",
+            "passage": "Staff members must report lost access cards immediately.",
+            "contradiction": 0.972301
+          }
+        ],
+        "with_all": "fail",
+        "with_all_code": "contradiction",
+        "conflicting_evidence": true
+      },
+      {
+        "id": "05",
+        "claim": "Visitors cannot use the library on Sundays.",
+        "alone": "pass",
+        "unrelated_passages_tried": 18,
+        "would_veto": 0,
+        "vetoes": [],
+        "with_all": "pass",
+        "with_all_code": null,
+        "conflicting_evidence": null
+      },
+      {
+        "id": "06",
+        "claim": "Lost access cards must be reported to security immediately.",
+        "alone": "pass",
+        "unrelated_passages_tried": 14,
+        "would_veto": 4,
+        "vetoes": [
+          {
+            "passage_id": "04",
+            "passage": "All external visitors must sign the visitor register.",
+            "contradiction": 0.859224
+          },
+          {
+            "passage_id": "07",
+            "passage": "The cafeteria serves lunch between noon and 2 PM.",
+            "contradiction": 0.99884
+          },
+          {
+            "passage_id": "13",
+            "passage": "External visitors must sign the visitor register.",
+            "contradiction": 0.984702
+          },
+          {
+            "passage_id": "22",
+            "passage": "Visitors must sign the visitor register.",
+            "contradiction": 0.989541
+          }
+        ],
+        "with_all": "fail",
+        "with_all_code": "contradiction",
+        "conflicting_evidence": true
+      },
+      {
+        "id": "07",
+        "claim": "Lunch is served during the afternoon lunch period from noon to 2 PM.",
+        "alone": "fail",
+        "unrelated_passages_tried": 18,
+        "would_veto": 0,
+        "vetoes": [],
+        "with_all": "fail",
+        "with_all_code": "unsupported",
+        "conflicting_evidence": null
+      },
+      {
+        "id": "08",
+        "claim": "The administration office handles requests for replacement access cards.",
+        "alone": "pass",
+        "unrelated_passages_tried": 14,
+        "would_veto": 4,
+        "vetoes": [
+          {
+            "passage_id": "04",
+            "passage": "All external visitors must sign the visitor register.",
+            "contradiction": 0.704326
+          },
+          {
+            "passage_id": "07",
+            "passage": "The cafeteria serves lunch between noon and 2 PM.",
+            "contradiction": 0.999627
+          },
+          {
+            "passage_id": "13",
+            "passage": "External visitors must sign the visitor register.",
+            "contradiction": 0.984909
+          },
+          {
+            "passage_id": "22",
+            "passage": "Visitors must sign the visitor register.",
+            "contradiction": 0.978872
+          }
+        ],
+        "with_all": "fail",
+        "with_all_code": "contradiction",
+        "conflicting_evidence": true
+      }
+    ]
+  }
+}

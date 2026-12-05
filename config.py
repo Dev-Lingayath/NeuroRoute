@@ -388,6 +388,12 @@ EMBEDDING_MODEL_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 EMBEDDING_MODEL_LICENSE = "Apache-2.0"
 HANDBOOK_VERSION = "4.5"                 # printed on every handbook page
 
+# Evidence (NLI) model, spec 6.2 (Apache-2.0). Used only when the app is
+# started with --nli. It is loaded from this exact snapshot already in
+# models/ and is never downloaded.
+NLI_MODEL_NAME = "cross-encoder/nli-deberta-v3-small"
+NLI_MODEL_REVISION = "fa2804872c3b4bd748f38c0185cc85775361e735"
+
 
 # -------------------------------------------------------------------
 # 6. Shared data shapes (spec section 10.2)
