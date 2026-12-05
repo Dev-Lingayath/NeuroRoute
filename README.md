@@ -56,7 +56,7 @@ The current implementation is an **offline prototype**. Its routing, graph execu
 - Wilson confidence-interval calculation.
 - SQLite call and trace logging code.
 
-The full local test suite last reported **985 passed** on 4 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+The full local test suite last reported **999 passed** on 4 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
 
 ### Partially implemented
 
@@ -186,6 +186,10 @@ This command uses the local model only. It does not use or enable the Gemini bac
 
 The app demonstrates the routing and execution flow with scripted replies. It does not call a live model, and its displayed answers are not generated from the retrieved handbook passages.
 
+### What the Streamlit result page shows
+
+An overview, recorded steps, searches, checks, an escalation summary and metrics, all read from the finished trace. It is a summary, not a complete history: failed or blocked calls and the format and calculator checks have no step. Missing values read "Not recorded". Offline, scripted replies are not counted as API use. The React front end does not have these additions.
+
 ### Optional live mode
 
 Live mode sends real requests to Google's Gemini API. Use it only with a free-tier key from a project with billing disabled, and only with fictional data. Put `GEMINI_API_KEY` in a `.env` file (never commit it), check the `LIVE_DEMO_*` settings in `config.py`, then run:
@@ -314,7 +318,7 @@ Run the complete test suite:
 .\.venv\Scripts\python.exe -X utf8 -B -m pytest tests -q -p no:cacheprovider
 ```
 
-Last reported result: **985 passed** (4 December 2026).
+Last reported result: **999 passed** (4 December 2026).
 
 Tests use fake model components and synthetic test data. A passing test suite establishes tested software behaviour under those test conditions; it does not establish answer accuracy, safety performance on real users, model quality, or cost/latency performance.
 
@@ -369,7 +373,7 @@ The draft test set and private review material are intentionally not included in
 
 ### Evaluation results
 
-**The specified evaluation has not been run.** Answer accuracy, cost, latency, reliability and baseline comparisons remain unmeasured. Do not interpret the 985 passing unit tests as evaluation results.
+**The specified evaluation has not been run.** Answer accuracy, cost, latency, reliability and baseline comparisons remain unmeasured. Do not interpret the 999 passing unit tests as evaluation results.
 
 ### Development measurements
 
@@ -488,6 +492,7 @@ In particular:
 - On 4 December 2026, Claude Code also implemented the development measurements: the `dev-metrics` command in `evaluate.py`, the new `tests/test_dev_metrics.py` and the related README text. It also ran the command, at the author's instruction, to produce `results/dev/metrics.json`. The author approved the definitions before the run and confirmed the review sheets.
 - On 4 December 2026, Claude Code rewrote `docs/FINAL_DEMO_SCRIPT.md` and `docs/SUBMISSION_READINESS.md`, and fixed a fault it had introduced with the local API, which stopped `streamlit run app.py` from starting: a change to `app.py` and the new `tests/test_streamlit_startup.py`.
 - On 4 December 2026, Claude Code implemented the Graph Explorer: the graph definitions and `GET /api/graphs` in `app.py`, the new `tests/test_graph_definitions.py`, `frontend/src/components/Journey.tsx`, changes to `frontend/src/App.tsx` and `frontend/src/lib/api.ts`, and the related README text.
+- On 4 and 5 December 2026, Claude Code improved how the Streamlit page presents recorded execution details: formatting functions and page layout in `app.py`, the new `tests/test_trace_view.py`, one added test in `tests/test_live_mode.py` and the related README text.
 - On 3 December 2026, Claude Code drafted the prompt files `prompts/answer.txt`, `prompts/rewrite.txt` and `prompts/verifier.txt`.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.

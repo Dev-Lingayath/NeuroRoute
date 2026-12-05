@@ -33,6 +33,7 @@ This file shows what the system does; it measures nothing.
 """
 from __future__ import annotations
 
+import re
 import sys
 import threading
 from dataclasses import dataclass
@@ -235,6 +236,206 @@ def step_rows(trace: config.Trace) -> list[dict]:
     return rows
 
 
+# ------------------------------------------------- recorded details
+# Formatting only. These read a finished trace and change nothing. What was
+# not recorded is said to be so, never shown as zero.
+NOT_RECORDED = "Not recorded"
+NOT_APPLICABLE = "Not applicable (offline)"
+
+VERIFICATION = {        # status: (badge text, colour)
+    "ACCEPTED": ("Accepted", "green"),
+    "RETURNED_UNVERIFIED": ("Returned unverified", "orange"),
+    "HUMAN_REVIEW": ("Human review: not verified", "red"),
+    "UNSUPPORTED_INPUT": ("Unsupported input: not processed", "gray"),
+    "ERROR": ("Error: no verified result", "red"),
+}
+CHECK_BADGES = {"pass": ":green-badge[:material/check: Passed]",
+                "fail": ":red-badge[:material/close: Failed]",
+                "n/a": ":gray-badge[:material/remove: Not applicable]"}
+
+
+def _plain(value) -> str:
+    """Show text as text. Tables read Markdown, and a reason can quote
+    what a model wrote."""
+    return re.sub(r"([\\`*_\[\]()<>#|!~$:])", r"\\\1", str(value))
+
+
+def _known(value) -> str:
+    return NOT_RECORDED if value is None or value == "" else str(value)
+
+
+def _duration(ms) -> str:
+    """Zero means the step was not timed, not that it took no time."""
+    return f"{ms:,.1f} ms" if ms else NOT_RECORDED
+
+
+def _tokens(count) -> str:
+    """The client stores 0 when the provider reports nothing."""
+    return f"{count:,}" if count else NOT_RECORDED
+
+
+def _graph_name(name) -> str:
+    return config.display_name(name) if name else NOT_RECORDED
+
+
+def overview_rows(trace: config.Trace, live: bool = False) -> dict:
+    decision = trace.decision
+    selected = trace.graph.name if trace.graph is not None else None
+    risk = NOT_RECORDED
+    if decision is not None:
+        risk = decision.risk + (f" ({decision.risk_category})"
+                                if decision.risk_category else "")
+    return {
+        "Request ID": _known(trace.request_id),
+        "Status": _known(trace.status),
+        "Execution mode": ("Live (Gemini)" if live
+                           else "Offline (scripted replies)"),
+        "Selected graph": _graph_name(selected),
+        "Final graph": _graph_name(trace.totals.get("final_graph")),
+        "Modality": _known(decision and decision.modality),
+        "Reasoning": _known(decision and decision.reasoning),
+        "Needs documents": _known(decision and decision.retrieval),
+        "Risk": risk,
+        "Escalations": str(len(trace.escalations)),
+        "Total time": _duration(trace.totals.get("ms")),
+    }
+
+
+def routing_rows(trace: config.Trace) -> list[dict]:
+    decision = trace.decision
+    if decision is None:
+        return []
+
+    def confidence(value) -> str:
+        return NOT_RECORDED if value is None else f"{value:.2f}"
+
+    return [
+        {"question": "Modality", "label": decision.modality,
+         "confidence": NOT_RECORDED},
+        {"question": "Reasoning", "label": decision.reasoning,
+         "confidence": confidence(decision.reasoning_p)},
+        {"question": "Needs documents", "label": decision.retrieval,
+         "confidence": confidence(decision.retrieval_p)},
+        {"question": "Risk", "label": decision.risk,
+         "confidence": NOT_RECORDED}]
+
+
+def _step_source(step: config.Step, live: bool) -> str:
+    if step.model is None:
+        return "No model reply"
+    if not live:
+        return "Scripted (no real model)"
+    return "Cache replay (no new call)" if step.cached else "New API reply"
+
+
+def _step_note(step: config.Step) -> str:
+    detail = step.detail or {}
+    names = {"top_k": "top-k", "served_model": "served model",
+             "cache": "cache", "log": "log", "kind": "kind",
+             "status": "status", "result": "result", "code": "code",
+             "needs_owner": "needs a person"}
+    return "; ".join(f"{label}: {detail[key]}" for key, label
+                     in names.items() if detail.get(key))
+
+
+def step_details(trace: config.Trace, live: bool = False) -> list[dict]:
+    """One row for each step the trace holds. Not a timeline: failed and
+    blocked calls, and the format and calculator checks, have no step."""
+    rows = []
+    for number, step in enumerate(trace.steps, start=1):
+        replied = step.model is not None
+        if not replied:
+            usage = dict.fromkeys(("tokens in", "tokens out", "thinking",
+                                   "shadow cost"), "No model reply")
+        elif not live:
+            usage = dict.fromkeys(("tokens in", "tokens out", "thinking",
+                                   "shadow cost"), NOT_APPLICABLE)
+        else:
+            usage = {
+                "tokens in": _tokens(step.tokens_in),
+                "tokens out": _tokens(step.tokens_out),
+                "thinking": _tokens(step.tokens_thinking),
+                "shadow cost": (f"${step.shadow_usd:.6f}"
+                                if step.shadow_usd else NOT_RECORDED)}
+        time_taken = _duration(step.ms)
+        if replied and live and step.cached and step.ms:
+            time_taken += " (original call, not this request)"
+        rows.append({"step": number, "node": step.node,
+                     "model": step.model or "None",
+                     "source": _step_source(step, live),
+                     "duration": time_taken, **usage,
+                     "details": _step_note(step)})
+    return rows
+
+
+def retrieval_rows(trace: config.Trace) -> list[dict]:
+    rows = []
+    searches = [s for s in trace.steps if s.node == "retrieve"]
+    for number, step in enumerate(searches, start=1):
+        detail = step.detail or {}
+        ids, scores = detail.get("ids"), detail.get("scores")
+        rows.append({
+            "search": number, "node": step.node,
+            "top-k": _known(detail.get("top_k")),
+            "passage IDs": (NOT_RECORDED if ids is None
+                            else ", ".join(ids) or "None found"),
+            "scores": (NOT_RECORDED if scores is None else ", ".join(
+                f"{x:.3f}" for x in scores) or "None found"),
+            "duration": _duration(step.ms)})
+    return rows
+
+
+def check_rows(trace: config.Trace) -> list[dict]:
+    return [{"check": c.name,
+             "status": CHECK_BADGES.get(c.status, _plain(c.status)),
+             "why": _plain(c.reason) if c.reason else NOT_RECORDED}
+            for c in trace.checks.values()]
+
+
+def escalation_rows(trace: config.Trace) -> list[dict]:
+    rows = []
+    for item in trace.escalations:
+        before = item.get("checks_before") or {}
+        rows.append({
+            "n": item.get("n"),
+            "reason code": _known(item.get("reason")),
+            "action": _known(item.get("action")),
+            "checks before": ", ".join(
+                f"{name}: {status}" for name, status in before.items())
+            or NOT_RECORDED})
+    return rows
+
+
+def usage_rows(trace: config.Trace, live: bool = False) -> dict:
+    """Counts as the engine recorded them. Offline, its call counters
+    count scripted replies, so they are not shown as API use."""
+    totals = trace.totals
+    names = ("New API replies", "Cache hits", "API attempts", "Retries",
+             "Input tokens", "Output tokens", "Thinking tokens",
+             "Shadow cost (estimate)")
+    rows = {"Total time": _duration(totals.get("ms")),
+            "Local processing time": NOT_RECORDED}
+    if not live:
+        rows["Scripted replies"] = str(sum(
+            s.model is not None for s in trace.steps))
+        rows.update(dict.fromkeys(names, NOT_APPLICABLE))
+        return rows
+    for label, key in zip(names, ("api_calls", "cached_calls", "attempts",
+                                  "retries")):
+        rows[label] = _known(totals.get(key))
+    replies = [s for s in trace.steps if s.model is not None]
+    for label, field in zip(names[4:7], ("tokens_in", "tokens_out",
+                                         "tokens_thinking")):
+        values = [getattr(s, field) for s in replies]
+        known = [v for v in values if v]
+        rows[label] = NOT_RECORDED if not known else (
+            f"{sum(known):,}" + ("" if len(known) == len(values)
+                                 else " (some replies not recorded)"))
+    cost = totals.get("shadow_usd")
+    rows[names[7]] = f"${cost:.6f}" if replies and cost else NOT_RECORDED
+    return rows
+
+
 # ------------------------------------------------------------ screen
 CHECK_WORDS = {"pass": "passed", "fail": "FAILED", "n/a": "not applicable"}
 
@@ -362,6 +563,8 @@ def show_result(st, trace: config.Trace, passages: list,
               "RETURNED_UNVERIFIED": st.warning}.get(trace.status, st.error)
     banner(f"**{STATUS_MEANING.get(trace.status, '')}**  \n"
            f"Reason code: `{trace.totals.get('reason')}`")
+    badge, colour = VERIFICATION.get(trace.status, ("Not verified", "gray"))
+    st.badge(badge, color=colour)
     if problem:
         st.error(f"Model call problem: {problem}")
     if live and trace.answer is None:
@@ -395,6 +598,11 @@ def show_result(st, trace: config.Trace, passages: list,
                 "context independently of the normal retrieval "
                 "classifier.")
 
+    with st.expander("Execution overview", expanded=True,
+                     icon=":material/summarize:"):
+        st.table({k: _plain(v) for k, v in overview_rows(trace, live).items()},
+                 border="horizontal", alt="Overview of this request")
+
     st.subheader("Routing flow")
     st.mermaid_chart(flow_diagram(trace, live),
                      alt="Stages this request went through: " + ", ".join(
@@ -405,13 +613,13 @@ def show_result(st, trace: config.Trace, passages: list,
         if trace.answer is not None:
             with st.container(border=True):
                 st.subheader(answer_label(trace, live, problem))
-                if live and stopped_early(trace, problem):
+                if stopped_early(trace, problem):
                     why = problem or f"reason {trace.totals.get('reason')}"
                     st.error("This is NOT the result of a successful "
                              f"request. A later step failed: {why}")
                 failed = [c.name for c in trace.checks.values()
                           if c.status == "fail"]
-                if live and failed:
+                if failed:
                     st.error("Checks not passed by this answer: "
                              + ", ".join(failed))
                 st.code(trace.answer, language=None)
@@ -427,23 +635,80 @@ def show_result(st, trace: config.Trace, passages: list,
         if trace.checks:
             with st.container(border=True):
                 st.subheader("Checks on the last answer")
-                st.table([{"check": c.name, "status": c.status,
-                           "why": c.reason or ""}
-                          for c in trace.checks.values()])
+                if stopped_early(trace, problem):
+                    st.caption("The request stopped early, so these may "
+                               "belong to an earlier attempt.")
+                st.table(check_rows(trace), alt="Check results")
+                st.caption("A pass means that check found no problem. It "
+                           "does not show that the answer is correct.")
+                detailed = {c.name: c.detail for c in trace.checks.values()
+                            if c.detail}
+                if detailed:
+                    with st.expander("Check details"):
+                        st.json(detailed)
 
+    st.subheader("Escalation summary")
     if trace.escalations:
-        st.subheader("Escalations")
-        st.table([{"n": e["n"], "failed": e["reason"],
-                   "action": e["action"]} for e in trace.escalations])
+        st.caption(f"Escalations recorded: {len(trace.escalations)}. This is "
+                   "a summary: it does not show whether each new attempt ran "
+                   "or which graph each step belonged to.")
+        st.table([{k: _plain(v) for k, v in row.items()}
+                  for row in escalation_rows(trace)],
+                 alt="Recorded escalations")
+    else:
+        st.caption("No escalation was recorded.")
+    failures = trace.totals.get("failures")
+    if failures:
+        with st.expander("Failed checks recorded during the request"):
+            st.table([{"graph": _plain(_graph_name(f.get("graph"))),
+                       "check": _plain(_known(f.get("check"))),
+                       "code": _plain(_known(f.get("code"))),
+                       "reason": _plain(_known(f.get("reason")))}
+                      for f in failures], alt="Failed checks")
+
+    st.subheader("Execution metrics")
+    usage = usage_rows(trace, live)
+    with st.container(horizontal=True):
+        st.metric("Total time", usage["Total time"], border=True)
+        st.metric("Escalations", len(trace.escalations), border=True)
+        if live:
+            st.metric("New API replies", usage["New API replies"],
+                      border=True)
+        else:
+            st.metric("Scripted replies", usage["Scripted replies"],
+                      border=True)
+    with st.expander("All recorded metrics", icon=":material/monitoring:"):
+        st.table(usage, border="horizontal", alt="Recorded metrics")
+        st.caption("Shadow cost is a list-price estimate that includes cache "
+                   "replays. It is not a bill. Tokens and cost of failed "
+                   "calls are not recorded.")
+
     if trace.steps:
-        st.subheader("Execution trace")
-        st.table(step_rows(trace))
+        st.subheader("Recorded execution steps")
+        st.caption("Only the steps the trace holds, in the order they were "
+                   "added. Not a complete timeline: failed or blocked calls, "
+                   "and the format and calculator checks, have no step.")
+        st.dataframe(step_details(trace, live), hide_index=True,
+                     alt="Recorded execution steps")
+
+    st.subheader("Retrieval")
+    searches = retrieval_rows(trace)
+    if searches:
+        st.dataframe(searches, hide_index=True, alt="Recorded searches")
+        st.caption("Passage IDs and similarity scores only. This is not full "
+                   "document provenance.")
+    else:
+        st.caption("No retrieval step was recorded.")
+
     if trace.graph is not None:
         with st.expander("Why this route", icon=":material/help:"):
+            st.table(routing_rows(trace), alt="Routing labels")
+            st.caption(f"Selected graph: {overview_rows(trace)['Selected graph']}.")
             st.json(trace.steps[0].detail)
     if passages:
         with st.expander("Handbook passages found (MiniLM semantic search)",
                          icon=":material/description:"):
+            st.caption("These are from the last search only.")
             st.caption("Similarity is closeness of text. It does NOT show "
                        "that a passage answers the question or that any "
                        "answer is correct.")
