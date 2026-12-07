@@ -52,11 +52,22 @@ The current implementation is an **offline prototype**. Its routing, graph execu
   - `safe` — NeuroRoute Sentinel
 - Rule-based risk gate that can override normal routing to the Sentinel graph.
 - Restricted calculator and answer-format checks.
+- Dynamic graph composition (`router.compose_dynamic`): the nodes of a graph are chosen and dependency-checked per request, and a request that is only an arithmetic expression is answered by a calculator tool node with no model call. See "Dynamic graph composition" below.
 - Local semantic retrieval using Sentence Transformers MiniLM and ChromaDB over the fictional Acme handbook.
 - Wilson confidence-interval calculation.
 - SQLite call and trace logging code.
 
-The full local test suite last reported **1101 passed** on 5 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+The full local test suite last reported **1742 passed** on 6 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+
+Every node record now says what did the work (real, scripted, fake or not labelled). Latency estimates use real timings only and show NOT MEASURED otherwise; estimates are stored apart from measurements and never affect routing (Phase 4, workstream D). No real model latency has been measured.
+
+After a failed attempt a planner (`executor.recompose`) reconsiders the path: it proposes the same targeted steps as before, then refuses any path that repeats an earlier one, checks less, is not a valid graph or costs more than the remaining budget, and records every decision in the trace (Phase 4, workstream A). It is rule-based; it does not use estimated latency.
+
+The similarity risk layer is wired but **off by default** (Phase 4, workstream C2). It turns on only with `SIMILARITY_ENABLED = True`, both cutoffs supplied in `config.py`, and bank items marked `approved`; there are no default cutoffs and the 60 draft positive items are never used. It can only add a high-risk decision, never remove one, and it is not calibrated or validated. If it is unavailable or fails, the rules alone decide.
+
+A paired evaluation harness (`python evaluate.py paired-demo`, Phase 4 workstream E) runs each input through the adaptive pipeline and three fixed baselines (always-small, always-large, fixed full pipeline) and writes a structural report with no question or answer text. Its demo uses scripted replies, so it reports no valid latency and no answer quality (both NOT MEASURED), and **no improvement over a fixed pipeline is claimed**.
+
+The complexity estimator (`router.estimate_complexity`, Phase 4 workstream B) returns one explainable result: a level (direct, reasoning, grounded, grounded reasoning, calculation), the reasoning and retrieval labels with the cue words behind them, and an `uncertain` flag where only weak wording was seen. The cue lists in `config.py` were drafted by Claude without any labelled example. They are heuristic rules, **not a trained or validated classifier**; accuracy and calibrated confidence are NOT MEASURED. Training is refused until approved train, tune and calibration splits exist (`router.training_blockers`). Risk is decided separately and cannot be lowered by the estimate.
 
 ### Partially implemented
 
@@ -65,8 +76,8 @@ The full local test suite last reported **1101 passed** on 5 December 2026. Thes
 - Image inputs are recognised and refused; image text extraction and audio processing are not implemented.
 - Reliability lookup code exists, but there are no approved calibration records.
 - `evaluate.py` prepares calibration outcomes and grading sheets, and makes offline [development measurements](#development-measurements); it does not produce final evaluation metrics.
-- The Streamlit interface is a demonstration page (offline by default, with an opt-in live mode), not a complete results dashboard.
-- Trace saving depends on the mode. The default offline demonstration does **not** save traces. The opt-in live mode saves a redacted trace of each request to a SQLite database under `logs/`. The app has no screen for browsing saved traces.
+- The Streamlit interface has seven pages (Overview, Playground, Live Graph Explorer, Execution Traces, Models & Components, Evaluation, Configuration & Budgets). They show only what the backend recorded or what files contain, and mark everything else NOT MEASURED. It is offline by default, with an opt-in live mode. It has no measured baseline comparison, accuracy or calibration figures, because none exist.
+- Trace saving depends on the mode. The default offline demonstration does **not** save traces. The opt-in live mode saves a redacted trace of each request to a SQLite database under `logs/`. The Execution Traces page reads saved traces read-only, and shows traces saved before per-node records existed as a plan only.
 
 ### Scripted or simulated in the demonstration
 
@@ -114,6 +125,33 @@ flowchart TD
 ```
 
 The five graph names are the current text execution paths. The graph code includes budgets and failure-targeted escalation. The Streamlit app and the local API use scripted replies by default and call the Gemini backend only in their opt-in live mode. The evidence-verification portion of the intended architecture is not connected.
+
+### Dynamic graph composition
+
+`router.compose_dynamic` builds a graph from nodes (`retrieve`, `llm_small`, `llm_large`, `calc_tool`, `format_check`, `calc_check`, `nli_check`, `verify`), each with the nodes it needs. `validate_graph` rejects unknown kinds, missing dependencies, cycles, duplicate nodes, a missing answer producer or format check, retrieval that would not reach the model, and a high-risk graph without its safety nodes. The nodes are then ordered by their dependencies. The five presets remain, and `executor.run(..., dynamic=False)`, or a custom routing table, still uses them.
+
+What it decides for each request:
+
+| Request | Nodes |
+|---|---|
+| Only an arithmetic expression, such as `What is 2 + 2?` | `calc_tool`, `format_check`. No model, search, evidence check or verifier. |
+| Plain question | small model, `format_check`, `calc_check` |
+| Question about the handbook | `retrieve` first, then the model, then the checks including `nli_check` |
+| Multi-step wording | large model instead of the small one |
+| High risk | always the Safe nodes, with the verifier. The risk gate is unchanged. |
+
+The `calc_tool` node passes the expression to the same restricted evaluator the answer check uses (`safe_eval`), records its result and time as a step, and returns a normal `ANSWER:` line. If the expression cannot be computed (for example division by zero), the failure is recorded as an escalation and a small model answers instead.
+
+Limits, stated plainly:
+
+- The choices come from keyword rules, not a trained classifier.
+- Apart from the tool graph, the composed node lists are the same as the matching presets. There is no sub-task decomposition, and no tool other than the calculator.
+- The tool applies only when the whole request is arithmetic. A word problem still goes to a model.
+- The call and time budgets are enforced while the graph runs, as before.
+- A calculator answer is labelled `RETURNED_UNVERIFIED` because there is no reliability data for the tool path. It is computed, not verified.
+- Tested with fake models, search and evidence scorers only (`tests/test_dynamic_graph.py`). It has not been checked in a browser.
+
+Every request also records one `NodeRun` per node per attempt on the trace (`trace.node_runs`): status (`succeeded`, `failed`, `skipped`, `not_reached`), the attempt and escalation it belongs to, start offset and duration in milliseconds, input and output summaries (sizes, counts, codes, never question, answer or passage text) and any error code. The five presets carry node lists too. `POST /api/query` returns the composed graph, the path finally taken and the runs under `composition`, and `GET /api/graphs/nodes` returns the node lists the backend builds. The executor walks the graph (tests: `tests/test_node_runs.py`, `tests/test_graph_execution.py`). `Execution.attempt` runs the composed graph's own nodes in dependency order, through one handler per node kind (`executor.NODE_HANDLERS`). A node whose prerequisite failed is skipped, not run. A graph with an unknown node kind, a missing dependency, a cycle or no single answer node is refused before any node runs and ends in `ERROR`. After an escalation changes the path, the executor walks the node list `router.build_nodes` composes for it. Limits: nodes run one after another, never in parallel, and escalation still changes the path by the existing rules rather than by recomposing it with `compose_dynamic`. The query rewrite is recorded as a node but is not a graph node.
 
 ### Handbook retrieval
 
@@ -189,6 +227,8 @@ The app demonstrates the routing and execution flow with scripted replies. It do
 ### What the Streamlit result page shows
 
 An overview, recorded steps, searches, checks, an escalation summary and metrics, all read from the finished trace. It is a summary, not a complete history: failed or blocked calls and the format and calculator checks have no step. Missing values read "Not recorded". Offline, scripted replies are not counted as API use. The React front end does not have these additions.
+
+The app opens on the Playground. The sidebar lists the other six pages. Graph Explorer draws the graph the backend composed for a request (or the catalogue from `/api/graphs/nodes`), coloured by the recorded node statuses. Session requests live only in the browser session; offline demo requests are never written to the database. The Configuration page is read-only: the backend has no supported way to change settings at run time. Pages were checked with Streamlit's test harness and in a headless browser on 6 December 2026; the layout has not been rehearsed on a projector.
 
 ### Optional live mode
 
@@ -343,20 +383,17 @@ The API listens on `127.0.0.1:8000` only, with `GET /api/status` and `POST /api/
 - Answers are not independently verified, and `RETURNED UNVERIFIED` is shown with them.
 - Classification is by keyword rules, not a trained classifier.
 - Passages are labelled "Retrieved passages (not verified citations)".
-- Each question is handled on its own. Recent requests are kept only until the page is closed.
+- Each question is handled on its own. Conversations are saved in this browser only (localStorage): not synced to other devices, not sent anywhere, with a clear-history button; passage text and node inputs and outputs are not saved.
 - No image upload, budget profile choice or results page.
 - Below 1024 px width the right-hand panel is hidden.
 - There are no automated front-end tests in the repository. It has been checked by hand-run browser scripts in offline mode.
 
 ### Graph Explorer ("See the route")
 
-The **Graph Explorer** view draws the five configurations of the one execution engine from `GET /api/graphs`, and highlights what the latest response recorded.
+The **Graph Explorer** view draws the graph the backend composed and ran for the latest request, from `result.composition` in the `/api/query` response (`frontend/src/lib/execution.ts`). The five preset configurations from `GET /api/graphs` stay below it as a collapsed reference section that marks nothing.
 
 - The definitions are a hand-written description in `app.py`, not generated from the engine, so they must be updated with it. `tests/test_graph_definitions.py` holds the exact expected edges and availability, and checks the engine's real function calls, in scripted runs with fake components, against them. These runs do not reach every described transition.
 - Amber dashed items cannot happen with today's wiring: there is no evidence model (unless `--nli` is on), no real verifier and no reliability data. In live mode the large model is also unavailable. Dotted violet lines labelled "dormant" are switched off by a setting.
-- Highlighting shows only what the response establishes. A blocked call is marked BLOCKED, not executed. Steps are not tagged with a configuration, so after a move some steps stay unmarked even though they may have run. Format and calculator checks are final results, not timed steps.
-- The Sentinel high-risk gate is marked APPLIED after execution stops, with no arrow into it.
-- The highlighting is tested from Python by running `frontend/src/lib/api.ts` with Node. Those tests are skipped if Node is not installed, and need a Node version that can run TypeScript files directly (run here with 23.6.1).
 - It is not live progress: nothing is shown until the request has finished.
 - The vision configuration cannot be reached and is not shown.
 
@@ -374,7 +411,9 @@ Run the complete test suite:
 .\.venv\Scripts\python.exe -X utf8 -B -m pytest tests -q -p no:cacheprovider
 ```
 
-Last reported result: **999 passed** (4 December 2026).
+A clone needs no exclusions: no committed test uses the uncommitted drafts or the private review sheets. The author's working copy also holds an uncommitted draft test, which has to be excluded there with pytest's `--ignore` option. The React logic tests need Node.js (version 23.6.1 was used).
+
+Last result: **2136 passed** (7 December 2026), on a copy of the files to be committed, on the author's machine. A fresh clone on another machine has not been tested.
 
 Tests use fake model components and synthetic test data. A passing test suite establishes tested software behaviour under those test conditions; it does not establish answer accuracy, safety performance on real users, model quality, or cost/latency performance.
 
@@ -538,6 +577,7 @@ In particular:
 
 - The fictional Acme handbook is AI-drafted synthetic content.
 - Development and risk examples were drafted with AI assistance.
+- An inactive, unapproved draft safety phrase layer was prototyped with Claude Code. It is excluded from the committed application: it has not been reviewed, measured or approved.
 - Some calibration labels and grading rules were AI-proposed and author-approved; they are not independent blind labels.
 - The 170-question draft test set and answer keys are AI-generated and have not been frozen or evaluated.
 - The offline demonstration's model replies are scripted.
@@ -554,9 +594,79 @@ In particular:
 - On 5 December 2026, Claude Code changed how contradictions are handled: `executor.py`, `app.py`, tests in `tests/test_nli.py` and the related README text.
 - On 5 December 2026, Claude Code ran the evidence model smoke test and diagnostics on synthetic sentences it drafted (the author gave the neutral reading of the "walk alone" claim), added the diagnostic tests and wrote the related README text. These sentences are not evaluation labels.
 - On 5 December 2026, Claude Code implemented the optional local evidence check: changes to `executor.py`, `config.py`, `app.py`, one expected value in `tests/test_executor.py`, the new `tests/test_nli.py` and the related README text.
+- On 6 December 2026, Claude Code implemented dynamic graph composition and the calculator tool node: `router.py`, `executor.py`, `config.py`, the answer labels in `app.py`, the new `tests/test_dynamic_graph.py` and the related README and document text.
+- On 6 December 2026, Claude Code added per-node execution records, the canonical node order, and the seven-page Streamlit dashboard in `app.py` (with `config.py` helpers and the `.streamlit/config.toml` theme), plus `tests/test_node_runs.py`, `tests/test_node_order.py` and `tests/test_dashboard.py`.
+- On 6 December 2026, Claude Code made `executor.py` walk the composed graph through a node handler registry (`Execution.attempt`, `NODE_HANDLERS`) and wrote `tests/test_graph_execution.py`.
 - On 3 December 2026, Claude Code drafted the prompt files `prompts/answer.txt`, `prompts/rewrite.txt` and `prompts/verifier.txt`.
+- On 3 December 2026, Claude Code filled the page references (`passage_or_page`) in all 25 rows of the handbook calibration review sheet.
+- On 6 December 2026, at the author's instruction, Claude Code ran the public dataset download (`data/raw/`), generated the public calibration review sheet with reserve candidates, presented candidates for the author's review and wrote the author's stated decisions into the sheet. Claude Code also recommended decisions and drafted reason wording, which the author approved. Treat these as AI-proposed and author-approved. In detail: for the ARC-Easy batches it gave its own view of whether the answer keys looked correct, from general knowledge without checking sources; it recommended decisions for SQuAD and GSM8K candidates; and it drafted reason wording for GSM8K. This review was AI-assisted, not independent.
+- On 7 December 2026, Claude Code checked the 160 authored train and tune records against the handbook (it may have drafted them, so this was not independent verification) and, with the author's approval of the exact changes, marked them approved, made six wording corrections and retagged 55 drafted labels as `claude_draft_approved` in `data/handbook/items.jsonl`, `data/handbook/cross.jsonl` and `data/risk/split_items.jsonl`.
+- On 7 December 2026, at the author's instruction, Claude Code computed the digest of the author's three review sheets and wrote it into `config.py` (`APPROVED_DECISIONS_SHA256`), then built `data/train.jsonl`, `data/tune.jsonl`, `data/calib.jsonl` and `data/splits_manifest.json` with exact-duplicate removal only; the specified near-duplicate check was skipped by the author's choice. Counts, quotas and a repeat in-memory build were checked. Most routing labels in these files are provisional guesses from the data source.
+- On 7 December 2026, after a test run had written to the real `kb/` index, Claude Code changed `data_prep.py`, `tests/conftest.py`, `tests/test_dev_metrics.py` and `tests/test_hardening.py` so that tests use temporary data and ChromaDB does not read `.env`. The offline suite then passed (1,955 tests; the tests of an uncommitted draft excluded).
+- On 7 December 2026, Claude Code wrote two read-only review reports, delivered in the session and not saved in the repository: training readiness and label quality, and specification, audit safety and risk gate. They changed no code, data or risk rule.
+- On 7 December 2026, Claude Code rebuilt the blind label audit in `data_prep.py` (train and tune only, append-only ledger, hash checks, changed `audit-sample` and `apply-audit` commands), updated `tests/test_data_prep.py` and wrote `tests/test_audit_ledger.py`. The author chose this design and chose to label by hand instead of with a model. Verified on synthetic data only: 299 focused tests, then 2,065 in the offline suite (one uncommitted draft test file ignored, one test deselected).
+- On 7 December 2026, Claude Code reviewed its own audit code, then fixed what it found: the map's question must belong to its record, the sample size must match, a sheet that may hold answers is never overwritten, and the reviewed view carries only the author's labels (`data_prep.py` and both audit test files). 344 focused tests and 2,110 tests in the offline suite passed, with the same exclusions. The same assistant wrote the code, the tests and the review; no independent review has been done, and no real audit has been run.
+- On 7 December 2026, Claude Code updated the audit description in `docs/SPECIFICATION_COMPLIANCE_MATRIX.md`, added dated notes to `docs/STAGE_3_1_FINAL_VERIFICATION.md` and `STAGE_4_PREP_COMPLETION.md`, and added the entries above. The 3 and 6 December entries listed after it were added later from the session record.
+- On 7 December 2026, a further review by Claude Code of its own work found that text typed into the wrong cell could still be overwritten, that sampling again replaced `audit_map.json`, and two errors in the documents. Claude Code fixed them: `data_prep.py` (stricter sheet check; an existing map is never replaced), `tests/test_audit_ledger.py`, `tests/test_data_prep.py`, the compliance matrix and this section. 369 focused tests and 2,135 tests in the offline suite passed, with the same exclusions. No real audit has been run.
+- On 3 December 2026, Claude Code drafted development items and a listing of them for the author to review (the listing is not committed).
+- On 6 December 2026, Claude Code added recorded recomposition, timing and machine-resource reporting: `executor.py`, `app.py`, `config.py`, `llm_client.py`, `tests/test_recomposition.py`, `tests/test_resources.py`.
+- On 6 December 2026, Claude Code prototyped an inactive draft safety phrase layer in `router.py` and `config.py`, with its own draft examples and test file. It was removed from the application on 7 December; the examples and test file are not committed.
+- On 6 December 2026, Claude Code wired the risk similarity layer, which is left switched off: `router.py`, `config.py`, `executor.py`, `app.py`, `evaluate.py`, `tests/test_similarity_wiring.py`.
+- On 6 December 2026, Claude Code built the paired-evaluation tool and ran its scripted structural demonstration: `evaluate.py`, `app.py`, `config.py`, `tests/test_paired_eval.py`, `results/paired/structural_demo.json`. It is not a quality result.
+- On 6 December 2026, Claude Code added an uncalibrated complexity estimate: `router.py`, `config.py`, `app.py`, `tests/test_complexity.py`.
+- On 6 December 2026, Claude Code built the React execution view. In `frontend/src/`: `App.tsx`, `components/AnswerCard.tsx`, `components/Intelligence.tsx`, `components/Journey.tsx`, `components/ExecutionView.tsx`, `lib/api.ts`, `lib/execution.ts`. Also `tests/test_react_execution.py`; five highlighting tests were removed from `tests/test_graph_definitions.py`.
+- On 6 December 2026, Claude Code built the React dashboard pages: `components/Dashboards.tsx`, `components/Overview.tsx`, `components/Shared.tsx`, `components/Traces.tsx`, `lib/dashboard.ts`, related changes to `App.tsx`, `lib/api.ts`, `app.py` and `config.py`, and `tests/test_react_dashboard.py`.
+- On 6 December 2026, Claude Code added the safety and history views: `components/Safety.tsx`, `lib/history.ts`, `lib/lifecycle.ts`, related front-end and `app.py` changes, and `tests/test_react_lifecycle.py`.
+- On 6 December 2026, Claude Code added live progress streaming: `executor.py`, `app.py`, `config.py`, `App.tsx`, `components/LiveProgress.tsx`, `lib/stream.ts`, `tests/test_dashboard.py`, `tests/test_observer.py`, `tests/test_sse_spike.py`, `tests/test_stream_api.py`, `tests/test_react_stream.py`.
+- On 7 December 2026, at the author's instruction, Claude Code prepared the repository for committing: removed the draft safety layer from `config.py` and `router.py`, updated `tests/test_similarity_wiring.py`, added `.gitattributes`, and added these entries and the dataset attribution to this file. 2,136 tests in the offline suite passed, with the uncommitted draft test file ignored.
+- On 7 December 2026, at the author's instruction, Claude Code updated this file and `docs/SUBMISSION_READINESS.md` to state that the review sheets are private, and ran the test suite on a copy of the files to be committed.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
+
+## Dataset attribution
+
+NeuroRoute uses seeded subsets (seed 2026) of three public datasets. Their text is not the work of this project.
+
+| Dataset | Source repository (Hugging Face) | Pinned revision | Licence | Questions in the splits |
+|---|---|---|---|---:|
+| AI2 ARC, ARC-Easy | `allenai/ai2_arc` | `210d026faf9955653af8916fad021475a3f00453` | CC BY-SA 4.0 | 180 |
+| SQuAD 1.1 | `rajpurkar/squad` | `7b6d24c440a36b6815f21b70d25016731768db1f` | CC BY-SA 4.0 | 160 |
+| GSM8K, `main` | `openai/gsm8k` | `740312add88f781978c0658806c59bc2815b9866` | MIT | 180 |
+
+**Where the material is.** `data/train.jsonl`, `data/tune.jsonl` and `data/calib.jsonl`.
+
+**Files used.** ARC-Easy train and validation; SQuAD train, with its validation file used only to check for shared article titles; GSM8K `main` train. No ARC or GSM8K test file was downloaded.
+
+**Changes made.** Selected subsets; dropped unusable and duplicate items; normalised Unicode and spacing; kept ARC answer options apart from the question and turned numeric option labels into letters; kept only the final number of each GSM8K answer, without commas; added routing labels, split names and review status.
+
+**Citations.**
+
+- Clark, P., Cowhey, I., Etzioni, O., Khot, T., Sabharwal, A., Schoenick, C. and Tafjord, O. (2018). *Think you have Solved Question Answering? Try ARC, the AI2 Reasoning Challenge.* arXiv:1803.05457.
+- Rajpurkar, P., Zhang, J., Lopyrev, K. and Liang, P. (2016). *SQuAD: 100,000+ Questions for Machine Comprehension of Text.* Proceedings of EMNLP 2016, 2383-2392. doi:10.18653/v1/D16-1264. SQuAD passages come from Wikipedia.
+- Cobbe, K., Kosaraju, V., Bavarian, M., Chen, M., Jun, H., Kaiser, L., Plappert, M., Tworek, J., Hilton, J., Nakano, R., Hesse, C. and Schulman, J. (2021). *Training Verifiers to Solve Math Word Problems.* arXiv:2110.14168.
+
+**CC BY-SA 4.0 notice.** The ARC and SQuAD material in the three files above, including the changes listed, is shared under the Creative Commons Attribution-ShareAlike 4.0 International licence (https://creativecommons.org/licenses/by-sa/4.0/), without warranty of any kind. No endorsement by the dataset authors is implied.
+
+**GSM8K licence.**
+
+> MIT License
+>
+> Copyright (c) 2021 OpenAI
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR PERFORMANCE OF THE SOFTWARE.
+
+**How the licences were checked (7 December 2026).** Each licence is the one stated on the dataset card at the pinned revision. None of the three repositories holds a separate licence file there. The ARC card states its licence only in its header data, and no ARC or SQuAD copyright line was found. The GSM8K copyright line comes from the current licence file of `openai/grade-school-math` on GitHub. This is a good-faith notice, not legal advice.
+## Private review sheets
+
+The calibration review sheets (`data/review/`) are private and are intentionally not in this repository.
+
+- `APPROVED_DECISIONS_SHA256` in `config.py` was calculated from those private sheets. It is kept as a published commitment.
+- A clone cannot recompute it, so it cannot independently check the review decisions behind it. `data_prep.py approval-digest` stops with "There are no review sheets.", and the splits cannot be rebuilt. This is intended, not a missing file or a failed check.
+- The published splits do contain results of that review: which questions were selected, their answer keys and, in `data/calib.jsonl`, 45 risk labels taken from it.
 
 ## Documentation
 
