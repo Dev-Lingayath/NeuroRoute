@@ -1,0 +1,9 @@
+# Files whose exact bytes are hashed: never convert line endings.
+data/*.jsonl              -text
+data/splits_manifest.json -text
+data/review/*.csv         -text
+data/handbook/*.jsonl     -text
+data/risk/*.jsonl         -text
+
+# Handbook pages are hashed with Windows line endings.
+data/handbook/*.md        text eol=crlf
