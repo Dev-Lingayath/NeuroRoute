@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import queue
 import re
 import sqlite3
@@ -835,6 +836,7 @@ def show_result(st, trace: config.Trace, passages: list,
 # =====================================================================
 HISTORY_KEY = "nr_history"          # this session's requests, newest first
 HISTORY_LIMIT = 25
+TRACE_PAGE_MAX = 100                # most stored traces in one page
 RETRIEVER_KEY = "nr_retriever_state"
 MACHINE_KEY = "nr_machine"
 SEQ_KEY = "nr_seq"
@@ -1174,7 +1176,7 @@ def trace_from_dict(data: dict) -> config.Trace:
     version 1: it has no start time and no events, and none is made up."""
     query = data.get("query") if isinstance(data.get("query"), dict) else {}
     trace = config.Trace(
-        request_id=str(data.get("request_id", "?")),
+        request_id=str(data.get("request_id") or "?"),
         query=config.Query(id=str(query.get("id", "?")),
                            text=str(query.get("text", ""))))
     for name in ("status", "high_risk_outcome", "answer", "statement",
@@ -1215,31 +1217,201 @@ def trace_from_dict(data: dict) -> config.Trace:
     return trace
 
 
-def load_stored_traces(limit: int = HISTORY_LIMIT, path=None):
-    """(records, note). Reads the trace table read-only. Never raises: a
-    missing database, a missing table or a bad row gives a note."""
+_READ_FAILED = "The stored traces could not be read"
+
+
+def read_failed(note: Optional[str]) -> bool:
+    return bool(note) and note.startswith(_READ_FAILED)
+
+
+def _read_rows(where: str, params: tuple, limit: int, path=None):
+    """(rows, note) of the trace table, newest first, read-only."""
     file = Path(path if path is not None else config.CALLS_DB_PATH)
     if not file.is_file():
         return [], "No trace database exists yet, so nothing is stored."
     try:
         with closing(sqlite3.connect(f"{file.resolve().as_uri()}?mode=ro",
                                      uri=True, timeout=2)) as conn:
+            # Bytes, so one row of bad text cannot fail the whole page.
+            conn.text_factory = bytes
+            # `where` is one of the fixed texts in this file, never input.
             rows = conn.execute(
-                "SELECT request_id, timestamp, trace_json FROM traces "
-                "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    except sqlite3.Error as exc:
-        return [], f"The stored traces could not be read ({type(exc).__name__})."
-    records, bad = [], 0
-    for request_id, stamp, text in rows:
+                "SELECT id, request_id, timestamp, trace_json FROM traces "
+                f"{where} ORDER BY id DESC LIMIT ?",
+                (*params, limit)).fetchall()
+    except (sqlite3.Error, OverflowError) as exc:
+        return [], f"{_READ_FAILED} ({type(exc).__name__})."
+    return rows, None
+
+
+def _text(value) -> Optional[str]:
+    if isinstance(value, bytes):
         try:
-            trace = trace_from_dict(json.loads(text))
-        except (ValueError, TypeError, KeyError, AttributeError):
-            bad += 1
-            continue
-        records.append({"key": f"stored-{request_id}", "source": "stored",
-                        "label": "Stored trace", "at": stamp, "trace": trace})
-    return records, (f"{bad} stored trace(s) could not be read."
-                     if bad else None)
+            return value.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    return None if value is None else str(value)
+
+
+def _finite(text: str) -> Optional[float]:
+    value = float(text)
+    return value if math.isfinite(value) else None
+
+
+_NUMBER = (int, float)
+# The type each stored part must have. A part of another type is dropped
+# and named as damaged; nothing is put in its place.
+_TRACE_TYPES = {
+    "query": dict, "status": str, "high_risk_outcome": str, "answer": str,
+    "statement": str, "bar": _NUMBER, "totals": dict, "escalations": list,
+    "steps": list, "checks": dict, "node_runs": list, "events": list,
+    "diagnostics": dict, "graph": dict, "decision": dict,
+    "reliability": dict, "started_at": str, "schema_version": int}
+_TOTAL_TYPES = {
+    "failures": list, "recomposition": list, "final_nodes": list,
+    "reason": str, "final_graph": str, "mode": str, "stop_kind": str,
+    "ms": _NUMBER, "model_calls": _NUMBER, "api_calls": _NUMBER}
+_RUN_TYPES = {
+    "node": str, "kind": str, "status": str, "attempt": int,
+    "escalation": int, "started_ms": _NUMBER, "ms": _NUMBER, "needs": list,
+    "input": dict, "output": dict, "planned": bool, "source": str}
+# These may be null; the ones above may not.
+_RUN_TEXTS = ("error", "reason", "failure_kind")
+
+
+def _all_text(values) -> bool:
+    return values is None or (isinstance(values, list)
+                              and all(isinstance(v, str) for v in values))
+
+
+def _fits(value, kind) -> bool:
+    return value is None or isinstance(value, kind)
+
+
+def _cleaned(data: dict) -> tuple[dict, list[str]]:
+    """(data without parts of the wrong type, the names of those parts)."""
+    damaged: list[str] = []
+
+    def keep(source: dict, types: dict, prefix: str = "") -> dict:
+        out = {}
+        for key, value in source.items():
+            if key in types and not _fits(value, types[key]):
+                damaged.append(prefix + key)
+            else:
+                out[key] = value
+        return out
+
+    out = keep(data, _TRACE_TYPES)
+    if out.get("totals") is not None:
+        out["totals"] = keep(out["totals"], _TOTAL_TYPES, "totals.")
+    graph = out.get("graph")
+    if isinstance(graph, dict) and not (
+            isinstance(graph.get("name"), str)
+            and isinstance(graph.get("steps"), list)
+            and _all_text(graph["steps"])
+            and isinstance(graph.get("composition", ""), str)):
+        del out["graph"]
+        damaged.append("graph")
+    final = (out.get("totals") or {}).get("final_nodes")
+    if final and not all(
+            isinstance(n, dict) and isinstance(n.get("id"), str)
+            and isinstance(n.get("kind"), str)
+            and _fits(n.get("needs"), list) for n in final):
+        del out["totals"]["final_nodes"]
+        damaged.append("totals.final_nodes")
+    # A node record or an event with any bad value is dropped whole: a
+    # half record could read as something that did not happen.
+    for name, good in (
+            ("node_runs", lambda r: all(
+                r[k] is not None and isinstance(r[k], t)
+                for k, t in _RUN_TYPES.items() if k in r)
+                and all(_fits(r.get(k), str) for k in _RUN_TEXTS)
+                and _all_text(r.get("needs"))),
+            ("escalations", lambda e: _fits(e.get("checks_before"), dict))):
+        items = out.get(name)
+        if items:
+            kept = [i for i in items if isinstance(i, dict) and good(i)]
+            if len(kept) != len(items):
+                damaged.append(name)
+            out[name] = kept
+    return out, damaged
+
+
+def _stored_record(row) -> dict:
+    """A record for one stored row. A row that cannot be read is returned
+    as {"unreadable": True, ...}: it is never left out silently."""
+    number, request_id, stamp, text = row
+    request_id, text = _text(request_id), _text(text)
+    stamp = stamp if isinstance(stamp, _NUMBER) and math.isfinite(stamp) \
+        else None
+    unreadable = {"unreadable": True, "key": f"row-{number}",
+                  "request_id": request_id or None, "at": stamp}
+    try:
+        data = json.loads(text, parse_constant=lambda _: None,
+                          parse_float=_finite)
+        json.dumps(data, ensure_ascii=False).encode("utf-8")
+        data, damaged = _cleaned(data)
+        trace = trace_from_dict(data)
+    except Exception:  # noqa: BLE001 - one bad row never breaks the page
+        return unreadable
+    if request_id and trace.request_id == "?":
+        trace.request_id = request_id          # the same id, from its column
+    # A row with no request id is known by its row number; none is made up.
+    key = f"stored-{request_id}" if request_id else f"row-{number}"
+    return {"key": key, "source": "stored", "label": "Stored trace",
+            "at": stamp, "trace": trace, "damaged": damaged}
+
+
+def load_trace_page(limit: int = HISTORY_LIMIT,
+                    before: Optional[int] = None, path=None):
+    """(records, unreadable, note, next_before): one bounded page of stored
+    traces, newest first by row number. `before` is the next_before of the
+    page above it. Row numbers only grow and are never reused, so traces
+    added meanwhile cannot repeat or skip a row. Unreadable rows take
+    their place in the page and in the cursor. next_before is None on the
+    last page."""
+    limit = max(1, min(int(limit), TRACE_PAGE_MAX))
+    if before is not None and not 0 < before < 2 ** 63:
+        return [], [], "That page position is not valid.", None
+    where, params = ("", ()) if before is None else ("WHERE id < ?",
+                                                     (before,))
+    rows, note = _read_rows(where, params, limit + 1, path)
+    page = rows[:limit]
+    found = [_stored_record(row) for row in page]
+    records = [r for r in found if not r.get("unreadable")]
+    unreadable = [r for r in found if r.get("unreadable")]
+    if unreadable:
+        note = f"{len(unreadable)} stored trace(s) could not be read."
+    return (records, unreadable, note,
+            page[-1][0] if len(rows) > limit else None)
+
+
+def load_stored_traces(limit: int = HISTORY_LIMIT, path=None):
+    """(records, note) for the newest stored traces. Never raises: a
+    missing database, a missing table or a bad row gives a note."""
+    records, _unreadable, note, _next = load_trace_page(limit, path=path)
+    return records, note
+
+
+def find_stored_trace(trace_id: str, path=None) -> Optional[dict]:
+    """One stored trace of any age, by request id (bare or as listed,
+    "stored-<id>") or "row-<n>". None if there is none; a row that cannot
+    be read is returned marked "unreadable". {"read_failed": True} means
+    the database itself could not be read."""
+    if not isinstance(trace_id, str) or not 0 < len(trace_id) <= 200 \
+            or trace_id.startswith("session-"):
+        return None
+    number = re.fullmatch(r"row-([0-9]{1,18})", trace_id)
+    if number:
+        where, value = "WHERE id = ?", int(number.group(1))
+    else:
+        where, value = "WHERE request_id = ?", trace_id.removeprefix("stored-")
+    if value == "":
+        return None
+    rows, note = _read_rows(where, (value,), 1, path)
+    if read_failed(note):
+        return {"read_failed": True}
+    return _stored_record(rows[0]) if rows else None
 
 
 # -------------------------------------------------- session history
@@ -1251,6 +1423,7 @@ def remember(state, trace: config.Trace, label: str, live: bool) -> dict:
               "label": label, "at": time.time(), "trace": trace,
               "mode": "live" if live else "scripted demo"}
     history = [record, *state.get(HISTORY_KEY, [])]
+    state.pop("tr_before", None)     # show the newest page after a request
     state[HISTORY_KEY] = history[:HISTORY_LIMIT]
     return record
 
@@ -1291,7 +1464,12 @@ def trace_summary(record: dict) -> dict:
 def overview_stats(records: list[dict]) -> dict:
     """Counts and timings over the requests given. Timings are the wall
     time the trace recorded for the whole request."""
-    sums = [(r, trace_summary(r)) for r in records]
+    sums = []
+    for record in records:
+        try:
+            sums.append((record, trace_summary(record)))
+        except Exception:  # noqa: BLE001 - left out of the counts
+            continue
     by_source: dict[str, list[float]] = {}
     for record, summary in sums:
         if isinstance(summary["ms"], (int, float)):
@@ -1309,12 +1487,30 @@ def overview_stats(records: list[dict]) -> dict:
         "timing": timing}
 
 
+_FROM_QUESTION = "taken from the question, so not shown"
+
+
+def _without_question(trace: config.Trace) -> config.Trace:
+    """A copy for trace screens and exports. The calculator tool records
+    the sum it took from the question and its value."""
+    return dataclasses.replace(
+        trace,
+        node_runs=[dataclasses.replace(r, output={
+            "ok": r.output.get("ok"), "withheld": _FROM_QUESTION})
+            if r.kind == "calc_tool" and r.output else r
+            for r in trace.node_runs],
+        steps=[dataclasses.replace(s, detail={
+            "ok": (s.detail or {}).get("ok"), "withheld": _FROM_QUESTION})
+            if s.node == "calc_tool" else s for s in trace.steps])
+
+
 def trace_export(record: dict) -> str:
     """JSON of what a trace records about its structure and timing. It has
     no question, answer or passage text, and no credential: only ids,
     statuses, counts, codes and times."""
     trace = record["trace"]
     summary = trace_summary(record)
+    shown = composition_out(_without_question(trace))
     comp = composition_out(trace)
     data = {
         "format": "neuroroute-trace-view/1",
@@ -1328,7 +1524,7 @@ def trace_export(record: dict) -> str:
         "nodes": [n.model_dump() for n in comp.nodes] if comp else [],
         "final_nodes": [n.model_dump() for n in comp.final_nodes]
         if comp else [],
-        "node_runs": [r.model_dump() for r in comp.runs] if comp else []}
+        "node_runs": [r.model_dump() for r in shown.runs] if shown else []}
     return json.dumps(data, indent=2, default=str)
 
 
@@ -2112,7 +2308,7 @@ def page_graph_explorer() -> None:
         return
     record = st.selectbox("Request", records, key="gx_record",
                           format_func=record_title)
-    trace = record["trace"]
+    trace = _without_question(record["trace"])
     comp = composition_out(trace)
     nodes = merged_nodes(comp)
     states = node_states(trace.node_runs) if trace.node_runs else None
@@ -2164,13 +2360,35 @@ def page_traces() -> None:
     _page_header(st, ":material/timeline:", "Execution Traces",
                  "Every request as recorded: per-node start and duration, "
                  "escalations and why it stopped.")
-    stored, note = load_stored_traces()
-    records = all_records(st.session_state, stored)
-    if note:
+    before = st.session_state.get("tr_before")
+    stored, unreadable, note, next_before = load_trace_page(before=before)
+    held = {r["trace"].request_id
+            for r in st.session_state.get(HISTORY_KEY, [])}
+    stored = [r for r in stored if r["trace"].request_id not in held]
+    records = (all_records(st.session_state, stored) if before is None
+               else stored)
+    if unreadable:
+        st.warning(f"{note} Rows: " + ", ".join(r["key"] for r in unreadable),
+                   icon=":material/broken_image:")
+    elif note:
         st.caption(note)
+    if before is not None or next_before is not None:
+        pager = st.container(horizontal=True, vertical_alignment="center")
+        if pager.button("Newest", disabled=before is None, key="tr_newest"):
+            st.session_state.pop("tr_before", None)
+            st.rerun()
+        if pager.button("Older", disabled=next_before is None,
+                        key="tr_older"):
+            st.session_state["tr_before"] = next_before
+            st.rerun()
+        pager.caption("Showing older stored traces." if before is not None
+                      else "Showing the newest traces.")
     if not records:
-        _empty_state(st, "No trace is available: nothing has run in this "
-                         "session and the trace database is empty.")
+        _empty_state(st, note if read_failed(note) else
+                     "No readable trace on this page."
+                     if unreadable or before is not None else
+                     "No trace is available: nothing has run in this "
+                     "session and the trace database is empty.")
         return
     top = st.container(horizontal=True, vertical_alignment="bottom")
     record = top.selectbox("Request", records, key="tr_record",
@@ -2180,7 +2398,19 @@ def page_traces() -> None:
         st.session_state[HISTORY_KEY] = []
         st.session_state.pop("nr_last_result", None)
         st.rerun()
-    trace, summary = record["trace"], trace_summary(record)
+    if record.get("damaged"):
+        st.warning("Damaged parts of this stored record were left out: "
+                   + ", ".join(record["damaged"]))
+    try:
+        _trace_body(st, alt, pd, record, records)
+    except Exception as exc:  # noqa: BLE001 - say so, never a traceback
+        st.error("The rest of this trace cannot be shown: the stored record "
+                 f"is damaged ({type(exc).__name__}).")
+
+
+def _trace_body(st, alt, pd, record: dict, records: list[dict]) -> None:
+    trace = _without_question(record["trace"])
+    summary = trace_summary(record)
 
     with st.container(horizontal=True):
         st.metric("Final graph", summary["final_graph"] or "-", border=True)
@@ -2231,10 +2461,50 @@ def page_traces() -> None:
             st.caption(f"{len(skipped)} node(s) never ran: the request "
                        "ended first. They show as Not reached.")
 
+    st.subheader("Answer attempts")
+    attempts = attempt_view(trace, tuple(record.get("damaged") or ()))
+    if attempts["recorded"]:
+        st.dataframe([{
+            "attempt": a["attempt"], "state": a["state"].replace("_", " "),
+            "graph": a["graph"] or NOT_RECORDED,
+            "path": " > ".join(a["path"]),
+            "ended by": a["ended_by"] or "-",
+            "failed checks": ", ".join(
+                f"{x['check']}: {x['code']}" for x in a["failures"]) or "-"}
+            for a in attempts["attempts"]], hide_index=True,
+            alt="What each answer attempt did")
+    else:
+        st.caption(f"Attempts: {NOT_RECORDED}.")
+    if attempts["between_attempts"]:
+        st.dataframe([{
+            "after attempt": b["after_attempt"], "step": b["kind"],
+            "state": b["state"].replace("_", " ")}
+            for b in attempts["between_attempts"]], hide_index=True,
+            alt="Steps taken between answer attempts")
+    with st.expander("Stored events and diagnostics"):
+        st.caption(f"Request id: `{trace.request_id}` · started: "
+                   f"{trace.started_at or NOT_RECORDED}")
+        events = event_view(trace)
+        if events["recorded"]:
+            st.dataframe([{
+                "seq": e.get("seq"), "ms": e.get("t_ms"),
+                "type": e.get("type"), "node": e.get("kind") or "-"}
+                for e in events["items"]], hide_index=True,
+                alt="Execution events in order")
+        else:
+            st.caption(f"Events: {NOT_RECORDED}.")
+        found = diagnostics_view(trace)
+        if found:
+            st.json(redact(found))
+        else:
+            st.caption(f"Diagnostics: {NOT_RECORDED}.")
+
     st.subheader("Escalations")
     if trace.escalations:
-        st.table([{k: _plain(v) for k, v in row.items()}
-                  for row in escalation_rows(trace)],
+        st.table([{**{k: _plain(v) for k, v in row.items()},
+                   "state": e["state"].replace("_", " ")}
+                  for row, e in zip(escalation_rows(trace),
+                                    attempts["escalations"])],
                  alt="Recorded escalations")
     else:
         st.caption("No escalation was recorded.")
@@ -2698,6 +2968,7 @@ API_ERRORS = {
     422: ("invalid_input", "Send a question of 1 to "
           f"{MAX_QUESTION_CHARS} characters, and only known fields."),
     500: ("internal_error", "The server could not complete the request."),
+    503: ("unavailable", "The trace database could not be read. Try again."),
 }
 
 
@@ -3052,40 +3323,369 @@ def _withhold_question_derived(composition: Optional[dict]) -> Optional[dict]:
     return composition
 
 
+_CHECK_OF = {"format_check": "format", "calc_check": "calculator",
+             "nli_check": "nli", "verify": "verifier"}
+# A calculator reason quotes the sum the model wrote, so views omit it.
+_QUOTING_CHECKS = frozenset({"calculator"})
+WITHHELD_REASON = "withheld: it quotes the model's sum"
+
+
+_ANSWER_KINDS = ("llm_small", "llm_large", "calc_tool")
+# executor's reason when a model call would repeat an earlier one.
+REPEATED_CALL = "identical call already made"
+
+
+def _ran(run: config.NodeRun) -> bool:
+    """The step did its work. A check that answered "n/a" is recorded as
+    skipped but has a result: it ran."""
+    return run.status in (config.NODE_OK, config.NODE_FAILED) or (
+        run.status == config.NODE_SKIPPED
+        and run.output.get("result") is not None)
+
+
+def _step_state(run: Optional[config.NodeRun]) -> str:
+    """not_attempted | not_applicable | not_completed | completed
+    | completed_with_failure | unknown (a failure without its kind)."""
+    if run is None or not _ran(run):
+        return "not_attempted"
+    if run.status == config.NODE_SKIPPED:
+        return "not_applicable"
+    if run.status == config.NODE_OK:
+        return "completed"
+    if run.failure_kind is None:
+        return "unknown"
+    return ("completed_with_failure"
+            if run.failure_kind == config.KIND_CHECK_FAILED
+            else "not_completed")
+
+
+def _interrupted(run: config.NodeRun) -> bool:
+    """The step was cut off. A check whose model is unavailable is an
+    error too, but the attempt carried on past it."""
+    if run.status != config.NODE_FAILED:
+        return False
+    if run.failure_kind in (config.KIND_LIMIT, config.KIND_BLOCKED):
+        return True
+    return run.failure_kind == config.KIND_ERROR and not (
+        run.kind in _CHECK_OF and run.output.get("code") == "unavailable")
+
+
+def _attempt_state(runs: list) -> str:
+    """From this attempt's own steps only: why the request stopped later
+    says nothing about an attempt that had already finished."""
+    failed = [r for r in runs if r.status == config.NODE_FAILED]
+    if any(r.failure_kind is None for r in failed):
+        return "unknown"               # an old record: it cannot be told
+    if any(_interrupted(r) for r in failed) or not any(
+            r.kind in _ANSWER_KINDS and r.status == config.NODE_OK
+            for r in runs):
+        return "not_completed"
+    return "completed_with_failure" if failed else "completed"
+
+
+def _split_runs(runs: list) -> tuple[list, list]:
+    """(an attempt's own steps, steps taken between attempts). The query
+    rewrite, and a search made to decide what to do next, carry the number
+    of the attempt before them but are not part of it."""
+    own, between, answered = [], [], False
+    for run in runs:
+        if run.kind == "rewrite" or (run.kind == "retrieve" and answered):
+            between.append(run)
+        else:
+            own.append(run)
+            answered = answered or (run.kind in _ANSWER_KINDS
+                                    and run.status == config.NODE_OK)
+    return own, between
+
+
+def _step_out(run: config.NodeRun) -> dict:
+    return {"kind": run.kind, "state": _step_state(run),
+            "status": run.status, "failure_kind": run.failure_kind,
+            "error": run.error, "reason": run.reason,
+            "started_ms": run.started_ms, "ms": run.ms,
+            "source": run.source}
+
+
+def _failure_out(failure: dict) -> dict:
+    out = {k: failure.get(k) for k in ("check", "code", "reason", "graph")}
+    if out["check"] in _QUOTING_CHECKS and out["reason"]:
+        out["reason"] = WITHHELD_REASON
+    return out
+
+
+def attempt_view(trace: config.Trace, damaged: tuple = ()) -> dict:
+    """What each answer attempt did, from the node records. Anything a
+    trace did not record is None, "unknown" or absent, never filled in."""
+    totals = trace.totals
+    decisions = [d for d in totals.get("recomposition") or []
+                 if isinstance(d, dict)]
+    # The k-th decision that was not a stop led to escalation k. An
+    # escalation beyond those was written down by a stop and never run.
+    taken = [d for d in decisions if d.get("decision") != "stop"]
+    stops = [d for d in decisions if d.get("decision") == "stop"]
+    failures = [f for f in totals.get("failures") or []
+                if isinstance(f, dict)]
+    numbers = sorted({r.attempt for r in trace.node_runs if r.attempt > 0})
+    own, between = {}, []
+    for number in numbers:
+        mine, other = _split_runs(
+            [r for r in trace.node_runs if r.attempt == number])
+        own[number] = mine
+        between += other
+    numbers = [n for n in numbers if own[n]]
+    starts = {n: min(r.escalation for r in own[n]) for n in numbers}
+    lost = "node_runs" in damaged          # some records could not be read
+
+    escalations = []
+    for index, item in enumerate(trace.escalations):
+        # By its recorded number, so a damaged neighbour cannot shift it.
+        n = item.get("n") if isinstance(item.get("n"), int) else index + 1
+        work = [r for r in trace.node_runs
+                if r.attempt > 0 and r.escalation == n
+                and (_ran(r) or r.reason == REPEATED_CALL)
+                and not (r.kind == "retrieve" and r in between)]
+        halted = bool(decisions) and n > len(taken)
+        if lost:
+            state = "unknown"
+        elif work:
+            state = ("not_completed" if any(
+                _interrupted(r) or r.reason == REPEATED_CALL for r in work)
+                else "executed")
+        elif trace.node_runs and decisions:
+            state = "not_run"
+        else:
+            state = "unknown"
+        escalations.append({
+            **{k: item.get(k) for k in ("n", "reason", "action")},
+            "state": state,
+            "stop_reason": stops[-1].get("stop_reason")
+            if halted and state == "not_run" and stops else None})
+
+    by_number = {e["n"]: e for e in escalations if isinstance(e["n"], int)}
+    highest = max(by_number, default=0)
+
+    def graph_after(k: int) -> Optional[str]:
+        return taken[k - 1].get("to_graph") if 0 < k <= len(taken) else None
+
+    attempts = []
+    for position, number in enumerate(numbers):
+        runs, start = own[number], starts[number]
+        end = (starts[numbers[position + 1]]
+               if position + 1 < len(numbers) else highest)
+        if start:
+            first = graph_after(start)
+        else:                  # only attempt 1 can precede every escalation
+            first = (trace.graph.name
+                     if trace.graph and number == 1 else None)
+        added = sorted({r.escalation for r in runs if r.escalation > start})
+        ran = [r for r in runs if _ran(r)]
+        checks = []
+        for kind, name in _CHECK_OF.items():
+            run = next((r for r in reversed(runs) if r.kind == kind), None)
+            output = run.output if run else {}
+            checks.append({"name": name, "state": _step_state(run),
+                           "result": output.get("result"),
+                           "code": output.get("code")})
+        attempts.append({
+            "attempt": number,
+            "state": "unknown" if lost else _attempt_state(runs),
+            # The graph as it ended: a check added to the same answer
+            # changes it, and first_graph keeps what it started as.
+            "graph": graph_after(added[-1]) if added else first,
+            "first_graph": first,
+            "added_by": added,
+            "started_by": by_number.get(start),
+            "followed_by": [by_number[n] for n in sorted(by_number)
+                            if start < n <= end],
+            "ended_by": REPEATED_CALL
+            if any(r.reason == REPEATED_CALL for r in runs) else None,
+            "path": [r.kind for r in ran],
+            "started_ms": min((r.started_ms for r in ran), default=None),
+            "ended_ms": max((r.started_ms + r.ms for r in ran),
+                            default=None),
+            "nodes": [_step_out(r) for r in runs],
+            "checks": checks,
+            "failures": [_failure_out(f) for f in failures
+                         if f.get("attempt") == number]})
+    return {
+        "recorded": bool(numbers), "attempts": attempts,
+        "between_attempts": [{
+            **_step_out(r), "after_attempt": r.attempt,
+            "escalation": r.escalation if r.kind == "rewrite" else None}
+            for r in between],
+        "escalations": escalations,
+        "ended": {"reason": totals.get("reason"),
+                  "kind": totals.get("stop_kind")},
+        "not_reached": [r.kind for r in trace.node_runs if r.attempt == 0],
+        # Failures saved before they carried an attempt number.
+        "unassigned_failures": [_failure_out(f) for f in failures
+                                if f.get("attempt") not in numbers]}
+
+
+def event_view(trace: config.Trace) -> dict:
+    """The stored events in sequence order, with only the fields the
+    executor defines. No event is made up or renumbered."""
+    items = []
+    for event in trace.events:
+        allowed = executor.EVENT_FIELDS.get(str(event.get("type")), ())
+        items.append({k: v for k, v in event.items()
+                      if k in ("type", "seq", "t_ms") or k in allowed})
+    items.sort(key=lambda e: (0, e["seq"]) if isinstance(e.get("seq"), int)
+               else (1, 0))
+    return {"recorded": bool(items), "items": items}
+
+
+_CODE_FIELDS = ("commit", "modified", "unavailable", "changed_since_start")
+_KB_FIELDS = ("status", "content_sha256", "embedding_revision", "searched")
+_CALL_FIELDS = ("model", "attempts", "sent", "not_sent", "reply_received",
+                "outcome", "category", "reason")
+_FAILED_ATTEMPT_FIELDS = ("attempt", "category", "reason", "retried")
+
+
+def _only(value, fields: tuple) -> dict:
+    """The listed plain values of a dict, and nothing else."""
+    if not isinstance(value, dict):
+        return {}
+    return {k: value[k] for k in fields if k in value
+            and isinstance(value[k], (str, int, float, bool, type(None)))}
+
+
+def diagnostics_view(trace: config.Trace) -> Optional[dict]:
+    """The recorded diagnostics, or None: unknown. A part that was not
+    recorded stays absent."""
+    found = trace.diagnostics
+    out: dict = {}
+    for name, fields in (("code", _CODE_FIELDS),
+                         ("knowledge_base", _KB_FIELDS)):
+        if isinstance(found.get(name), dict):
+            out[name] = _only(found[name], fields)
+    calls = found.get("model_calls")
+    if isinstance(calls, list):
+        out["model_calls"] = [
+            {**_only(call, _CALL_FIELDS),
+             "failures": [_only(f, _FAILED_ATTEMPT_FIELDS)
+                          for f in (call.get("failures")
+                                    if isinstance(call.get("failures"), list)
+                                    else [])
+                          if isinstance(f, dict)]}
+            for call in calls if isinstance(call, dict)]
+    return out or None
+
+
+UNREADABLE_MESSAGE = ("This stored record is damaged and cannot be read. "
+                      "Nothing about it is guessed.")
+_NO_RESOURCES = {"counts": [], "latency": {"complete": False},
+                 "latency_rows": []}
+
+
+def unreadable_item(record: dict) -> dict:
+    return {"id": record["key"], "request_id": record["request_id"],
+            "at": _when(record.get("at"))}
+
+
+def _list_item(record: dict) -> dict:
+    """trace_item, or the little that is certain if a part is damaged."""
+    try:
+        return trace_item(record)
+    except Exception:  # noqa: BLE001 - one odd record never breaks a list
+        trace = record["trace"]
+        return {
+            "id": record["key"], "source": record["source"],
+            "mode": record.get("mode"), "at": _when(record.get("at")),
+            "request_id": trace.request_id, "input_chars": None,
+            "status": str(trace.status or "unknown"), "reason": None,
+            "graph": None, "final_graph": None, "level": None, "ms": None,
+            "escalations": None, "model_calls": None, "node_runs": 0,
+            "has_node_runs": False}
+
+
 def trace_detail(record: dict, records: list[dict]) -> dict:
     """Everything one trace recorded about HOW it ran. No question, answer,
-    statement or passage text: those stay in the database."""
+    statement or passage text: those stay in the database. A part that
+    cannot be built is left empty and named in damaged_parts."""
+    if record.get("unreadable"):
+        return redact(_jsonable({**unreadable_item(record),
+                                 "unreadable": True,
+                                 "message": UNREADABLE_MESSAGE}))
     trace = record["trace"]
     live = record.get("mode") == "live"
+    damaged = list(record.get("damaged") or [])
+
+    def part(name: str, make, fallback):
+        try:
+            return _jsonable(make())
+        except Exception:  # noqa: BLE001 - an odd part never breaks the view
+            damaged.append(name)
+            return fallback
+
     try:
         described = build_response(trace, [], live).model_dump()
     except Exception:  # noqa: BLE001 - an odd old trace must not break the view
         described = {}
+        damaged.append("route and graph")
     data = {
-        **trace_item(record),
+        **_list_item(record),
         "status_meaning": STATUS_MEANING.get(trace.status, ""),
         "stopped_early": described.get("stopped_early"),
         "high_risk_outcome": trace.high_risk_outcome,
         "graph_info": described.get("graph"),
         "route": described.get("route"),
-        "composition": _withhold_question_derived(
-            described.get("composition")),
-        "checks": described.get("checks", []),
+        "composition": part("composition", lambda: _withhold_question_derived(
+            described.get("composition")), None),
+        "checks": part("checks", lambda: [
+            {**c, "reason": WITHHELD_REASON}
+            if c.get("name") in _QUOTING_CHECKS
+            and c.get("status") == "fail" and c.get("reason") else c
+            for c in described.get("checks", [])], []),
         "escalation_list": described.get("escalations", []),
-        "recomposition": trace.totals.get("recomposition") or [],
-        "budget": budget_use(trace),
-        "resources": resource_view(trace, records)}
+        "schema_version": trace.schema_version,
+        "started_at": trace.started_at,
+        "answer_attempts": part(
+            "answer_attempts",
+            lambda: attempt_view(trace, tuple(damaged)), None),
+        "events": part("events", lambda: event_view(trace),
+                       {"recorded": False, "items": []}),
+        "diagnostics": part("diagnostics",
+                            lambda: diagnostics_view(trace), None),
+        "recomposition": part("recomposition", lambda: [
+            d for d in trace.totals.get("recomposition") or []
+            if isinstance(d, dict)], []),
+        "budget": part("budget", lambda: budget_use(trace), []),
+        "resources": part("resources",
+                          lambda: resource_view(trace, records),
+                          _NO_RESOURCES)}
+    data["damaged_parts"] = sorted(set(damaged))
     return redact(_jsonable(data))
 
 
-def trace_list_view(memory: dict) -> dict:
-    records, note = trace_records(memory)
+def lookup_trace(memory: dict,
+                 trace_id: str) -> tuple[Optional[dict], list[dict]]:
+    """(record or None, recent records). The id is the one a list shows or
+    a request id; stored traces of any age are found."""
+    records, _note = trace_records(memory)
+    wanted = trace_id.removeprefix("stored-")
+    record = (next((r for r in records if r["key"] == trace_id), None)
+              or next((r for r in records if wanted != "?"
+                       and r["trace"].request_id == wanted), None)
+              or find_stored_trace(trace_id))
+    return record, records
+
+
+def trace_list_view(memory: dict, before: Optional[int] = None,
+                    limit: int = HISTORY_LIMIT) -> dict:
+    """The newest page (this server's requests, then stored rows), or with
+    `before` a page of older stored rows."""
+    stored, unreadable, note, next_before = load_trace_page(limit, before)
+    held = {r["trace"].request_id for r in memory.get(HISTORY_KEY, [])}
+    stored = [r for r in stored if r["trace"].request_id not in held]
+    records = all_records(memory, stored) if before is None else stored
     session = [r for r in records if r["source"] != "stored"]
     stats = overview_stats(records)
     return redact(_jsonable({
         "persistence": {
             "session_records": len(session),
             "stored_records": len(records) - len(session),
+            "read_failed": read_failed(note),
             "session_note": "Requests made through this API server are "
                             f"kept in its memory (newest {HISTORY_LIMIT}) "
                             "and are lost when it restarts.",
@@ -3098,7 +3698,10 @@ def trace_list_view(memory: dict) -> dict:
                   "escalated": stats["escalated"],
                   "without_node_runs": stats["without_node_runs"],
                   "timing": stats["timing"]},
-        "records": [trace_item(r) for r in records]}))
+        "page": {"before": before, "limit": limit,
+                 "next_before": next_before},
+        "unreadable": [unreadable_item(r) for r in unreadable],
+        "records": [_list_item(r) for r in records]}))
 
 
 def overview_view(live: bool, nli, memory: dict, retriever_state) -> dict:
@@ -3760,16 +4363,20 @@ def create_api(live: bool = False, retriever=None, nli=None):
         return overview_view(live, nli, memory, state)
 
     @api.get("/api/traces")
-    def traces():                         # read-only
-        return trace_list_view(memory)
+    def traces(before: Optional[int] = fastapi.Query(None, ge=1,
+                                                     le=2 ** 63 - 1),
+               limit: int = fastapi.Query(HISTORY_LIMIT, ge=1,
+                                          le=TRACE_PAGE_MAX)):   # read-only
+        return trace_list_view(memory, before, limit)
 
     @api.get("/api/traces/{trace_id}")
     def trace(trace_id: str):             # read-only; an id is only looked up
-        records, _note = trace_records(memory)
-        for record in records:
-            if record["key"] == trace_id:
-                return trace_detail(record, records)
-        return error(404)
+        record, records = lookup_trace(memory, trace_id)
+        if record is None:
+            return error(404)
+        if record.get("read_failed"):
+            return error(503)
+        return trace_detail(record, records)
 
     @api.get("/api/components")
     def components():                     # builds the report; loads no model

@@ -248,7 +248,7 @@ export interface TraceItem {
 }
 
 export interface TraceList {
-  persistence: { session_records: number; stored_records: number; session_note: string; stored_note: string }
+  persistence: { session_records: number; stored_records: number; session_note: string; stored_note: string; read_failed?: boolean }
   stats: {
     requests: number
     by_status: Record<string, number>
@@ -258,6 +258,34 @@ export interface TraceList {
     timing: Record<string, { n: number; min: number; median: number; max: number }>
   }
   records: TraceItem[]
+  // Stored rows on this page that are damaged beyond reading.
+  unreadable?: { id: string; request_id: string | null; at: string | null }[]
+  // next_before asks for the page of older stored rows; null on the last.
+  page?: { before: number | null; limit: number; next_before: number | null }
+}
+
+export interface AttemptEscalation {
+  n: number | null
+  reason: string | null
+  action: string | null
+  // executed | not_completed | not_run | unknown
+  state: string
+  stop_reason: string | null
+}
+
+// One answer attempt, from the node records.
+export interface AnswerAttempt {
+  attempt: number
+  // not_completed | completed | completed_with_failure | unknown
+  state: string
+  graph: string | null
+  first_graph: string | null
+  ended_by: string | null
+  path: string[]
+  started_ms: number | null
+  ended_ms: number | null
+  checks: { name: string; state: string; result: string | null; code: string | null }[]
+  failures: { check: string | null; code: string | null; reason: string | null }[]
 }
 
 type Row = Record<string, string | number | null>
@@ -272,6 +300,22 @@ export interface TraceDetail extends TraceItem {
   checks: { name: string; status: string; reason: string | null }[]
   escalation_list: { n: number | null; reason: string | null; action: string | null }[]
   recomposition: Record<string, unknown>[]
+  // Absent from an older backend; "recorded: false" for an older trace.
+  schema_version?: number
+  started_at?: string | null
+  answer_attempts?: {
+    recorded: boolean
+    attempts: AnswerAttempt[]
+    between_attempts: { after_attempt: number; kind: string; state: string }[]
+    escalations: AttemptEscalation[]
+    not_reached: string[]
+  } | null
+  // A damaged record: nothing but id, request_id, at and message is sent.
+  unreadable?: boolean
+  message?: string
+  damaged_parts?: string[]
+  events?: { recorded: boolean; items: { type?: string; seq?: number; t_ms?: number; kind?: string }[] }
+  diagnostics?: Record<string, unknown> | null
   budget: { limit: string; used: number | null; allowed: number; share: number | null }[]
   resources: {
     counts: Row[]
@@ -372,7 +416,8 @@ export interface OverviewReport {
   measured: { measurement: string; status: string; why: string }[]
 }
 export const getOverview = async (): Promise<OverviewReport> => readJson(await fetch('/api/overview'))
-export const getTraces = async (): Promise<TraceList> => readJson(await fetch('/api/traces'))
+export const getTraces = async (before?: number | null): Promise<TraceList> =>
+  readJson(await fetch(before ? `/api/traces?before=${before}` : '/api/traces'))
 export const getTrace = async (id: string): Promise<TraceDetail> =>
   readJson(await fetch(`/api/traces/${encodeURIComponent(id)}`))
 export const getComponents = async (): Promise<ComponentReport> => readJson(await fetch('/api/components'))
