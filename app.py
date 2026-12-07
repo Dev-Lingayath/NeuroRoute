@@ -356,6 +356,7 @@ VERIFICATION = {        # status: (badge text, colour)
 CHECK_BADGES = {"pass": ":green-badge[:material/check: Passed]",
                 "fail": ":red-badge[:material/close: Failed]",
                 "n/a": ":gray-badge[:material/remove: Not applicable]"}
+INCOMPLETE_BADGE = ":orange-badge[:material/pending: Not completed]"
 
 
 def _plain(value) -> str:
@@ -491,7 +492,9 @@ def retrieval_rows(trace: config.Trace) -> list[dict]:
 
 def check_rows(trace: config.Trace) -> list[dict]:
     return [{"check": c.name,
-             "status": CHECK_BADGES.get(c.status, _plain(c.status)),
+             # n/a with "incomplete" ran but gave no verdict.
+             "status": INCOMPLETE_BADGE if c.detail.get("incomplete")
+             else CHECK_BADGES.get(c.status, _plain(c.status)),
              "why": _plain(c.reason) if c.reason else NOT_RECORDED}
             for c in trace.checks.values()]
 
@@ -1010,6 +1013,7 @@ def run_rows(runs) -> list[dict]:
             "attempt": run.attempt or "-", "escalation": run.escalation,
             "node": config.node_label(run.kind), "kind": run.kind,
             "status": style[2] if style else str(run.status),
+            "failure kind": (run.failure_kind or "-").replace("_", " "),
             "start": format_ms(run.started_ms) if run.attempt else "-",
             "duration": format_ms(run.ms) if run.attempt else "-",
             "timing source": SOURCE_LABEL.get(run.source, run.source),
@@ -1166,7 +1170,8 @@ def _try_build(cls, data):
 def trace_from_dict(data: dict) -> config.Trace:
     """A Trace from stored JSON. Traces saved before per-node records have
     no node_runs: that gives an empty list, not an error. Parts that are
-    missing or malformed stay empty."""
+    missing or malformed stay empty. A row with no schema_version is
+    version 1: it has no start time and no events, and none is made up."""
     query = data.get("query") if isinstance(data.get("query"), dict) else {}
     trace = config.Trace(
         request_id=str(data.get("request_id", "?")),
@@ -1200,6 +1205,11 @@ def trace_from_dict(data: dict) -> config.Trace:
     trace.node_runs = [r for r in (_try_build(config.NodeRun, r)
                                    for r in data.get("node_runs") or [])
                        if r is not None]
+    version, stamp = data.get("schema_version"), data.get("started_at")
+    trace.schema_version = version if isinstance(version, int) else 1
+    trace.started_at = stamp if isinstance(stamp, str) else None
+    trace.events = [dict(e) for e in data.get("events") or []
+                    if isinstance(e, dict)]
     return trace
 
 
@@ -2744,6 +2754,8 @@ class NodeRunOut(BaseModel):
     error: Optional[str]
     reason: Optional[str]
     source: str = "unknown"              # real | scripted | fake | unknown
+    # check_failed | limit | blocked | error, for a failed node only
+    failure_kind: Optional[str] = None
 
 
 class CompositionOut(BaseModel):
@@ -2812,7 +2824,8 @@ def composition_out(trace: config.Trace) -> Optional[CompositionOut]:
             status=r.status, attempt=r.attempt, escalation=r.escalation,
             started_ms=r.started_ms, ms=r.ms, needs=list(r.needs),
             planned=r.planned, input=r.input, output=r.output,
-            error=r.error, reason=r.reason, source=r.source)
+            error=r.error, reason=r.reason, source=r.source,
+            failure_kind=r.failure_kind)
             for r in trace.node_runs])
 
 

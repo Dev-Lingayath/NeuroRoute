@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import copy
 import dataclasses
 import hashlib
 import inspect
@@ -36,6 +37,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Protocol, Union
 
@@ -876,6 +878,30 @@ def _error_code(exc: BaseException) -> str:
     return type(exc).__name__
 
 
+def _failure_kind(exc: BaseException) -> str:
+    """Which of config.FAILURE_KINDS an interruption was. An exception is
+    never "check_failed": no check gave a verdict."""
+    if isinstance(exc, BudgetExceeded):
+        return config.KIND_LIMIT
+    if isinstance(exc, llm_client.LLMBlockedError):
+        return config.KIND_BLOCKED
+    return config.KIND_ERROR
+
+
+# The node kinds whose "failed" can be a verdict on the answer.
+_CHECK_NODES = ("format_check", "calc_check", "nli_check", "verify")
+
+
+def _node_failure_kind(kind: str, status: str, output: dict) -> Optional[str]:
+    """For a node that finished without an exception. A check that could
+    not run its model ("unavailable") is an error, not a verdict."""
+    if status != config.NODE_FAILED:
+        return None
+    if kind in _CHECK_NODES and output.get("code") != "unavailable":
+        return config.KIND_CHECK_FAILED
+    return config.KIND_ERROR
+
+
 def _fill(template: str, **values: str) -> str:
     """Replace {name} placeholders in ONE pass, so braces inside a
     question or passage are never expanded."""
@@ -924,7 +950,7 @@ EVENT_FIELDS: dict = {
     "node_completed": ("node", "kind", "attempt", "status", "duration_ms",
                        "source"),
     "node_failed": ("node", "kind", "attempt", "status", "duration_ms",
-                    "source", "error"),
+                    "source", "error", "failure_kind"),
     "node_skipped": ("node", "kind", "attempt", "status", "duration_ms",
                      "source", "reason"),
     "escalation_requested": ("n", "reason", "action", "checks_before"),
@@ -933,7 +959,8 @@ EVENT_FIELDS: dict = {
                          "model_calls_needed"),
     "execution_terminated": ("status", "reason", "final_graph",
                              "model_calls", "api_calls", "escalations",
-                             "wall_ms", "events_emitted", "events_dropped"),
+                             "wall_ms", "events_emitted", "events_dropped",
+                             "stop_kind"),
 }
 _STOP = object()
 _TEXT_LIMIT, _ITEM_LIMIT = 80, 50
@@ -957,25 +984,32 @@ def _plain(value: Any, depth: int = 0) -> Any:
 
 
 class EventSink:
-    """Delivers events to an observer without letting it touch the run.
+    """Records events and delivers them to an observer without letting it
+    touch the run.
 
     Events get a sequence number and t_ms (milliseconds on ONE monotonic
-    clock started when the request began) on the executor's thread, then
-    go through a bounded FIFO queue to a daemon thread that calls the
-    observer. So: order is the order of emission; a slow observer cannot
-    block the executor (a full queue drops the newest event and counts
-    it); an observer that raises is ignored. Nothing is emitted after
-    execution_terminated. With no observer every method does nothing."""
+    clock started when the request began) on the executor's thread. With
+    a log list, a private copy is appended there at once, so the record
+    is complete whatever the observer does. For an observer they then go
+    through a bounded FIFO queue to a daemon thread that calls it. So:
+    order is the order of emission; a slow observer cannot block the
+    executor (a full queue drops the newest event and counts it); an
+    observer that raises is ignored. Nothing is accepted after
+    execution_terminated. With no observer and no log every method does
+    nothing; with no observer no thread is started."""
 
     def __init__(self, observer: Optional[Callable] = None,
-                 clock: Callable[[], float] = time.perf_counter):
+                 clock: Callable[[], float] = time.perf_counter,
+                 log: Optional[list] = None):
         self.enabled = observer is not None
+        self._log = log
         self._observer, self._clock = observer, clock
         self._t0 = clock()
         self._seq = 0
         self.dropped = 0
         self._ended = False
         self._abandon = False
+        self._held: Optional[list] = None      # see held()
         self._queue: Optional[queue.Queue] = None
         self._thread: Optional[threading.Thread] = None
 
@@ -994,8 +1028,21 @@ class EventSink:
             except Exception:  # noqa: BLE001 - an observer never matters
                 pass
 
+    @contextlib.contextmanager
+    def held(self):
+        """Events emitted inside are numbered and logged at once, but
+        delivered to the observer only on the way out."""
+        self._held = []
+        try:
+            yield
+        finally:
+            waiting, self._held = self._held, None
+            for event in waiting:
+                self._send(event)
+
     def emit(self, event_type: str, /, **fields: Any) -> None:
-        if not self.enabled or self._ended:
+        """Number the event, log it, and deliver it to the observer."""
+        if self._ended or not (self.enabled or self._log is not None):
             return
         try:
             allowed = EVENT_FIELDS[event_type]
@@ -1003,15 +1050,28 @@ class EventSink:
             self._seq += 1
             data = {k: _plain(v) for k, v in fields.items() if k in allowed}
             if final:
+                self._ended = True
                 data["events_emitted"] = self._seq
                 data["events_dropped"] = self.dropped
             event = {"type": event_type, "seq": self._seq,
                      "t_ms": round((self._clock() - self._t0) * 1000.0, 3),
                      **data}
+            if self._log is not None:
+                self._log.append(copy.deepcopy(event))
+        except Exception:  # noqa: BLE001 - reporting never breaks a run
+            return
+        if self._held is not None:
+            self._held.append(event)
+        else:
+            self._send(event)
+
+    def _send(self, event: dict) -> None:
+        if not self.enabled:
+            return
+        try:
             if self._queue is None:
                 self._start()
-            if final:
-                self._ended = True
+            if event["type"] == "execution_terminated":
                 self._queue.put(event, timeout=config.OBSERVER_FLUSH_SECONDS)
             else:
                 self._queue.put_nowait(event)
@@ -1068,6 +1128,7 @@ class Execution:
         self.started = components.clock()
         self.calls = 0
         self.verifier_calls = 0
+        self.unreadable = 0          # unreadable replies in this verify node
         self.last_nodes: list = []   # the node list walked most recently
         self.passages: list = []
         self.sent: set = set()      # prompts already sent
@@ -1116,7 +1177,8 @@ class Execution:
             if node.kind not in NODE_HANDLERS:
                 self._add_run(node.kind, config.NODE_FAILED, 0.0,
                               time.perf_counter(), None, None,
-                              error="unknown_node_kind")
+                              error="unknown_node_kind",
+                              failure_kind=config.KIND_ERROR)
                 raise ComponentError("unknown_node_kind")
         return order
 
@@ -1124,7 +1186,8 @@ class Execution:
     def _add_run(self, kind: str, status: str, began: float, start: float,
                  input: Optional[dict], output: Optional[dict],
                  error: Optional[str] = None,
-                 reason: Optional[str] = None) -> None:
+                 reason: Optional[str] = None,
+                 failure_kind: Optional[str] = None) -> None:
         self.trace.node_runs.append(config.NodeRun(
             node=kind, kind=kind, status=status, attempt=self.attempt_no,
             escalation=len(self.trace.escalations),
@@ -1133,7 +1196,7 @@ class Execution:
             needs=list(self._needs.get(kind, [])),
             planned=kind in self.graph.steps, input=dict(input or {}),
             output=dict(output or {}), error=error, reason=reason,
-            source=self._source_of(kind)))
+            source=self._source_of(kind), failure_kind=failure_kind))
         run = self.trace.node_runs[-1]
         name = {config.NODE_OK: "node_completed",
                 config.NODE_FAILED: "node_failed",
@@ -1141,7 +1204,8 @@ class Execution:
         if name:
             self.events.emit(name, node=kind, kind=kind, attempt=run.attempt,
                              status=status, duration_ms=run.ms,
-                             source=run.source, error=error, reason=reason)
+                             source=run.source, error=error, reason=reason,
+                             failure_kind=failure_kind)
 
     def _source_of(self, kind: str) -> str:
         """What did the work for this node, for timing evidence. The
@@ -1182,11 +1246,14 @@ class Execution:
         except Exception as exc:
             self._add_run(kind, config.NODE_FAILED, began, start,
                           rec["input"], rec["output"],
-                          error=_error_code(exc))
+                          error=_error_code(exc),
+                          failure_kind=_failure_kind(exc))
             raise
         self._add_run(kind, rec["status"], began, start, rec["input"],
                       rec["output"], error=rec["error"],
-                      reason=rec["reason"])
+                      reason=rec["reason"],
+                      failure_kind=_node_failure_kind(
+                          kind, rec["status"], rec["output"]))
 
     def _skip(self, kind: str, reason: str) -> None:
         now = time.perf_counter()
@@ -1323,7 +1390,13 @@ class Execution:
 
     def _verify_node(self, answer: str, rec: dict) -> config.CheckResult:
         rec["input"] = {"answer_chars": len(answer)}
-        result = self._verify(answer)
+        self.unreadable = 0
+        try:
+            result = self._verify(answer)
+        except Exception as exc:
+            if self.unreadable:
+                self._mark_incomplete(exc)
+            raise
         rec["status"] = (config.NODE_OK if result.status == PASS
                          else config.NODE_FAILED)
         rec["output"] = {"kind": result.detail.get("kind"),
@@ -1331,6 +1404,17 @@ class Execution:
                          "needs_owner": result.detail.get("needs_owner"),
                          "reviews": self.verifier_calls}
         return result
+
+    def _mark_incomplete(self, exc: BaseException) -> None:
+        """A review ran, its reply was unreadable and the re-ask never
+        finished. There is no verdict, so the status stays n/a, but it
+        must not read as "not run"."""
+        self.trace.checks["verifier"] = _result(
+            "verifier", NA,
+            reason="attempted, not completed: the reply was unreadable and "
+                   f"the re-ask was stopped ({_error_code(exc)})",
+            incomplete=True, reviews=self.unreadable,
+            stopped_by=_failure_kind(exc), kind=self.c.verifier.kind)
 
     def _verify(self, answer: str) -> config.CheckResult:
         """One review, plus one re-ask if the JSON is unreadable."""
@@ -1365,6 +1449,7 @@ class Execution:
                     config.Step(node="verify", detail=record))
             if result.detail.get("code") != "unreadable":
                 break
+            self.unreadable += 1
         result.detail["kind"] = self.c.verifier.kind
         return result
 
@@ -2453,6 +2538,8 @@ def _drive(run: Execution, state: State,
         as the escalation it would have been and names the path that was
         reached for; nothing over budget is run."""
         nonlocal current
+        if str(decision.stop_reason).startswith("budget_"):
+            trace.totals["stop_kind"] = config.KIND_LIMIT
         if decision.state is not None:
             log_escalation(failure, action, checks)
             current = decision.state
@@ -2596,14 +2683,19 @@ def _drive(run: Execution, state: State,
                       else "insufficient_data")
             return stop(choice, reason)
     except BudgetExceeded as exc:
+        trace.totals["stop_kind"] = _failure_kind(exc)
         return stop(failed_status(), exc.reason)
     except llm_client.LLMBlockedError as exc:
+        trace.totals["stop_kind"] = _failure_kind(exc)
         return stop(ERROR, f"llm_blocked:{exc.reason}")
-    except llm_client.LLMError:
+    except llm_client.LLMError as exc:
+        trace.totals["stop_kind"] = _failure_kind(exc)
         return stop(ERROR, "llm_error")
     except ComponentError as exc:
+        trace.totals["stop_kind"] = _failure_kind(exc)
         return stop(ERROR, str(exc))
     except Exception as exc:  # noqa: BLE001 - fail closed
+        trace.totals["stop_kind"] = _failure_kind(exc)
         return stop(ERROR, f"internal_error:{type(exc).__name__}")
 
 
@@ -2739,17 +2831,42 @@ def _finish(trace: config.Trace, outcome: Outcome,
         "ms": (time.perf_counter() - started) * 1000.0})
     if execution is not None:
         _complete_node_runs(trace, outcome, execution)
+    # None: the run ended by its own decision, not by being cut short.
+    trace.totals.setdefault(
+        "stop_kind", config.KIND_ERROR
+        if str(outcome.reason).startswith("routing_error:") else None)
     _count_attempts(trace, components.llm)       # before the one save
-    trace.totals["trace_saved"] = save_trace(trace, components.llm)
-    if events is not None:
-        events.emit("execution_terminated", status=trace.status,
-                    reason=outcome.reason,
-                    final_graph=trace.totals["final_graph"],
-                    model_calls=trace.totals["model_calls"],
-                    api_calls=trace.totals["api_calls"],
-                    escalations=trace.totals["escalations"],
-                    wall_ms=round(trace.totals["ms"], 3))
+    # The closing event is logged before the save, so the stored trace
+    # has it, and delivered after, so a watcher hears of a finished save.
+    sink = events if events is not None else EventSink()
+    with sink.held():
+        sink.emit("execution_terminated", status=trace.status,
+                  reason=outcome.reason,
+                  final_graph=trace.totals["final_graph"],
+                  model_calls=trace.totals["model_calls"],
+                  api_calls=trace.totals["api_calls"],
+                  escalations=trace.totals["escalations"],
+                  wall_ms=round(trace.totals["ms"], 3),
+                  stop_kind=trace.totals["stop_kind"])
+        trace.totals["trace_saved"] = save_trace(trace, components.llm)
     return trace
+
+
+def _new_trace(query: config.Query) -> config.Trace:
+    trace = config.Trace(
+        request_id=uuid.uuid4().hex, query=query,
+        started_at=datetime.now(timezone.utc).isoformat(
+            timespec="milliseconds"))
+    trace.totals = {"failures": []}
+    return trace
+
+
+def _announce(events: EventSink, trace: config.Trace) -> None:
+    graph = trace.graph
+    events.emit("graph_composed", graph=graph.name, mode=graph.composition,
+                nodes=[{"id": n.id, "kind": n.kind, "needs": list(n.needs)}
+                       for n in graph.nodes],
+                order=list(graph.steps), node_count=len(graph.nodes))
 
 
 def run(query: config.Query, components: Components,
@@ -2766,9 +2883,8 @@ def run(query: config.Query, components: Components,
     EVENT_FIELDS) from a separate thread. It only watches: it cannot
     change the run, and an observer that raises or stalls is ignored."""
     started = time.perf_counter()
-    events = EventSink(observer)
-    trace = config.Trace(request_id=uuid.uuid4().hex, query=query)
-    trace.totals = {"failures": []}
+    trace = _new_trace(query)
+    events = EventSink(observer, log=trace.events)
     execution: Optional[Execution] = None
     try:
         try:
@@ -2795,11 +2911,7 @@ def run(query: config.Query, components: Components,
             trace.totals["estimate"] = plan_counts(graph)  # never read back
             trace.steps.append(config.Step(node="route",
                                            detail=routed.explain()))
-            events.emit("graph_composed", graph=graph.name,
-                        mode=graph.composition,
-                        nodes=trace.totals["composition"]["nodes"],
-                        order=trace.totals["composition"]["order"],
-                        node_count=len(graph.nodes))
+            _announce(events, trace)
             state = State.from_graph(graph, query.text.strip())
             execution = Execution(components, graph, query, trace, expect,
                                   events)
@@ -2861,8 +2973,8 @@ def run_baseline(query: config.Query, components: Components,
     if graph_name not in config.GRAPH_STEPS or "vision" in graph_name:
         raise ValueError(f"unknown baseline graph: {graph_name!r}")
     started = time.perf_counter()
-    trace = config.Trace(request_id=uuid.uuid4().hex, query=query)
-    trace.totals = {"failures": []}
+    trace = _new_trace(query)
+    events = EventSink(log=trace.events)
     execution: Optional[Execution] = None
     high = False
     try:
@@ -2885,8 +2997,9 @@ def run_baseline(query: config.Query, components: Components,
         trace.decision, trace.graph = routed.decision, graph
         trace.steps.append(config.Step(node="route",
                                        detail=routed.explain()))
+        _announce(events, trace)
         state = State.from_graph(graph, query.text.strip())
-        execution = Execution(components, graph, query, trace, expect)
+        execution = Execution(components, graph, query, trace, expect, events)
         status = REVIEW if high else UNVERIFIED
         try:
             _, checks = execution.attempt(state)
@@ -2895,12 +3008,16 @@ def run_baseline(query: config.Query, components: Components,
             reason = ("baseline_check_failed" if failed_checks(checks)
                       else "baseline_checks_passed")
         except BudgetExceeded as exc:
+            trace.totals["stop_kind"] = _failure_kind(exc)
             reason = exc.reason
         except llm_client.LLMBlockedError as exc:
+            trace.totals["stop_kind"] = _failure_kind(exc)
             status, reason = ERROR, f"llm_blocked:{exc.reason}"
-        except llm_client.LLMError:
+        except llm_client.LLMError as exc:
+            trace.totals["stop_kind"] = _failure_kind(exc)
             status, reason = ERROR, "llm_error"
         except Exception as exc:  # noqa: BLE001 - fail closed
+            trace.totals["stop_kind"] = _failure_kind(exc)
             status, reason = ERROR, f"internal_error:{type(exc).__name__}"
         if high:
             status = REVIEW
@@ -2908,7 +3025,7 @@ def run_baseline(query: config.Query, components: Components,
                 "flagged" if graph_name == "safe" else "bypassed")
         outcome = Outcome(status, reason, state)
     return _finish(trace, outcome, execution, components, started,
-                   "baseline")
+                   "baseline", events)
 
 
 # ===================================================================
@@ -2944,8 +3061,8 @@ def run_calibration(query: config.Query, components: Components,
     if config.CALIBRATION_MODE_ENABLED is not True:
         raise RuntimeError("calibration mode is switched off")
     started = time.perf_counter()
-    trace = config.Trace(request_id=uuid.uuid4().hex, query=query)
-    trace.totals = {"failures": []}
+    trace = _new_trace(query)
+    events = EventSink(log=trace.events)
     stages: list[dict] = []
     execution: Optional[Execution] = None
     try:
@@ -2962,8 +3079,9 @@ def run_calibration(query: config.Query, components: Components,
         trace.decision, trace.graph = routed.decision, graph
         trace.steps.append(config.Step(node="route",
                                        detail=routed.explain()))
+        _announce(events, trace)
         state = State.from_graph(graph, query.text.strip())
-        execution = Execution(components, graph, query, trace, expect)
+        execution = Execution(components, graph, query, trace, expect, events)
         execution.lookup = lambda name, actions: leave_one_out(
             first_attempts, query.id, name, actions)
         execution.observe = lambda name, actions: stages.append({
@@ -2981,7 +3099,7 @@ def run_calibration(query: config.Query, components: Components,
         elif outcome.status == ACCEPTED:
             outcome = Outcome(UNVERIFIED, "calibration_run", outcome.state)
     return (_finish(trace, outcome, execution, components, started,
-                    "calibration"), stages)
+                    "calibration", events), stages)
 
 
 # ===================================================================

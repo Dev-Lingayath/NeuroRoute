@@ -64,6 +64,8 @@ export interface NodeRunRecord {
   error?: string | null
   reason?: string | null
   source?: string
+  // check_failed | limit | blocked | error, for a failed node only
+  failure_kind?: string | null
 }
 
 export interface Recomposition {
