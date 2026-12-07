@@ -17,6 +17,74 @@ export interface ServerStatus {
 
 interface Label { label: string; source?: string; reason?: string }
 
+// One need as the complexity estimator recorded it.
+export interface ComplexityNeed { label?: string; uncertain?: boolean; cues?: string[] }
+
+// route.complexity, exactly as the backend sends it. Every field is
+// optional here: an older backend sends none of it.
+export interface ComplexityResult {
+  level?: string
+  status?: string
+  reasoning?: ComplexityNeed
+  retrieval?: ComplexityNeed
+  calculation_tool?: boolean
+  quantity_present?: boolean
+  uncertain?: string[]
+  features?: Record<string, number | string>
+  truncated?: boolean
+  calibrated_confidence?: string
+  accuracy?: string
+}
+
+// A node the composer planned. Optional fields: unknown kinds are shown,
+// not rejected.
+export interface NodeSpec {
+  id: string
+  kind: string
+  label?: string
+  needs?: string[]
+  planned?: boolean
+}
+
+// One recorded execution of a node. `input` and `output` hold counts, codes
+// and ids only, never question or answer text.
+export interface NodeRunRecord {
+  node: string
+  kind: string
+  label?: string
+  status: string
+  attempt?: number
+  escalation?: number
+  started_ms?: number
+  ms?: number
+  needs?: string[]
+  planned?: boolean
+  input?: Record<string, unknown>
+  output?: Record<string, unknown>
+  error?: string | null
+  reason?: string | null
+  source?: string
+}
+
+export interface Recomposition {
+  n?: number | null
+  trigger?: string | null
+  decision?: string | null
+  action?: string | null
+  from_graph?: string | null
+  to_graph?: string | null
+  nodes?: string[]
+  stop_reason?: string | null
+  rationale?: string | null
+}
+
+export interface Composition {
+  mode: string
+  nodes: NodeSpec[]
+  final_nodes: NodeSpec[]
+  runs: NodeRunRecord[]
+}
+
 export interface QueryResult {
   request_id: string
   mode: Mode
@@ -33,11 +101,12 @@ export interface QueryResult {
     reasoning?: Label
     retrieval?: Label
     risk?: { label: string; category: string | null; layer: string | null; reason: string | null }
+    complexity?: ComplexityResult
   } | null
   answer: {
     text: string
     label: string
-    source: 'scripted' | 'new' | 'cache'
+    source: 'scripted' | 'new' | 'cache' | 'calculator' | (string & {})
     earlier: boolean
     failed_checks: string[]
     requested_model: string | null
@@ -46,7 +115,8 @@ export interface QueryResult {
   statement: string | null
   checks: { name: string; status: string; reason: string | null }[]
   escalations: { n: number | null; reason: string | null; action: string | null }[]
-  steps: { n: number; node: string; note: string; model: string | null; cached: boolean | null; ms: number | null }[]
+  steps: { n: number; node: string; note: string; model: string | null; cached: boolean | null; ms: number | null;
+    tokens_in?: number | null; tokens_out?: number | null; tokens_thinking?: number | null }[]
   usage: {
     new_replies: number | null
     cache_hits: number | null
@@ -54,9 +124,15 @@ export interface QueryResult {
     retries: number | null
     query_rewrites: number
   } | null
-  passages: { id: string; title: string; text: string }[]
+  // score is cosine similarity and distance is 1 - score (data_prep.Hit).
+  passages: { id: string; title: string; text: string; score?: number; distance?: number }[]
   reliability_text: string | null
   trace_saved: boolean
+  composition?: Composition | null
+  recomposition?: Recomposition[]
+  // True for a trace view, which never carries passage text: an empty
+  // passage list there means "not shown", not "none found".
+  passages_withheld?: boolean
 }
 
 // GET /api/graphs: a description of the five configurations. It is not a
@@ -147,144 +223,170 @@ export async function postQuery(question: string, scenarioId?: string): Promise<
   return readJson(response)
 }
 
-// ---------------------------------------------------- what a response proves
-// Pure functions: no DOM, no imports, so the Python tests can run them.
-// The response does not say which configuration a step belongs to, so
-// anything that cannot be established stays unmarked.
-
-// Which configuration an escalation moves to. Other actions stay put.
-const MOVES: Record<string, Record<string, string>> = {
-  use_large_model: { fast: 'reason' },
-  add_retrieval: { fast: 'grounded', reason: 'grounded_reason' },
-  add_retrieval_and_nli: { fast: 'grounded', reason: 'grounded_reason' },
+// ------------------------------------------------ dashboard views (R2)
+// Read-only views of what the backend recorded. Every field is optional on
+// the way in: a view must survive an older backend and a malformed row.
+export interface TraceItem {
+  id: string
+  source: string
+  mode: string | null
+  at: string | null
+  request_id: string
+  input_chars: number | null
+  status: string
+  reason: string | null
+  graph: string | null
+  final_graph: string | null
+  level: string | null
+  ms: number | null
+  escalations: number
+  model_calls: number | null
+  node_runs: number
+  has_node_runs: boolean
 }
-// Why the engine stopped says which exit was taken. Limits, blocked calls and
-// errors do not, so no exit is drawn for them.
-const FROM_DECIDE = ['insufficient_data', 'below_bar', 'checks_passed_and_reliable']
-const fromTriage = (reason: string) =>
-  reason.startsWith('no_step_for_') || reason === 'escalation_limit' || reason === 'no_new_step'
-// Steps of one attempt that always follow each other.
-const IN_ORDER = [
-  'retrieve>llm', 'llm>format', 'format>calc', 'calc>nli', 'calc>triage',
-  'nli>triage', 'nli>verify', 'verify>triage', 'rewrite>retrieve',
-]
 
+export interface TraceList {
+  persistence: { session_records: number; stored_records: number; session_note: string; stored_note: string }
+  stats: {
+    requests: number
+    by_status: Record<string, number>
+    by_graph: Record<string, number>
+    escalated: number
+    without_node_runs: number
+    timing: Record<string, { n: number; min: number; median: number; max: number }>
+  }
+  records: TraceItem[]
+}
+
+type Row = Record<string, string | number | null>
+
+export interface TraceDetail extends TraceItem {
+  status_meaning: string
+  stopped_early: boolean | null
+  high_risk_outcome: string | null
+  graph_info: { id: string; name: string; final_id: string; final_name: string } | null
+  route: QueryResult['route']
+  composition: Composition | null
+  checks: { name: string; status: string; reason: string | null }[]
+  escalation_list: { n: number | null; reason: string | null; action: string | null }[]
+  recomposition: Record<string, unknown>[]
+  budget: { limit: string; used: number | null; allowed: number; share: number | null }[]
+  resources: {
+    counts: Row[]
+    latency: { complete?: boolean; total_ms?: number | null; missing?: string[]; min_samples?: number }
+    latency_rows: Row[]
+    has_plan: boolean
+  }
+}
+
+export interface ComponentRow {
+  component: string
+  role: string
+  type: string
+  'local / offline': string
+  available: string
+  'load status': string
+  notes: string
+  source: string
+  active: boolean
+}
+
+export interface ComponentReport { mode: Mode; rows: ComponentRow[] }
+
+interface Rate { value?: number; k?: number; n?: number; wilson_95?: [number, number] }
+
+export interface PairedView {
+  components: string
+  scripted_or_fake: boolean
+  pairs: { eligible: number | null; completed: number | null; incomplete: number | null }
+  incomplete_ids: string[]
+  structural: Row[]
+  latency: Row[]
+  quality: Row[]
+  difference: Row[]
+  definitions: Record<string, string>
+  conditions: string[]
+  improvement: string
+}
+
+export interface EvaluationReport {
+  files: { file: string; present: boolean; modified: string | null }[]
+  gaps: { measurement: string; status: string; why: string }[]
+  estimator: { what: string; status: string; note: string }[]
+  paired: { view: PairedView | null; problem: string | null }
+  development: {
+    label?: string
+    caveats?: string[]
+    risk_gate?: {
+      n?: number; fn?: number; fp?: number; recall?: Rate; precision?: Rate
+      confusion_matrix?: Record<string, Record<string, number>>
+    }
+    keyword_routing_agreement?: Record<string, unknown>
+    source_page_retrieval?: Record<string, Rate | unknown>
+    run?: { calls_to_language_models?: unknown; similarity_risk_layer?: unknown; python?: unknown }
+  } | null
+  development_problem: string | null
+  nli_diagnostic: {
+    kind?: string; model?: string; device?: string
+    agreement?: { agree?: number; of?: number }
+    unrelated_passage_probe?: { vetoes?: number; trials?: number }
+    inference_ms?: { median?: number }
+    by_expected_label?: Record<string, { agree?: number; of?: number }>
+  } | null
+  nli_problem: string | null
+  risk_diagnostic: string | null
+  risk_problem: string | null
+  final_present: boolean
+}
+
+export interface ConfigurationReport {
+  read_only: boolean
+  mode: Mode
+  sections: { title: string; rows: { setting: string; value: unknown; note: string }[] }[]
+}
+
+export interface OriginCounts {
+  requests: number
+  first: string | null
+  last: string | null
+  outcomes: Record<string, number>
+  routing: Record<string, number>
+  escalated: number
+  without_node_runs: number
+}
+
+export interface OverviewReport {
+  mode: Mode
+  readiness: { real: number; total: number; rows: { component: string; source: string; active: boolean; 'load status': string }[] }
+  requests: {
+    total: number
+    by_origin: Record<'this session' | 'stored', OriginCounts>
+    stored_note: string
+    session_note: string
+  }
+  combined: { label: string; outcomes: Record<string, number>; routing: Record<string, number>; escalated: number; without_node_runs: number }
+  latency: { by_origin: Record<string, { n: number; min: number; median: number; max: number }>; note: string }
+  node_timing: { rows: Row[]; min_real_samples: number }
+  measured: { measurement: string; status: string; why: string }[]
+}
+export const getOverview = async (): Promise<OverviewReport> => readJson(await fetch('/api/overview'))
+export const getTraces = async (): Promise<TraceList> => readJson(await fetch('/api/traces'))
+export const getTrace = async (id: string): Promise<TraceDetail> =>
+  readJson(await fetch(`/api/traces/${encodeURIComponent(id)}`))
+export const getComponents = async (): Promise<ComponentReport> => readJson(await fetch('/api/components'))
+export const getEvaluation = async (): Promise<EvaluationReport> => readJson(await fetch('/api/evaluation'))
+export const getConfiguration = async (): Promise<ConfigurationReport> =>
+  readJson(await fetch('/api/configuration'))
+
+// ------------------------------------------------ reference diagram marks
+// The marks a reference diagram can carry. The Graph Explorer's reference
+// section passes none, because it describes configurations and does not
+// trace a request. What a request did is drawn from result.composition
+// (lib/execution.ts), never inferred from step names.
 export type Mark = 'executed' | 'passed' | 'failed' | 'blocked' | 'noted' | 'completed' | 'caution'
 
 export interface Highlight {
   nodes: Record<string, { mark: Mark; text: string }>
-  taken: string[]      // edge ids the response proves were followed
-  notTaken: string[]   // other exits of a decision that went elsewhere
-}
-
-export function pathOf(result: QueryResult | null): string[] {
-  if (!result?.graph) return []
-  const path = [result.graph.id]
-  for (const item of result.escalations) {
-    const next = MOVES[item.action ?? '']?.[path[path.length - 1]]
-    if (next) path.push(next)
-  }
-  return path
-}
-
-export function highlight(graph: GraphDefinition, result: QueryResult | null): Highlight {
-  const nodes: Highlight['nodes'] = {}
-  const taken = new Set<string>()
-  const path = pathOf(result)
-  if (!result?.graph || !path.includes(graph.id)) return { nodes, taken: [], notTaken: [] }
-
-  const reached = new Set<string>()   // ran at least once in THIS configuration
-  const has = (id: string) => graph.nodes.some((node) => node.id === id)
-  const set = (id: string, mark: Mark, text: string) => { if (has(id)) nodes[id] = { mark, text } }
-  const ran = (id: string, text: string) => { if (has(id)) { reached.add(id); set(id, 'executed', text) } }
-  const recorded = (kind: string) => result.steps.some((step) => step.node === kind)
-
-  const reason = result.reason ?? ''
-  const moved = path.length > 1
-  const started = path[0] === graph.id
-  const last = path[path.length - 1] === graph.id
-  // A later escalation, or a normal end, proves an attempt finished here.
-  const completed = recorded('llm')
-    && (!last || !result.stopped_early || (!moved && result.escalations.length > 0))
-
-  if (started) ran('route', 'recorded step')
-  if (!moved) {
-    // Only one configuration, so every recorded step belongs to it.
-    for (const kind of ['retrieve', 'llm', 'rewrite', 'nli', 'verify'])
-      if (recorded(kind)) ran(kind, 'recorded step')
-  }
-  if (completed) {
-    ran('retrieve', 'an attempt completed here')
-    ran('llm', 'an attempt completed here')
-    ran('format', 'ran; its result here is not in the response')
-    ran('calc', 'ran; its result here is not in the response')
-    if (recorded('nli')) ran('nli', 'ran; its result here is not in the response')
-    if (graph.id === 'safe' && recorded('verify')) ran('verify', 'recorded step')
-  }
-
-  // Escalations decided while the request was in this configuration.
-  let here = result.graph.id
-  for (const item of result.escalations) {
-    if (here === graph.id) {
-      for (const edge of graph.edges) {
-        if (edge.action !== item.action || edge.availability !== 'active') continue
-        taken.add(edge.id)
-        ran(edge.source_node, 'an escalation was recorded here')
-        if (edge.target_node.startsWith('to_')) ran(edge.target_node, 'the request moved on')
-        if (edge.target_node === 'rewrite' && recorded('rewrite')) ran('rewrite', 'recorded step')
-      }
-    }
-    here = MOVES[item.action ?? '']?.[here] ?? here
-  }
-
-  if (last) {
-    // Final checks belong to the last answer. After an early stop they may
-    // belong to an earlier attempt, so their results are not drawn.
-    if (!result.stopped_early) {
-      for (const check of result.checks) {
-        const id = check.name === 'calculator' ? 'calc' : check.name === 'verifier' ? 'verify' : check.name
-        if (check.name === 'verifier' && check.status === 'n/a') continue
-        if (has(id)) reached.add(id)
-        if (check.status === 'pass') set(id, 'passed', 'passed (final answer)')
-        else if (check.status === 'fail') set(id, 'failed', check.reason ?? 'failed')
-        else set(id, 'noted', check.reason ?? 'not applicable')
-      }
-      if (result.checks.length) ran('triage', 'checks were recorded')
-      if (FROM_DECIDE.includes(reason)) ran('decide', `the engine decided: ${reason}`)
-    }
-    const blocked = reason.startsWith('llm_blocked')
-    if (blocked || reason === 'llm_error') {
-      // Which call: the one that was due next.
-      const action = result.escalations[result.escalations.length - 1]?.action
-      const id = !result.escalations.length && recorded('llm') && has('verify') ? 'verify'
-        : action === 'rewrite_query_and_retrieve_more' && !recorded('rewrite') ? 'rewrite'
-          : action === 'add_verifier' && !recorded('verify') ? 'verify' : 'llm'
-      const earlier = reached.has(id) ? 'ran earlier; a later call' : 'this call'
-      set(id, blocked ? 'blocked' : 'failed',
-        `${earlier} ${blocked ? 'was blocked' : 'failed'} and has no step`)
-    }
-    if (reason.startsWith('retriev')) set('retrieve', 'failed', 'search failed')
-    if (graph.id === 'safe' && result.high_risk_outcome)
-      set('gate', 'executed', 'applied after execution stopped, whichever way it stopped')
-    set(result.status, result.status === 'ACCEPTED' ? 'completed'
-      : result.status === 'ERROR' ? 'failed' : 'caution', `final outcome: ${reason}`)
-  }
-
-  const stopped = (id: string) => nodes[id]?.mark === 'blocked' || nodes[id]?.mark === 'failed'
-  for (const edge of graph.edges) {
-    if (edge.action || edge.availability !== 'active') continue
-    const { source_node: from, target_node: to } = edge
-    const arrived = reached.has(to) || stopped(to)
-    const first = from === 'route' && started && arrived
-    const followed = IN_ORDER.includes(`${from}>${to}`) && reached.has(from) && arrived
-    const decided = from === 'triage' && to === 'decide' && reached.has('decide')
-    const exit = last && !result.stopped_early && to === result.status && (
-      (from === 'decide' && FROM_DECIDE.includes(reason)) || (from === 'triage' && fromTriage(reason)))
-    if (first || followed || decided || exit) taken.add(edge.id)
-  }
-
-  const chose = new Set(graph.edges.filter((e) => taken.has(e.id)).map((e) => e.source_node))
-  const notTaken = graph.edges.filter((e) => e.availability === 'active' && !taken.has(e.id)
-    && (e.source_node === 'triage' || e.source_node === 'decide') && chose.has(e.source_node))
-  return { nodes, taken: [...taken], notTaken: notTaken.map((e) => e.id) }
+  taken: string[]
+  notTaken: string[]
 }

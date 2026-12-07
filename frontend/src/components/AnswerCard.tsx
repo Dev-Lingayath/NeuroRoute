@@ -4,6 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import type { QueryResult } from '@/lib/api'
+import { answerOrigin } from '@/lib/execution'
 
 export const isHighRisk = (r: QueryResult) => r.route?.risk?.label?.toLowerCase().startsWith('high') ?? false
 
@@ -16,6 +17,7 @@ export function statusTone(result: QueryResult): string {
 
 export function AnswerCard({ result }: { result: QueryResult }) {
   const { answer } = result
+  const origin = answerOrigin(result)
   const Icon = isHighRisk(result) ? ShieldAlert : result.status === 'ERROR' ? CircleAlert : TriangleAlert
   return (
     <Card className={cn('gap-0 py-0', isHighRisk(result) && 'border-destructive/50')}>
@@ -32,10 +34,9 @@ export function AnswerCard({ result }: { result: QueryResult }) {
           <div className="space-y-2">
             <p className="text-xs font-medium tracking-wide text-primary">{answer.label}</p>
             <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{answer.text}</p>
-            <p className="text-xs text-muted-foreground">
-              {answer.source === 'scripted'
-                ? 'Source: a script written for this demonstration. No model was called.'
-                : `Requested model: ${answer.requested_model ?? 'not recorded'} · Served model: ${answer.served_model ?? 'not recorded'}`}
+            <p className={cn('text-xs', origin.tone === 'scripted' ? 'text-warning' : 'text-muted-foreground')}
+              data-origin={origin.tone}>
+              {origin.text}
             </p>
           </div>
         ) : (

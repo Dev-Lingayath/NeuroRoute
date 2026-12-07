@@ -1,16 +1,22 @@
-// "See the route": the five graph configurations from GET /api/graphs,
-// with what the latest response RECORDED highlighted on top. Nothing here
-// decides, simulates or animates execution.
+// Graph Explorer. The main view is the graph the backend COMPOSED AND RAN for
+// the latest request (ExecutionView, from result.composition). Below it, the
+// five configurations from GET /api/graphs stay as a REFERENCE catalogue: a
+// description of what each configuration can do, never a trace of a request.
+// Nothing here decides, simulates or animates execution.
 import { useCallback, useEffect, useState } from 'react'
 import { cn } from 'cn'
 import { RefreshCw } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
-  getGraphs, highlight, pathOf, type Availability, type GraphCatalogue, type GraphDefinition,
+  getGraphs, type Availability, type GraphCatalogue, type GraphDefinition,
   type GraphEdge, type GraphNode, type Highlight, type Mark, type QueryResult,
 } from '@/lib/api'
+import { ExecutionView } from '@/components/ExecutionView'
+import { LifecycleTimeline, SafetyPanel } from '@/components/Safety'
+
+// A reference diagram has no request behind it, so nothing is marked.
+const NO_MARKS: Highlight = { nodes: {}, taken: [], notTaken: [] }
 
 // Drawing positions only, not part of the definition. The main column holds
 // the steps a graph has, with no gaps; others sit beside a main step.
@@ -178,7 +184,7 @@ function Diagram({ graph, marks, selected, onSelect }: DiagramProps) {
 function Key() {
   return (
     <ul className="grid gap-x-4 gap-y-1 text-xs text-muted-foreground sm:grid-cols-2 lg:grid-cols-3">
-      {(Object.keys(LINE) as LineKind[]).map((kind) => (
+      {(['possible', 'needs', 'dormant'] as LineKind[]).map((kind) => (
         <li key={kind} className="flex items-center gap-2">
           <svg width="30" height="8" aria-hidden="true" className="shrink-0">
             <path d="M2 4H28" strokeWidth={LINE[kind].width} strokeDasharray={LINE[kind].dash}
@@ -187,50 +193,44 @@ function Key() {
           {LINE[kind].text}
         </li>
       ))}
-      <li><span className="text-destructive">✕ FAILED / BLOCKED</span> on the node</li>
-      <li>– N/A: ran, nothing to check</li>
-      <li>● Final outcome. Green only for ACCEPTED</li>
     </ul>
   )
 }
 
-function Recorded({ result, path, names }: { result: QueryResult | null; path: string[]; names: Map<string, string> }) {
-  if (!result)
-    return <p className="text-sm text-muted-foreground">No request yet. Ask one in Conversation to see what it recorded here.</p>
+export function Journey({ result }: { result: QueryResult | null }) {
   return (
-    <div className="space-y-2 text-sm">
-      <p className="flex flex-wrap items-center gap-2">
-        <Badge variant="outline">{result.status.replaceAll('_', ' ')}</Badge>
-        <span className="text-muted-foreground">Reason: {result.reason ?? 'not recorded'}</span>
-      </p>
-      {result.status === 'UNSUPPORTED_INPUT' || !result.graph
-        ? <p>No graph was chosen for this input.</p>
-        : <p>Path: {path.map((id) => names.get(id) ?? id).join(' → ')}</p>}
-      {result.stopped_early && (
-        <p className="text-destructive">
-          A step failed or a limit was reached. A blocked or failed call may have no step, and the
-          checks listed may belong to an earlier attempt, so they are not drawn on the diagram.
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-lg font-semibold">Graph Explorer</h2>
+        <p className="text-sm text-muted-foreground">
+          The graph below is the one the backend composed and ran for your latest request. Every colour, time and
+          label is read from that response.
         </p>
-      )}
-      <p className="text-muted-foreground">
-        Recorded steps, in order: {result.steps.map((s) => s.node + (s.model ? ` (${s.model})` : '')).join(', ') || 'none'}
-      </p>
-      <p className="text-muted-foreground">
-        Escalations: {result.escalations.map((e) => `${e.reason} → ${e.action}`).join('; ') || 'none'}
-      </p>
-      <p className="text-muted-foreground">
-        Final checks (not timed steps): {result.checks.map((c) => `${c.name} ${c.status}`).join(', ') || 'none'}
-      </p>
-      {path.length > 1 && (
-        <p className="text-xs text-muted-foreground">
-          Steps are not tagged with a configuration, so a node can be highlighted in more than one view of this path.
-        </p>
-      )}
+      </div>
+      <ExecutionView result={result} />
+      {result && <>
+      <section className="space-y-2 rounded-lg border bg-card p-3">
+        <h3 className="text-sm font-semibold">Execution lifecycle</h3>
+        <p className="text-xs text-muted-foreground">Events the backend recorded, in order. Only node runs carry a time (an offset from the start of the request); the other events are shown without one.</p>
+        <LifecycleTimeline result={result} />
+      </section>
+      <section className="space-y-2 rounded-lg border bg-card p-3">
+        <h3 className="text-sm font-semibold">Safety and verification</h3>
+        <SafetyPanel result={result} />
+      </section>
+      </>}
+      <details className="rounded-lg border bg-card p-3">
+        <summary className="cursor-pointer text-sm font-semibold">
+          Reference: the five preset configurations
+          <span className="ml-2 font-normal text-muted-foreground">(a description, not a trace of any request)</span>
+        </summary>
+        <div className="mt-3"><Reference /></div>
+      </details>
     </div>
   )
 }
 
-export function Journey({ result }: { result: QueryResult | null }) {
+function Reference() {
   const [catalogue, setCatalogue] = useState<GraphCatalogue | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
@@ -256,11 +256,7 @@ export function Journey({ result }: { result: QueryResult | null }) {
     )
   if (!catalogue) return <p role="status" className="text-sm text-muted-foreground">Loading graph definitions.</p>
 
-  const path = pathOf(result)
-  const id = picked ?? path[0] ?? catalogue.graphs[0].id
-  const graph = catalogue.graphs.find((g) => g.id === id) ?? catalogue.graphs[0]
-  const marks = highlight(graph, result)
-  const names = new Map(catalogue.graphs.map((g) => [g.id, g.name]))
+  const graph = catalogue.graphs.find((g) => g.id === picked) ?? catalogue.graphs[0]
   const label = (nodeId: string) => graph.nodes.find((n) => n.id === nodeId)?.label ?? nodeId
   const node: GraphNode | undefined = graph.nodes.find((n) => n.id === selected)
   const edges = node ? graph.edges.filter((e) => e.source_node === node.id || e.target_node === node.id) : graph.edges
@@ -268,47 +264,32 @@ export function Journey({ result }: { result: QueryResult | null }) {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold">See the route</h2>
-        <p className="text-sm text-muted-foreground">
-          Five configurations of one execution engine, as described for this {catalogue.mode} server.
-          A request can move to another configuration while it runs.
-        </p>
-      </div>
+      <p className="text-sm text-muted-foreground">
+        Five hand-written descriptions of one execution engine, as served by this {catalogue.mode} server. The
+        backend can also compose other graphs, such as the calculator tool graph, which are not listed here.
+      </p>
 
       <div role="group" aria-label="Graph configuration" className="flex flex-wrap gap-2">
         {catalogue.graphs.map((g) => (
           <Button key={g.id} size="sm" variant={g.id === graph.id ? 'default' : 'outline'}
             aria-pressed={g.id === graph.id} onClick={() => { setPicked(g.id); setSelected(null) }}>
             {g.name.replace('NeuroRoute ', '')}
-            {path[0] === g.id && <span className="text-[10px] opacity-80">· started</span>}
-            {path.length > 1 && path.at(-1) === g.id && <span className="text-[10px] opacity-80">· ended</span>}
           </Button>
         ))}
       </div>
 
-      <div className="rounded-lg border bg-card p-3">
+      <div className="rounded-lg border bg-background p-3">
         <p className="text-sm"><span className="font-semibold">{graph.name}.</span> {graph.description}</p>
         <p className="mt-1 text-xs text-muted-foreground">
           Limits: {limits.max_escalations} escalations, {limits.max_calls} model calls, {limits.max_seconds} s,
           top {limits.top_k} passages.
         </p>
-        {result && !path.includes(graph.id) && (
-          <p className="mt-1 text-xs text-warning">The latest request did not use this configuration, so nothing is highlighted.</p>
-        )}
       </div>
 
       <Key />
-      <Diagram graph={graph} marks={marks} selected={selected} onSelect={(n) => setSelected(n === selected ? null : n)} />
+      <Diagram graph={graph} marks={NO_MARKS} selected={selected} onSelect={(n) => setSelected(n === selected ? null : n)} />
 
-      {graph.id === 'safe' && (
-        <p className="rounded-lg border border-primary/40 p-2 text-xs">
-          <span className="font-semibold">High-risk gate:</span> it is applied after execution stops, whichever way it
-          stopped. It can be marked APPLIED with no arrow into it, because no transition into it is recorded.
-        </p>
-      )}
-
-      <section aria-live="polite" className="rounded-lg border bg-card p-3">
+      <section aria-live="polite" className="rounded-lg border bg-background p-3">
         {node ? (
           <div className="space-y-1 text-sm">
             <p className="font-semibold">{node.label} <span className="font-normal text-muted-foreground">· {node.kind}</span></p>
@@ -316,34 +297,25 @@ export function Journey({ result }: { result: QueryResult | null }) {
             <p className={node.availability === 'active' ? 'text-muted-foreground' : 'text-warning'}>
               {availabilityText[node.availability]}{node.note ? `. ${node.note}` : ''}
             </p>
-            <p className="text-muted-foreground">This request: {marks.nodes[node.id]?.text ?? 'not recorded'}</p>
             <p className="text-xs break-words text-muted-foreground">Code: {node.source}</p>
           </div>
         ) : <p className="text-sm text-muted-foreground">Select a node to see what it does.</p>}
       </section>
 
-      <section className="rounded-lg border bg-card p-3">
+      <section className="rounded-lg border bg-background p-3">
         <h3 className="mb-2 text-sm font-semibold">
           {node ? `Transitions to and from "${node.label}"` : 'All transitions'}
         </h3>
         <ul className="space-y-1.5 text-sm">
           {edges.map((edge) => (
             <li key={edge.id} className={cn('border-l-2 pl-2',
-              marks.taken.includes(edge.id) ? 'border-primary' : edge.availability === 'active'
-                ? 'border-muted-foreground/40' : 'border-dashed border-warning/70')}>
+              edge.availability === 'active' ? 'border-muted-foreground/40' : 'border-dashed border-warning/70')}>
               <span className="font-medium">{label(edge.source_node)} → {label(edge.target_node)}</span>
               <span className="text-muted-foreground">: {edge.condition}</span>
               {edge.availability !== 'active' && <span className="text-warning"> ({availabilityText[edge.availability]})</span>}
-              {marks.taken.includes(edge.id) && <span className="text-primary"> · recorded path</span>}
-              {marks.notTaken.includes(edge.id) && <span> · checked, not taken</span>}
             </li>
           ))}
         </ul>
-      </section>
-
-      <section className="rounded-lg border bg-card p-3">
-        <h3 className="mb-2 text-sm font-semibold">Latest request</h3>
-        <Recorded result={result} path={path} names={names} />
       </section>
 
       <section className="rounded-lg border border-warning/40 p-3">

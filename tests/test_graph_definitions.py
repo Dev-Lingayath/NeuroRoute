@@ -5,10 +5,6 @@ tests compare the description with the engine; they measure nothing."""
 from __future__ import annotations
 
 import dataclasses
-import json
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -516,109 +512,6 @@ def test_blocked_high_risk_call_ends_with_a_person():
     trace = run(RISKY, [blocked], nli=None)
     assert trace.status == "HUMAN_REVIEW"
     assert not [s for s in trace.steps if s.node == "llm"]   # no step left
-
-
-# -------------------------------------------- highlighting (real api.ts)
-API_TS = Path(__file__).resolve().parent.parent / "frontend/src/lib/api.ts"
-SCRIPT = """
-const { highlight } = await import(process.argv[2])
-let text = ''
-for await (const part of process.stdin) text += part
-const { graphs, result } = JSON.parse(text)
-const out = {}
-for (const g of graphs) {
-  const edges = g.edges.map((e) => ({ ...e, source_node: e.from, target_node: e.to }))
-  const h = highlight({ ...g, edges }, result)
-  const name = (id) => { const e = edges.find((x) => x.id === id); return `${e.source_node}>${e.target_node}` }
-  out[g.id] = { marks: Object.fromEntries(Object.entries(h.nodes).map(([k, v]) => [k, v.mark])),
-                taken: h.taken.map(name).sort(), notTaken: h.notTaken.map(name).sort() }
-}
-console.log(JSON.stringify(out))
-"""
-
-
-@pytest.fixture
-def highlighted(tmp_path):
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js is not installed")
-    script = tmp_path / "highlight.mjs"
-    script.write_text(SCRIPT, encoding="utf-8")
-
-    def run_highlight(trace, live=False):
-        payload = {
-            "graphs": app.graph_catalogue(live).model_dump(
-                by_alias=True)["graphs"],
-            "result": app.build_response(trace, [], live).model_dump()}
-        done = subprocess.run(
-            [node, str(script), API_TS.as_uri()], input=json.dumps(payload),
-            capture_output=True, text=True, encoding="utf-8", timeout=60)
-        assert done.returncode == 0, done.stderr
-        return json.loads(done.stdout)
-
-    return run_highlight
-
-
-def test_blocked_call_after_a_move_is_not_shown_as_run(highlighted):
-    """The reproduced case: Swift, moves to Logic, large call blocked."""
-    blocked = llm_client.LLMBlockedError("MODEL_NOT_ALLOWED", "fake")
-    trace = run("How many days of sick leave are there?", [LOST, blocked],
-                nli=None)
-    assert trace.totals["reason"] == "llm_blocked:MODEL_NOT_ALLOWED"
-    assert [s.node for s in trace.steps] == ["route", "llm"]
-    shown = highlighted(trace, live=True)
-    logic = shown["reason"]
-    assert logic["marks"] == {"llm": "blocked", "ERROR": "failed"}
-    assert logic["taken"] == []          # nothing is proven to have run
-    swift = shown["fast"]
-    assert swift["marks"]["llm"] == "executed"
-    assert "triage>to_reason" in swift["taken"]
-    assert not {"ERROR", "RETURNED_UNVERIFIED"} & set(swift["marks"])
-
-
-def test_earlier_step_is_not_reused_after_a_move(highlighted):
-    """Same move, but a budget stops the large call: nothing overrides the
-    node, so only the evidence rule keeps it unmarked."""
-    spent = llm_client.LLMBudgetError("budget_time")
-    trace = run("How many days of sick leave are there?", [LOST, spent],
-                nli=None)
-    assert trace.totals["final_graph"] == "reason"
-    assert [s.node for s in trace.steps] == ["route", "llm"]
-    logic = highlighted(trace)["reason"]
-    assert logic["marks"] == {"RETURNED_UNVERIFIED": "caution"}
-    assert logic["taken"] == []
-
-
-def test_blocked_first_call_is_blocked_not_run(highlighted):
-    blocked = llm_client.LLMBlockedError("MODEL_NOT_ALLOWED", "fake")
-    shown = highlighted(run(RISKY, [blocked], nli=None), live=True)["safe"]
-    assert shown["marks"]["llm"] == "blocked"
-    assert shown["marks"]["gate"] == "executed"   # applied after stopping
-    assert not {"format", "calc", "nli", "triage"} & set(shown["marks"])
-    assert not [e for e in shown["taken"]
-                if e.startswith(("llm>", "gate>")) or e.endswith(">gate")]
-
-
-def test_completed_run_marks_only_its_exit(highlighted):
-    shown = highlighted(run(SIMPLE_Q, [PLAIN], nli=None))
-    swift = shown["fast"]
-    assert swift["taken"] == sorted([
-        "route>llm", "llm>format", "format>calc", "calc>triage",
-        "triage>decide", "decide>RETURNED_UNVERIFIED"])
-    assert swift["marks"]["calc"] == "noted"
-    assert "triage>RETURNED_UNVERIFIED" in swift["notTaken"]
-    assert all(shown[g] == {"marks": {}, "taken": [], "notTaken": []}
-               for g in FIVE if g != "fast")
-
-
-def test_move_that_completes_marks_each_graph_separately(highlighted):
-    trace = run(SIMPLE_Q, [LOST, PLAIN], nli=None)
-    assert trace.totals["final_graph"] == "reason"
-    shown = highlighted(trace)
-    assert "triage>to_reason" in shown["fast"]["taken"]
-    assert "route>llm" not in shown["reason"]["taken"]
-    assert "route" not in shown["reason"]["marks"]
-    assert shown["reason"]["marks"]["llm"] == "executed"
 
 
 # ------------------------------------------------------------ endpoint

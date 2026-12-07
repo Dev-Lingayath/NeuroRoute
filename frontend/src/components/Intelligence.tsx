@@ -1,10 +1,15 @@
 import type { ReactNode } from 'react'
 import { ChevronRight, Info, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { SafetyPanel } from '@/components/Safety'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { QueryResult, ServerStatus } from '@/lib/api'
+import {
+  complexityView, fmtMs, fmtScore, passageViews, retrievalRun, SOURCE_LABEL, SOURCE_SHORT, spanMs, usageRows,
+  type NeedView,
+} from '@/lib/execution'
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
@@ -57,6 +62,73 @@ function Fold({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
+const needText = (n: NeedView) => (
+  <span>
+    {n.label}
+    {n.uncertain && <span className="text-warning"> · uncertain</span>}
+  </span>
+)
+
+// The estimator's own record of why it chose a level. Heuristic and not
+// calibrated: the backend's own words for confidence and accuracy are shown.
+export function ComplexityPanel({ result }: { result: QueryResult }) {
+  const view = complexityView(result)
+  if (!view) return <Empty>No complexity estimate was recorded for this request (an older backend does not send one).</Empty>
+  const cues = [...view.reasoning.cues, ...view.retrieval.cues]
+  return (
+    <div className="space-y-2.5">
+      <Row name="Complexity" value={view.levelText} />
+      <Row name="Reasoning" value={needText(view.reasoning)} />
+      <Row name="Documents" value={needText(view.retrieval)} />
+      <Row name="Calculator tool" value={view.tool === null ? 'not recorded' : view.tool ? 'needed' : 'not needed'} />
+      {cues.length > 0 && <Empty>Cues that matched: {cues.join(', ')}</Empty>}
+      {view.uncertain.length > 0 && (
+        <Empty>Uncertain about: {view.uncertain.join(', ')}. This is a flag, not a probability, and it does not change the route.</Empty>
+      )}
+      {view.truncated && <Empty>The question was long, so only the start was analysed.</Empty>}
+      <Row name="Estimator" value={view.statusText} />
+      <Row name="Calibrated confidence" value={<span className="text-warning">{view.confidence}</span>} />
+      <Row name="Classification accuracy" value={<span className="text-warning">{view.accuracy}</span>} />
+      {view.features.length > 0 && (
+        <Fold title={`Features counted (${view.features.length})`}>
+          <dl className="grid grid-cols-[1fr_auto] gap-x-3 text-xs">
+            {view.features.map((f) => (
+              <div key={f.name} className="contents"><dt className="text-muted-foreground">{f.name}</dt><dd>{f.count}</dd></div>
+            ))}
+          </dl>
+        </Fold>
+      )}
+    </div>
+  )
+}
+
+// One line per model or tool that actually ran. Tokens appear only for a
+// real component: a scripted reply's 0 is not a measurement.
+export function UsagePanel({ result }: { result: QueryResult }) {
+  const rows = usageRows(result)
+  if (!rows.length) return null
+  return (
+    <div className="space-y-2 border-t pt-2.5">
+      <p className="text-xs font-semibold text-muted-foreground">Components that ran</p>
+      {rows.map((row, index) => (
+        <div key={`${row.node}#${index}`} className="rounded-md border bg-muted p-2 text-xs">
+          <p className="font-medium">
+            {row.label}{row.attempt !== null && rows.some((o) => o.node === row.node && o !== row) ? ` (attempt ${row.attempt})` : ''}
+            <span className={row.source === 'real' ? 'text-emerald-400' : 'text-warning'}> · {SOURCE_SHORT[row.source]}</span>
+          </p>
+          <p className="text-muted-foreground">{SOURCE_LABEL[row.source]}</p>
+          {row.category !== 'tool' && <p>Model: {row.model ?? 'not recorded'}{row.source !== 'real' && row.model ? ' (a label, no model ran)' : ''}</p>}
+          <p>Tokens: {row.tokensIn !== null || row.tokensOut !== null
+            ? `${row.tokensIn ?? 'not recorded'} in · ${row.tokensOut ?? 'not recorded'} out` : row.tokensNote}</p>
+          <p>Time: {fmtMs(row.durationMs)} <span className="text-muted-foreground">({row.latencyNote})</span></p>
+          {row.cached !== null && <p>{row.cached ? 'Replayed from the local cache' : 'Not from the cache'}</p>}
+        </div>
+      ))}
+      <Row name="Recorded span" value={fmtMs(spanMs(result))} />
+    </div>
+  )
+}
+
 interface Props { result: QueryResult | null; status: ServerStatus | null; checking: boolean; onRetry: () => void }
 
 export function Intelligence({ result, status, checking, onRetry }: Props) {
@@ -69,11 +141,15 @@ export function Intelligence({ result, status, checking, onRetry }: Props) {
           <>
             <Row name="Graph" value={result.graph.final_id === result.graph.id
               ? result.graph.name : `${result.graph.name} → ${result.graph.final_name}`} />
-            <Row name="Reasoning" value={result.route?.reasoning?.label ?? 'not recorded'} />
-            <Row name="Documents" value={result.route?.retrieval?.label ?? 'not recorded'} />
+            <Row name="Composition" value={result.composition?.mode ?? 'not recorded'} />
+            <ComplexityPanel result={result} />
           </>
         ) : result ? <Empty>This request was not routed.</Empty> : none}
         <Empty>Keyword-rule based classification, not a trained classifier.</Empty>
+      </Section>
+
+      <Section title="Safety and verification" hint="What the backend recorded about risk, evidence and verification. Unavailable is never a pass.">
+        {result ? <SafetyPanel result={result} /> : none}
       </Section>
 
       <Section title="Risk">
@@ -105,6 +181,7 @@ export function Intelligence({ result, status, checking, onRetry }: Props) {
             <Row name="Attempts (retries)" value={`${count(result.usage.attempts)} (${count(result.usage.retries)})`} />
           </>
         ) : result?.mode === 'offline' && <Empty>No API usage: offline mode calls nothing.</Empty>}
+        {result && <UsagePanel result={result} />}
       </Section>
 
       <Section title="Checks">
@@ -143,15 +220,27 @@ export function Intelligence({ result, status, checking, onRetry }: Props) {
 
       <Section title="Retrieved passages (not verified citations)">
         {result?.passages.length ? (
-          <Fold title={`Show ${result.passages.length} passages`}>
-            {result.passages.map((passage) => (
-              <div key={passage.id} className="rounded-md border bg-muted p-2 text-xs">
-                <p className="font-medium">{passage.id} · {passage.title}</p>
-                <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{passage.text}</p>
-              </div>
-            ))}
-            <Empty>These were found by search. Nothing confirms the answer is based on them.</Empty>
-          </Fold>
+          <>
+            {retrievalRun(result) && (
+              <Empty>
+                Search: {retrievalRun(result)?.status} · {fmtMs(retrievalRun(result)?.ms)} · source{' '}
+                {retrievalRun(result)?.source ?? 'unknown'}
+              </Empty>
+            )}
+            <Fold title={`Show ${result.passages.length} passages`}>
+              {passageViews(result).map((passage, index) => (
+                <div key={passage.id} className="rounded-md border bg-muted p-2 text-xs">
+                  <p className="font-medium">#{index + 1} · {passage.id} · {passage.title}</p>
+                  <p className="text-muted-foreground">
+                    Cosine similarity {fmtScore(passage.similarity)} · distance {fmtScore(passage.distance)}
+                    {' '}(similarity = 1 − distance)
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{passage.text}</p>
+                </div>
+              ))}
+              <Empty>These were found by search. A high similarity does not mean a passage answers the question, and nothing confirms the answer is based on them.</Empty>
+            </Fold>
+          </>
         ) : result ? <Empty>No passages were retrieved.</Empty> : none}
       </Section>
     </div>

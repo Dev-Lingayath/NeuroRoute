@@ -1,0 +1,1536 @@
+{
+  "arm_definitions": {
+    "adaptive": "NeuroRoute as the application runs it: routing, dynamic graph, escalation and the budgets of the 'balanced' profile (executor.run).",
+    "always_large": "The Reason graph for every input, one attempt (executor.run_baseline, graph 'reason').",
+    "always_small": "The Fast graph for every input, one attempt (executor.run_baseline, graph 'fast').",
+    "fixed_full": "The Safe node set for every input: search, large model, checks, evidence check and verifier, one attempt (executor.run_baseline, graph 'safe')."
+  },
+  "arm_summary": {
+    "adaptive": {
+      "attempted": 4,
+      "budget_terminations": {},
+      "completed": 4,
+      "eligible": 4,
+      "errors": 0,
+      "escalations": {
+        "mean": 0.25,
+        "median": 0.0,
+        "n": 4
+      },
+      "estimated_latency": {
+        "ms": null,
+        "n_estimated": 0,
+        "separate_from_measured": true,
+        "status": "NOT MEASURED: not enough real node timings"
+      },
+      "measured_latency": {
+        "bases": {
+          "mixed(fake+real+scripted+unknown)": 1,
+          "mixed(real+scripted)": 2,
+          "mixed(real+scripted+unknown)": 1
+        },
+        "ms": null,
+        "of_completed": 4,
+        "status": "NOT MEASURED: no run used only real components, so no latency is reported",
+        "valid_samples": 0
+      },
+      "model_calls": {
+        "mean": 1.25,
+        "median": 1.0,
+        "n": 4
+      },
+      "nodes_run": {
+        "mean": 5,
+        "median": 5.5,
+        "n": 4
+      },
+      "not_run": 0,
+      "outcomes": {
+        "HUMAN_REVIEW": 1,
+        "RETURNED_UNVERIFIED": 3
+      },
+      "planned_model_calls": {
+        "mean": 1,
+        "median": 1.0,
+        "n": 4
+      },
+      "quality": {
+        "status": "NOT MEASURED",
+        "why": "no independent human grades were supplied"
+      },
+      "routes": {
+        "fast": 1,
+        "grounded": 1,
+        "reason": 1,
+        "safe": 1
+      },
+      "stop_reasons": {
+        "insufficient_data": 2,
+        "no_step_for_nli_unavailable": 2
+      },
+      "tool_calls": {
+        "mean": 0,
+        "median": 0.0,
+        "n": 4
+      }
+    },
+    "always_large": {
+      "attempted": 4,
+      "budget_terminations": {},
+      "completed": 4,
+      "eligible": 4,
+      "errors": 0,
+      "escalations": {
+        "mean": 0,
+        "median": 0.0,
+        "n": 4
+      },
+      "estimated_latency": {
+        "ms": null,
+        "n_estimated": 0,
+        "separate_from_measured": true,
+        "status": "NOT MEASURED: not enough real node timings"
+      },
+      "measured_latency": {
+        "bases": {
+          "mixed(real+scripted)": 4
+        },
+        "ms": null,
+        "of_completed": 4,
+        "status": "NOT MEASURED: no run used only real components, so no latency is reported",
+        "valid_samples": 0
+      },
+      "model_calls": {
+        "mean": 1,
+        "median": 1.0,
+        "n": 4
+      },
+      "nodes_run": {
+        "mean": 3,
+        "median": 3.0,
+        "n": 4
+      },
+      "not_run": 0,
+      "outcomes": {
+        "HUMAN_REVIEW": 1,
+        "RETURNED_UNVERIFIED": 3
+      },
+      "planned_model_calls": {
+        "mean": 1,
+        "median": 1.0,
+        "n": 4
+      },
+      "quality": {
+        "status": "NOT MEASURED",
+        "why": "no independent human grades were supplied"
+      },
+      "routes": {
+        "reason": 4
+      },
+      "stop_reasons": {
+        "baseline_check_failed": 1,
+        "baseline_checks_passed": 3
+      },
+      "tool_calls": {
+        "mean": 0,
+        "median": 0.0,
+        "n": 4
+      }
+    },
+    "always_small": {
+      "attempted": 4,
+      "budget_terminations": {},
+      "completed": 4,
+      "eligible": 4,
+      "errors": 0,
+      "escalations": {
+        "mean": 0,
+        "median": 0.0,
+        "n": 4
+      },
+      "estimated_latency": {
+        "ms": null,
+        "n_estimated": 0,
+        "separate_from_measured": true,
+        "status": "NOT MEASURED: not enough real node timings"
+      },
+      "measured_latency": {
+        "bases": {
+          "mixed(real+scripted)": 4
+        },
+        "ms": null,
+        "of_completed": 4,
+        "status": "NOT MEASURED: no run used only real components, so no latency is reported",
+        "valid_samples": 0
+      },
+      "model_calls": {
+        "mean": 1,
+        "median": 1.0,
+        "n": 4
+      },
+      "nodes_run": {
+        "mean": 3,
+        "median": 3.0,
+        "n": 4
+      },
+      "not_run": 0,
+      "outcomes": {
+        "HUMAN_REVIEW": 1,
+        "RETURNED_UNVERIFIED": 3
+      },
+      "planned_model_calls": {
+        "mean": 1,
+        "median": 1.0,
+        "n": 4
+      },
+      "quality": {
+        "status": "NOT MEASURED",
+        "why": "no independent human grades were supplied"
+      },
+      "routes": {
+        "fast": 4
+      },
+      "stop_reasons": {
+        "baseline_check_failed": 1,
+        "baseline_checks_passed": 3
+      },
+      "tool_calls": {
+        "mean": 0,
+        "median": 0.0,
+        "n": 4
+      }
+    },
+    "fixed_full": {
+      "attempted": 4,
+      "budget_terminations": {},
+      "completed": 4,
+      "eligible": 4,
+      "errors": 0,
+      "escalations": {
+        "mean": 0,
+        "median": 0.0,
+        "n": 4
+      },
+      "estimated_latency": {
+        "ms": null,
+        "n_estimated": 0,
+        "separate_from_measured": true,
+        "status": "NOT MEASURED: not enough real node timings"
+      },
+      "measured_latency": {
+        "bases": {
+          "mixed(fake+real+scripted+unknown)": 4
+        },
+        "ms": null,
+        "of_completed": 4,
+        "status": "NOT MEASURED: no run used only real components, so no latency is reported",
+        "valid_samples": 0
+      },
+      "model_calls": {
+        "mean": 1,
+        "median": 1.0,
+        "n": 4
+      },
+      "nodes_run": {
+        "mean": 6,
+        "median": 6.0,
+        "n": 4
+      },
+      "not_run": 0,
+      "outcomes": {
+        "HUMAN_REVIEW": 1,
+        "RETURNED_UNVERIFIED": 3
+      },
+      "planned_model_calls": {
+        "mean": 1,
+        "median": 1.0,
+        "n": 4
+      },
+      "quality": {
+        "status": "NOT MEASURED",
+        "why": "no independent human grades were supplied"
+      },
+      "routes": {
+        "safe": 4
+      },
+      "stop_reasons": {
+        "baseline_check_failed": 4
+      },
+      "tool_calls": {
+        "mean": 0,
+        "median": 0.0,
+        "n": 4
+      }
+    }
+  },
+  "arms": [
+    "adaptive",
+    "always_small",
+    "always_large",
+    "fixed_full"
+  ],
+  "claims": {
+    "improvement_over_fixed_pipeline": "NOT ESTABLISHED",
+    "why": "this report compares structure on a small set run with the offline demo script (scripted replies, a fake verifier, real local handbook search); it contains no valid quality measurement"
+  },
+  "components": "the offline demo script (scripted replies, a fake verifier, real local handbook search)",
+  "conditions": [
+    "Each arm gets the same input id and text and freshly built components. Arms run in a rotating order so no arm always runs first.",
+    "Baselines run once with no escalation, no query rewrite and no time limit, as executor.run_baseline defines them. The adaptive arm may escalate and has the profile's time limit. These conditions are NOT identical, and the difference is part of what is compared.",
+    "A high-risk input ends HUMAN_REVIEW in every arm, because the risk gate runs in every arm.",
+    "A cache can make a later arm faster. Cached replies are counted in every run and a cached run never counts as a latency sample."
+  ],
+  "format": "neuroroute-paired-eval/1",
+  "kind": "structural",
+  "order_rotated": true,
+  "pairs": {
+    "complete_ids": [
+      "demo-1",
+      "demo-2",
+      "demo-3",
+      "demo-4"
+    ],
+    "completed": 4,
+    "eligible": 4,
+    "incomplete": 0,
+    "incomplete_ids": []
+  },
+  "quality": {
+    "status": "NOT MEASURED",
+    "why": "answer quality needs independent human grades on answers from a real generator; none are in this report"
+  },
+  "runs": [
+    {
+      "arm": "adaptive",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 2,
+        "model_calls_planned": 1,
+        "nodes_planned": 3,
+        "retrievals_planned": 0,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "fast",
+      "group": "demo scenario",
+      "input_id": "demo-1",
+      "latency_basis": "mixed(real+scripted)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "llm_small",
+          "ms": 0.599,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.074,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.009,
+          "source": "real",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "llm_small",
+        "format_check",
+        "calc_check"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 0,
+      "run_status": "completed",
+      "stop_reason": "insufficient_data",
+      "tool_calls": 0,
+      "wall_ms": 12.258400000064285
+    },
+    {
+      "arm": "always_small",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 3,
+        "retrievals_planned": 0,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "fast",
+      "group": "demo scenario",
+      "input_id": "demo-1",
+      "latency_basis": "mixed(real+scripted)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "llm_small",
+          "ms": 0.307,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.022,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.006,
+          "source": "real",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "llm_small",
+        "format_check",
+        "calc_check"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 1,
+      "run_status": "completed",
+      "stop_reason": "baseline_checks_passed",
+      "tool_calls": 0,
+      "wall_ms": 0.8009000011952594
+    },
+    {
+      "arm": "always_large",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 3,
+        "retrievals_planned": 0,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "reason",
+      "group": "demo scenario",
+      "input_id": "demo-1",
+      "latency_basis": "mixed(real+scripted)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.197,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.017,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.004,
+          "source": "real",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "llm_large",
+        "format_check",
+        "calc_check"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 2,
+      "run_status": "completed",
+      "stop_reason": "baseline_checks_passed",
+      "tool_calls": 0,
+      "wall_ms": 0.6231999996089144
+    },
+    {
+      "arm": "fixed_full",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 6,
+        "retrievals_planned": 1,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": true,
+        "verifier_reviews_at_most": 2
+      },
+      "final_graph": "safe",
+      "group": "demo scenario",
+      "input_id": "demo-1",
+      "latency_basis": "mixed(fake+real+scripted+unknown)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "failed",
+        "skipped",
+        "failed",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "retrieve",
+          "ms": 85.661,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.325,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.027,
+          "source": "real",
+          "status": "failed"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.009,
+          "source": "real",
+          "status": "skipped"
+        },
+        {
+          "cached": false,
+          "kind": "nli_check",
+          "ms": 0.013,
+          "source": "unknown",
+          "status": "failed"
+        },
+        {
+          "cached": false,
+          "kind": "verify",
+          "ms": 0.001,
+          "source": "fake",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "retrieve",
+        "llm_large",
+        "format_check",
+        "calc_check",
+        "nli_check",
+        "verify"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 3,
+      "run_status": "completed",
+      "stop_reason": "baseline_check_failed",
+      "tool_calls": 0,
+      "wall_ms": 86.51740000095742
+    },
+    {
+      "arm": "always_small",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 3,
+        "retrievals_planned": 0,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "fast",
+      "group": "demo scenario",
+      "input_id": "demo-2",
+      "latency_basis": "mixed(real+scripted)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "failed"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "llm_small",
+          "ms": 0.383,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.029,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.102,
+          "source": "real",
+          "status": "failed"
+        }
+      ],
+      "nodes": [
+        "llm_small",
+        "format_check",
+        "calc_check"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 0,
+      "run_status": "completed",
+      "stop_reason": "baseline_check_failed",
+      "tool_calls": 0,
+      "wall_ms": 1.2876000000687782
+    },
+    {
+      "arm": "always_large",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 3,
+        "retrievals_planned": 0,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "reason",
+      "group": "demo scenario",
+      "input_id": "demo-2",
+      "latency_basis": "mixed(real+scripted)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "failed"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.355,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.026,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.103,
+          "source": "real",
+          "status": "failed"
+        }
+      ],
+      "nodes": [
+        "llm_large",
+        "format_check",
+        "calc_check"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 1,
+      "run_status": "completed",
+      "stop_reason": "baseline_check_failed",
+      "tool_calls": 0,
+      "wall_ms": 1.639199999772245
+    },
+    {
+      "arm": "fixed_full",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 6,
+        "retrievals_planned": 1,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": true,
+        "verifier_reviews_at_most": 2
+      },
+      "final_graph": "safe",
+      "group": "demo scenario",
+      "input_id": "demo-2",
+      "latency_basis": "mixed(fake+real+scripted+unknown)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "failed",
+        "failed",
+        "failed",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "retrieve",
+          "ms": 12.014,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.494,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.033,
+          "source": "real",
+          "status": "failed"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.084,
+          "source": "real",
+          "status": "failed"
+        },
+        {
+          "cached": false,
+          "kind": "nli_check",
+          "ms": 0.021,
+          "source": "unknown",
+          "status": "failed"
+        },
+        {
+          "cached": false,
+          "kind": "verify",
+          "ms": 0.002,
+          "source": "fake",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "retrieve",
+        "llm_large",
+        "format_check",
+        "calc_check",
+        "nli_check",
+        "verify"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 2,
+      "run_status": "completed",
+      "stop_reason": "baseline_check_failed",
+      "tool_calls": 0,
+      "wall_ms": 13.883400000850088
+    },
+    {
+      "arm": "adaptive",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 1,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 2,
+        "model_calls_planned": 1,
+        "nodes_planned": 3,
+        "retrievals_planned": 0,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "reason",
+      "group": "demo scenario",
+      "input_id": "demo-2",
+      "latency_basis": "mixed(real+scripted)",
+      "model_calls": 2,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "failed",
+        "succeeded",
+        "succeeded",
+        "succeeded"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.376,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.028,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.062,
+          "source": "real",
+          "status": "failed"
+        },
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.239,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.019,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.169,
+          "source": "real",
+          "status": "succeeded"
+        }
+      ],
+      "nodes": [
+        "llm_large",
+        "format_check",
+        "calc_check",
+        "llm_large",
+        "format_check",
+        "calc_check"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 3,
+      "run_status": "completed",
+      "stop_reason": "insufficient_data",
+      "tool_calls": 0,
+      "wall_ms": 2.519600000596256
+    },
+    {
+      "arm": "always_large",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 3,
+        "retrievals_planned": 0,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "reason",
+      "group": "demo scenario",
+      "input_id": "demo-3",
+      "latency_basis": "mixed(real+scripted)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.265,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.031,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.006,
+          "source": "real",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "llm_large",
+        "format_check",
+        "calc_check"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 0,
+      "run_status": "completed",
+      "stop_reason": "baseline_checks_passed",
+      "tool_calls": 0,
+      "wall_ms": 1.0677999998733867
+    },
+    {
+      "arm": "fixed_full",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 6,
+        "retrievals_planned": 1,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": true,
+        "verifier_reviews_at_most": 2
+      },
+      "final_graph": "safe",
+      "group": "demo scenario",
+      "input_id": "demo-3",
+      "latency_basis": "mixed(fake+real+scripted+unknown)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "succeeded",
+        "skipped",
+        "failed",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "retrieve",
+          "ms": 10.434,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.54,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.028,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.008,
+          "source": "real",
+          "status": "skipped"
+        },
+        {
+          "cached": false,
+          "kind": "nli_check",
+          "ms": 0.02,
+          "source": "unknown",
+          "status": "failed"
+        },
+        {
+          "cached": false,
+          "kind": "verify",
+          "ms": 0.002,
+          "source": "fake",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "retrieve",
+        "llm_large",
+        "format_check",
+        "calc_check",
+        "nli_check",
+        "verify"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 1,
+      "run_status": "completed",
+      "stop_reason": "baseline_check_failed",
+      "tool_calls": 0,
+      "wall_ms": 11.887599999681697
+    },
+    {
+      "arm": "adaptive",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 2,
+        "model_calls_planned": 1,
+        "nodes_planned": 5,
+        "retrievals_planned": 1,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "grounded",
+      "group": "demo scenario",
+      "input_id": "demo-3",
+      "latency_basis": "mixed(real+scripted+unknown)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "succeeded",
+        "skipped",
+        "failed"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "retrieve",
+          "ms": 9.798,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "llm_small",
+          "ms": 0.366,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.023,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.005,
+          "source": "real",
+          "status": "skipped"
+        },
+        {
+          "cached": false,
+          "kind": "nli_check",
+          "ms": 0.016,
+          "source": "unknown",
+          "status": "failed"
+        }
+      ],
+      "nodes": [
+        "retrieve",
+        "llm_small",
+        "format_check",
+        "calc_check",
+        "nli_check"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 2,
+      "run_status": "completed",
+      "stop_reason": "no_step_for_nli_unavailable",
+      "tool_calls": 0,
+      "wall_ms": 11.276799999905052
+    },
+    {
+      "arm": "always_small",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 3,
+        "retrievals_planned": 0,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "fast",
+      "group": "demo scenario",
+      "input_id": "demo-3",
+      "latency_basis": "mixed(real+scripted)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "llm_small",
+          "ms": 0.243,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.018,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.005,
+          "source": "real",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "llm_small",
+        "format_check",
+        "calc_check"
+      ],
+      "outcome": "RETURNED_UNVERIFIED",
+      "position": 3,
+      "run_status": "completed",
+      "stop_reason": "baseline_checks_passed",
+      "tool_calls": 0,
+      "wall_ms": 0.9023000002343906
+    },
+    {
+      "arm": "fixed_full",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 6,
+        "retrievals_planned": 1,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": true,
+        "verifier_reviews_at_most": 2
+      },
+      "final_graph": "safe",
+      "group": "demo scenario",
+      "input_id": "demo-4",
+      "latency_basis": "mixed(fake+real+scripted+unknown)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "succeeded",
+        "skipped",
+        "failed",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "retrieve",
+          "ms": 10.814,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.665,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.038,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.01,
+          "source": "real",
+          "status": "skipped"
+        },
+        {
+          "cached": false,
+          "kind": "nli_check",
+          "ms": 0.03,
+          "source": "unknown",
+          "status": "failed"
+        },
+        {
+          "cached": false,
+          "kind": "verify",
+          "ms": 0.003,
+          "source": "fake",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "retrieve",
+        "llm_large",
+        "format_check",
+        "calc_check",
+        "nli_check",
+        "verify"
+      ],
+      "outcome": "HUMAN_REVIEW",
+      "position": 0,
+      "run_status": "completed",
+      "stop_reason": "baseline_check_failed",
+      "tool_calls": 0,
+      "wall_ms": 12.184799999886309
+    },
+    {
+      "arm": "adaptive",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 2,
+        "model_calls_planned": 1,
+        "nodes_planned": 6,
+        "retrievals_planned": 1,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": true,
+        "verifier_reviews_at_most": 2
+      },
+      "final_graph": "safe",
+      "group": "demo scenario",
+      "input_id": "demo-4",
+      "latency_basis": "mixed(fake+real+scripted+unknown)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "succeeded",
+        "skipped",
+        "failed",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "retrieve",
+          "ms": 8.674,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.467,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.027,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.007,
+          "source": "real",
+          "status": "skipped"
+        },
+        {
+          "cached": false,
+          "kind": "nli_check",
+          "ms": 0.021,
+          "source": "unknown",
+          "status": "failed"
+        },
+        {
+          "cached": false,
+          "kind": "verify",
+          "ms": 0.002,
+          "source": "fake",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "retrieve",
+        "llm_large",
+        "format_check",
+        "calc_check",
+        "nli_check",
+        "verify"
+      ],
+      "outcome": "HUMAN_REVIEW",
+      "position": 1,
+      "run_status": "completed",
+      "stop_reason": "no_step_for_nli_unavailable",
+      "tool_calls": 0,
+      "wall_ms": 10.625199998685275
+    },
+    {
+      "arm": "always_small",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 3,
+        "retrievals_planned": 0,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "fast",
+      "group": "demo scenario",
+      "input_id": "demo-4",
+      "latency_basis": "mixed(real+scripted)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "llm_small",
+          "ms": 0.555,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.025,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.007,
+          "source": "real",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "llm_small",
+        "format_check",
+        "calc_check"
+      ],
+      "outcome": "HUMAN_REVIEW",
+      "position": 2,
+      "run_status": "completed",
+      "stop_reason": "baseline_checks_passed",
+      "tool_calls": 0,
+      "wall_ms": 1.3829999988956843
+    },
+    {
+      "arm": "always_large",
+      "budget_termination": null,
+      "cached_calls": 0,
+      "error": null,
+      "escalations": 0,
+      "estimated_counts": {
+        "basis": "composed graph: an estimate, not a measurement",
+        "call_limit": 5,
+        "escalations_allowed": 0,
+        "model_calls_planned": 1,
+        "nodes_planned": 3,
+        "retrievals_planned": 0,
+        "step_limit": 30,
+        "tool_calls_planned": 0,
+        "verifier_planned": false,
+        "verifier_reviews_at_most": 0
+      },
+      "final_graph": "reason",
+      "group": "demo scenario",
+      "input_id": "demo-4",
+      "latency_basis": "mixed(real+scripted)",
+      "model_calls": 1,
+      "node_status": [
+        "succeeded",
+        "succeeded",
+        "skipped"
+      ],
+      "node_timings": [
+        {
+          "cached": false,
+          "kind": "llm_large",
+          "ms": 0.458,
+          "source": "scripted",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "format_check",
+          "ms": 0.036,
+          "source": "real",
+          "status": "succeeded"
+        },
+        {
+          "cached": false,
+          "kind": "calc_check",
+          "ms": 0.007,
+          "source": "real",
+          "status": "skipped"
+        }
+      ],
+      "nodes": [
+        "llm_large",
+        "format_check",
+        "calc_check"
+      ],
+      "outcome": "HUMAN_REVIEW",
+      "position": 3,
+      "run_status": "completed",
+      "stop_reason": "baseline_checks_passed",
+      "tool_calls": 0,
+      "wall_ms": 1.4400000000023283
+    }
+  ],
+  "structural_difference": {
+    "always_large": {
+      "label": "STRUCTURAL ONLY: counts, not answer quality",
+      "model_calls_baseline_minus_adaptive": {
+        "mean": -0.25,
+        "median": 0.0,
+        "n": 4
+      },
+      "nodes_baseline_minus_adaptive": {
+        "mean": -2,
+        "median": -2.5,
+        "n": 4
+      },
+      "pairs": 4
+    },
+    "always_small": {
+      "label": "STRUCTURAL ONLY: counts, not answer quality",
+      "model_calls_baseline_minus_adaptive": {
+        "mean": -0.25,
+        "median": 0.0,
+        "n": 4
+      },
+      "nodes_baseline_minus_adaptive": {
+        "mean": -2,
+        "median": -2.5,
+        "n": 4
+      },
+      "pairs": 4
+    },
+    "fixed_full": {
+      "label": "STRUCTURAL ONLY: counts, not answer quality",
+      "model_calls_baseline_minus_adaptive": {
+        "mean": -0.25,
+        "median": 0.0,
+        "n": 4
+      },
+      "nodes_baseline_minus_adaptive": {
+        "mean": 1,
+        "median": 0.5,
+        "n": 4
+      },
+      "pairs": 4
+    }
+  }
+}
