@@ -1,8 +1,9 @@
 # NeuroRoute submission readiness (5 December 2026)
 
 SNH'26 AI Track, SNH-AI-02. Individual submission.
-Deadline: 6 December 2026. **Confirm on the portal** whether this means the
-start or the end of that day, and the time zone.
+Deadline: originally 6 December 2026, since officially extended (noted
+7 December 2026). The revised date is not recorded in the available project
+documentation. **Confirm on the portal** the new date, time and time zone.
 
 **The project is not complete.** It is a tested routing and execution core with
 real handbook search, a scripted offline demonstration, an opt-in live mode and
@@ -34,7 +35,34 @@ Requirement-by-requirement detail: docs/SPECIFICATION_COMPLIANCE_MATRIX.md.
 
 ## State of the repository
 
-As of commit `0c5aaec` (5 December 2026).
+### Update, 7 December 2026, after the push
+
+- Four commits were pushed to `origin/feature/graph-explorer-m1`, which was at
+  `b717096` after that push:
+  - `de35cfc` "Add line-ending rules for hashed files" (1 file)
+  - `a9ff78b` "Add graph execution views, audit safeguards and evaluation
+    tooling" (49 files)
+  - `5146158` "Add dataset splits, attribution and AI-assistance log" (8 files)
+  - `b717096` "Update verification and submission documents" (5 files)
+- `main` has not been updated and remains at `84f7621`. **A reviewer who opens
+  the repository on `main`, the default branch, does not see the current work.**
+- The private calibration review sheets are not in the public repository.
+- Six held files are not in it either: three belonging to an unapproved draft
+  safety phrase layer, two earlier review sheets and a development review
+  listing.
+- The approval digest is recorded in `config.py`. A public clone cannot
+  recompute it, or check the review decisions behind it, without the private
+  sheets (README, "Private review sheets").
+- No release tag. No `final-eval` tag.
+
+This does not mean the project has been submitted or that the requirements are
+met. On the same day the deadline, approval fingerprints, similarity layer,
+code hashes, split files and test count were also brought up to date below. The
+rest of this document was not rechecked.
+
+### Earlier record (superseded)
+
+Kept as written. As of commit `0c5aaec` (5 December 2026).
 
 - The repository is **public** (confirmed by the author).
 - Branch `feature/graph-explorer-m1`, commit `0c5aaec`, "Add optional local NLI
@@ -161,14 +189,23 @@ CPU. **Its accuracy is not validated.**
 | Real verifier review | **Not done** |
 | Wilson interval, group lookup, bars 0.80 and 0.90 | **Tested** |
 | `reliability.json` | **Not done**: no calibration run |
-| Approval fingerprints in config.py | **Needs you**: unset |
+| Review-decision fingerprint (`APPROVED_DECISIONS_SHA256`) | Set (7 December) |
+| Reliability-records fingerprint (`APPROVED_RECORDS_SHA256`) | **Needs you**: `None` (unset) |
+
+The review-decision fingerprint was calculated from private review sheets that
+are not in the public repository, so a public clone cannot recompute it. On
+5 December both fingerprints were unset.
 
 With no reliability data, **no request can end ACCEPTED**.
 
 ## Risk detection and escalation
 
 - Rule layer: **Not validated** (recall below).
-- Embedding-similarity layer: **Partial**, coded but not connected.
+- Embedding-similarity layer (7 December): **Partial**. Connected to the
+  application but disabled (`SIMILARITY_ENABLED = False`). Its two cutoffs are
+  unset. The 60-entry positive bank is draft; the separate 30-entry benign bank
+  already had approved status. The layer is not operational or calibrated.
+  (5 December: coded but not connected.)
 - Why 15 development items were missed (results/diagnostics/risk_gate_fn_investigation.md):
   12 had no listed sensitive term, 2 no listed action cue, 1 had them in
   different sentences. Self-harm is not represented at all. No rule has been
@@ -198,10 +235,13 @@ HUMAN_REVIEW is a label on the result. There is no review queue or workflow.
 
 - SQLite call log, trace log, response cache, daily cap and minimum interval:
   **Tested**. Cached replies are stored as plain text (docs/PRIVACY_AND_RETENTION.md).
-- `results/dev/metrics.json` was produced on 4 December. `config.py` and
-  `executor.py` have changed since, so their recorded hashes no longer match;
-  `router.py`, `data_prep.py` and `evaluate.py` still match. It was not rerun
-  or overwritten.
+- `results/dev/metrics.json` was produced on 4 December. It was not rerun or
+  overwritten.
+  - As recorded on 5 December: `config.py` and `executor.py` had changed since,
+    so their recorded hashes no longer matched; `router.py`, `data_prep.py` and
+    `evaluate.py` still matched.
+  - Checked 7 December: none of those five files matches its recorded hash. The
+    measurements describe the earlier code, not the current code.
 - Tokens, cost and latency per graph and pipeline: **[TO MEASURE]**.
 - Hardware, peak memory in the app, training time: **[TO MEASURE]**.
 
@@ -226,7 +266,7 @@ no language model was called. 95% Wilson intervals.
 
 | Item | Status |
 |---|---|
-| train (450), tune (150), calib (150) split files | **Not done**: `data/train.jsonl`, `tune.jsonl`, `calib.jsonl` do not exist |
+| train (450), tune (150), calib (150) split files | **Partial** (7 December): the three files and `data/splits_manifest.json` are committed on `feature/graph-explorer-m1`. Test-overlap check and near-duplicate removal: **NOT RUN**. Many routing labels are provisional (`source_prior`). 5 December: the files did not exist |
 | 60-item label audit | **Needs you**: `data/audit/` is empty |
 | Test set (170, approved) | **Needs you**: you must write the questions and keys. The existing draft is AI-generated and seen by the assisting AI. |
 | Risk banks | **Needs you**: AI-drafted. The benign bank is marked approved; the positive bank (60 items) is still draft |
@@ -236,8 +276,22 @@ no language model was called. 95% Wilson intervals.
 
 ## Tests and setup
 
-- 1742 automated tests passed, 0 failed, 0 skipped (6 December 2026). Models
-  and search are faked.
+### Clone verification (7 December 2026)
+
+- 2,136 tests passed in each of two local clones of commit `b717096`, with
+  0 failed and 0 skipped.
+- One clone used Windows-style line endings and the other Linux-style line
+  endings.
+- **Both clones ran on Windows.**
+- Both used the existing virtual environment. No fresh dependency installation
+  and no test on an actual Linux machine was performed.
+- Models and search were faked.
+- Browser-level verification of the React interface is still outstanding.
+
+### Earlier result and setup
+
+- Earlier, 6 December 2026: 1742 automated tests passed, 0 failed, 0 skipped.
+  Models and search were faked.
 - Not present from the specification's list: `test_stats.py`,
   `test_grading.py`, `test_integration.py` (some of their subjects are covered
   elsewhere; not checked item by item).
@@ -289,7 +343,8 @@ The NLI model is not needed for the default demonstration.
   rules, and apart from the calculator graph they equal the presets.
   There is no sub-task decomposition and no tool except the calculator.
 - Keyword rules, not logistic-regression classifiers.
-- No similarity risk layer in the application.
+- The similarity risk layer is connected but switched off, so only the rules
+  act (7 December; on 5 December it was not in the application).
 - 13 handbook pages instead of 8; no SQuAD in the knowledge base.
 - Evidence check off by default, though the specification puts it on every
   retrieval graph. With it off, a retrieval request cannot pass it.
