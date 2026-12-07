@@ -5,6 +5,18 @@ branch `feature/graph-explorer-m1`. The changes are committed and pushed; the
 latest commit is `fa654887eb75968aeef41dc6314bc740ceeb93c4`. `main` remains at
 `84f7621`.
 
+**Update, 6 December 2026 (uncommitted):** dynamic graph composition and a
+calculator tool node were added (`router.compose_dynamic`,
+`executor.Execution.calc_tool`, `tests/test_dynamic_graph.py`). No row's
+status or the counts below were changed: the additions are described under
+Deviations.
+
+**Update, 7 December 2026 (uncommitted):** the label audit was rebuilt (row
+33 and "Label audit workflow" below). Only row 33 was edited. Other rows still
+describe 5 December; in particular row 31 is out of date, because the train,
+tune and calibration split files have since been built. The counts below were
+not changed.
+
 ## Status and evidence
 
 | Status | Meaning |
@@ -56,7 +68,7 @@ cut by an approved decision).
 | 30 | 8.2 | Hardware, memory, load and timing figures | Must | none | Two NLI diagnostics only | PARTIAL | [TO MEASURE] |
 | 31 | 7.1-7.2 | Splits train 450, tune 150, calib 150 | Must | `data_prep.build_splits`, `dedupe` | Mock | MISSING | Split files do not exist; only authored handbook and risk items |
 | 32 | 7.3 | Test set (170) written by the author | Must | `data/test/` (not inspected) | None | BLOCKED | Author must write it; the AI draft does not qualify |
-| 33 | 7.4 | 60-item label audit | Must | `data_prep.audit_sample`, `apply_audit` | Mock | BLOCKED | `data/audit/` empty |
+| 33 | 7.4 | 60-item label audit | Must | `data_prep.audit_sample`, `apply_audit`, `reviewed_view` | Mock | BLOCKED | Tool built and tested on synthetic data; not run on real splits; author labels not given; `data/audit/` empty |
 | 34 | 7.5 | Freeze, `final-eval` tag | Must | none | None | MISSING | |
 | 35 | 12.1 | Three fixed baselines | Must | `executor.run_baseline` (gated off) | Mock | MISSING | No pipeline runner, no runs |
 | 36 | 12.2 | Grading and metrics | Must | `evaluate.py` (grading sheet, records) | Mock | PARTIAL | No key-based grading or pipeline metrics; blind grading is the author's |
@@ -91,9 +103,92 @@ cut by an approved decision).
   set and the three baselines are **missing**, and the Safe graph's verifier and
   NLI are incomplete. These are shortfalls, not approved cuts.
 - Optional React interface and local API: extra, not required.
+- Specification 4.1 composes a graph from a hand-written routing table. The
+  build adds `router.compose_dynamic`, which builds and dependency-checks the
+  nodes per request, and a calculator tool graph for plain arithmetic. High
+  risk still always gives the Safe nodes. The presets remain and are used
+  with `dynamic=False` or a custom table. Fake components only.
 - 13 handbook pages instead of 8.
 - A contradiction in any window still blocks a pass, as specified, although the
   model makes false contradictions.
+- Specification 7.4 has a large model label train, tune and calibration, and
+  the author audit 60 of those labels. By the author's decision (7 December
+  2026) the labels come from the author instead. The audit therefore compares
+  the author with the labels in the split files (source-based guesses, and some
+  Claude-drafted, author-approved labels), not with a labelling model, and it
+  leaves calibration out.
+
+## Label audit workflow
+
+State on 7 December 2026: built and tested with synthetic data only. **No
+real audit has been run**, the new code has never loaded the real split
+files, and no classifier has been trained.
+
+**Commands** (`python data_prep.py ...`): `audit-sample` writes
+`data/audit/audit.csv` and `audit_map.json`; the author fills the sheet;
+`apply-audit data/audit/audit.csv` records it and prints counts. The report
+is printed, not saved to a file.
+
+- **Scope.** 60 records, 15 for each reasoning/retrieval pair, from train and
+  tune only. Calibration is never sampled or relabelled.
+- **Input checks.** All three split files must match
+  `splits_manifest.json`. A record belongs to the file that holds it. A
+  calibration ID or question found in train or tune stops the audit.
+- **Blind sheet.** It shows an opaque ID, the question and empty columns: no
+  source, split or existing label. The wording itself may still hint at the
+  source. Do not open `audit_map.json` while labelling.
+- **Answers.** `simple` or `multi`, and `yes` or `no`; `unsure` in either
+  column; `skip` in both. An empty cell means unfinished, and nothing is
+  recorded.
+- **Binding.** The map must list the number of records sampled, each record's
+  hash must match, and each entry's question must be that record's own text.
+- **Overwrite protection.** A sheet is replaced only if it is missing, blank,
+  or the exact header with nothing in any cell below it. Any other content,
+  wherever it is, is left untouched. Save it as "CSV UTF-8" with commas.
+- **One session per folder.** An existing `audit_map.json` is never replaced,
+  whatever the seed or size. To start again, move `audit.csv` and
+  `audit_map.json` together to another folder; `apply-audit` on the moved
+  sheet still uses its own map. Do not delete the map of a sheet you have
+  filled: it is the only link to the records.
+- **Ledger.** `data/audit/audit_ledger.jsonl` is append-only. Each entry
+  holds the record ID, split, record hash and split-file hash. The same
+  session cannot be added twice. Splits, manifest and review sheets are
+  never written.
+- **Corrections.** `data_prep.correct_audit_decision` (no command yet) adds a
+  new entry with a required note. The first decision stays, and agreement is
+  always measured from it. A later session on the same record is stored but
+  changes nothing.
+- **Reviewed view.** `data_prep.reviewed_view` gives train and tune copies
+  carrying only the author's labels. Skipped, unreviewed and unsure labels
+  are empty. No training code uses it yet.
+
+**Limits**
+
+- The real audit has not been done: no human review, no real sheet or ledger,
+  and the code has never loaded the real split files.
+- Excel itself has not been tried; tests only imitate its files.
+- Two records with identical wording could be swapped unnoticed. Wording
+  shared with calibration is refused; duplicates within train and tune are
+  not checked.
+- The sample-size check only compares two values written together into the
+  map. It is self-consistency, not independent proof that the sample is the
+  one drawn.
+- The sheet carries no session ID. A sheet is accepted by another map only if
+  every audit ID and question matches it.
+- Only code that uses the reviewed view is protected. The split files still
+  hold the old labels.
+- Corrections have no command.
+- The hash chain notices edited, removed or reordered earlier entries. It
+  does not notice entries cut from the end, a deleted ledger, or a chain
+  recalculated by hand. Keep the "ledger head" from each report.
+- `audit_map.json` is not itself sealed: someone editing the sample size and
+  the entries together would not be noticed.
+- The manifest is not a trust anchor. Hashes show which data was judged, not
+  that the data was right.
+- Any change to a split file makes the existing ledger unusable.
+- One author's labels are not objective ground truth.
+- The code and its tests were written by the same AI assistant. There has
+  been no independent review.
 
 ## Not checked
 
