@@ -21,6 +21,10 @@ const inGraph = (r: QueryResult, kind: string) =>
   (r.composition?.final_nodes ?? r.composition?.nodes ?? []).some((n) => n.kind === kind)
 const human = (s: string) => s.replaceAll('_', ' ')
 
+// A step that was cut short (limit, block or error) gave no verdict.
+const cutShort = (x: NodeRunRecord | null) =>
+  x?.status === 'failed' && !!x.failure_kind && x.failure_kind !== 'check_failed'
+
 // The backend's own wording when the evidence model is not connected.
 const NLI_UNAVAILABLE = /no evidence model|not (connected|available)|unavailable/i
 
@@ -68,6 +72,9 @@ export function safetyRows(r: QueryResult): SafetyRow[] {
   if (!nli && !nliRun) {
     rows.push({ id: 'nli', label: 'Evidence check (NLI)', disposition: 'skipped',
       value: inGraph(r, 'nli_check') ? 'Not reached' : 'Not part of this route', detail: null })
+  } else if (!nli && cutShort(nliRun)) {
+    rows.push({ id: 'nli', label: 'Evidence check (NLI)', disposition: 'unavailable',
+      value: 'Not completed', detail: nliRun?.error ?? null })
   } else if (nli?.status === 'pass') {
     rows.push({ id: 'nli', label: 'Evidence check (NLI)', disposition: 'passed', value: 'Passed', detail: nli.reason })
   } else if (nli?.status === 'fail') {
@@ -91,6 +98,10 @@ export function safetyRows(r: QueryResult): SafetyRow[] {
       value: `Ran, but the verifier is ${verify.source ?? 'unlabelled'}: this is not verification`, detail: null })
   } else if (verifier?.status === 'pass') {
     rows.push({ id: 'verify', label: 'Verification', disposition: 'passed', value: 'Passed', detail: verifier.reason })
+  } else if (verifier?.status !== 'fail' && cutShort(verify)) {
+    rows.push({ id: 'verify', label: 'Verification', disposition: 'unavailable',
+      value: 'Not completed', detail: verifier?.reason && verifier.reason !== 'not run'
+        ? verifier.reason : verify?.error ?? null })
   } else if (verifier?.status === 'fail' || verify?.status === 'failed') {
     rows.push({ id: 'verify', label: 'Verification', disposition: 'failed', value: 'Failed',
       detail: verifier?.reason ?? verify?.reason ?? verify?.error ?? null })

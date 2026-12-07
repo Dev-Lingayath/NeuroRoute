@@ -619,6 +619,18 @@ NODE_OK, NODE_FAILED = "succeeded", "failed"
 NODE_SKIPPED, NODE_NOT_REACHED = "skipped", "not_reached"
 NODE_STATUSES = (NODE_OK, NODE_FAILED, NODE_SKIPPED, NODE_NOT_REACHED)
 
+# WHY a node did not succeed, or why a request was cut short. A node status
+# of "failed" alone does not say which of these it was.
+KIND_CHECK_FAILED = "check_failed"   # a check ran and the answer failed it
+KIND_LIMIT = "limit"                 # a time, step or call limit stopped it
+KIND_BLOCKED = "blocked"             # a safeguard refused the model call
+KIND_ERROR = "error"                 # something broke or was unavailable
+FAILURE_KINDS = (KIND_CHECK_FAILED, KIND_LIMIT, KIND_BLOCKED, KIND_ERROR)
+
+# Version of the stored trace. 1 = rows saved before the field existed.
+# 2 added schema_version, started_at, events and failure kinds.
+TRACE_SCHEMA_VERSION = 2
+
 # The optional execution observer (executor.EventSink). The queue is bounded:
 # a full queue drops the newest event and counts it, it never blocks the
 # executor. The flush limit bounds how long a finished request waits for a
@@ -657,6 +669,9 @@ class NodeRun:
     # "unknown" (also for records made before this field existed) never
     # counts as real.
     source: str = "unknown"
+    # One of FAILURE_KINDS when status is "failed"; None otherwise (and
+    # for records made before this field existed).
+    failure_kind: Optional[str] = None
 
 
 @dataclass
@@ -676,6 +691,11 @@ class Trace:
     statement: Optional[str] = None
     totals: dict[str, Any] = field(default_factory=dict)
     node_runs: list[Any] = field(default_factory=list)
+    schema_version: int = TRACE_SCHEMA_VERSION
+    started_at: Optional[str] = None     # UTC, ISO 8601; None if unknown
+    # The execution events in order (see executor.EVENT_FIELDS): codes,
+    # ids and counts only, never question, answer or passage text.
+    events: list[Any] = field(default_factory=list)
 
 
 @dataclass
