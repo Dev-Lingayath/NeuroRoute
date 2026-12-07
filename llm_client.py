@@ -63,6 +63,11 @@ NOT_RESERVED = "NOT_RESERVED"
 class LLMError(Exception):
     """Any problem with a model call."""
 
+    # For diagnostics only; nothing is decided from these.
+    request_sent: Optional[bool] = None    # None: cannot be known
+    reply_received: bool = False           # a model reply arrived
+    stored: Optional[tuple] = None         # (category, storable reason)
+
 
 class LLMBlockedError(LLMError):
     """A safeguard refused the call. Nothing was sent to the API."""
@@ -170,6 +175,22 @@ class GeminiBackend:
                  image_path: Optional[str], max_tokens: int,
                  temperature: float,
                  thinking_budget: Optional[int]) -> BackendResult:
+        # How far this attempt got: the request starts as "not sent".
+        progress: dict = {"request_sent": False, "reply_received": False}
+        try:
+            return self._attempt(
+                progress, model_id=model_id, prompt=prompt,
+                image_path=image_path, max_tokens=max_tokens,
+                temperature=temperature, thinking_budget=thinking_budget)
+        except LLMError as exc:
+            exc.request_sent = progress["request_sent"]
+            exc.reply_received = progress["reply_received"]
+            raise
+
+    def _attempt(self, progress: dict, *, model_id: str, prompt: str,
+                 image_path: Optional[str], max_tokens: int,
+                 temperature: float,
+                 thinking_budget: Optional[int]) -> BackendResult:
         if not config.LIVE_CALLS_ENABLED:
             raise LLMBlockedError(LIVE_DISABLED,
                                   "Live API calls are switched off.")
@@ -230,24 +251,32 @@ class GeminiBackend:
                     temperature=temperature, max_output_tokens=max_tokens,
                     candidate_count=1, thinking_config=thinking)}
             try:
+                progress["request_sent"] = None     # may leave from here on
                 reply = asyncio.run(_send(client, deadline, request))
+                progress.update(request_sent=True, reply_received=True)
             except asyncio.TimeoutError:
                 raise TransientLLMError(
                     "Gemini request exceeded its time limit") from None
             except errors.APIError as exc:
+                progress["request_sent"] = True     # the provider answered
                 message = f"Gemini HTTP {int(exc.code or 0)}"
                 if exc.code in (408, 429) or (exc.code or 0) >= 500:
                     raise TransientLLMError(message) from None
                 raise LLMError(message) from None
             except _network_errors() as exc:
-                raise TransientLLMError(
-                    f"Gemini network error {type(exc).__name__}") from None
+                error = TransientLLMError(
+                    f"Gemini network error {type(exc).__name__}")
+                error.stored = (
+                    "network", f"Gemini network error {_type_name(exc)}")
+                raise error from None
             return self._result(reply, types)
         except LLMError:
             raise
         except Exception as exc:  # noqa: BLE001 - text may hold a body
-            raise LLMError(
-                f"Gemini request failed: {type(exc).__name__}") from None
+            error = LLMError(f"Gemini request failed: {type(exc).__name__}")
+            error.stored = ("backend_error",
+                            f"Gemini request failed: {_type_name(exc)}")
+            raise error from None
         finally:
             if client is not None:
                 try:
@@ -331,6 +360,74 @@ def redact(text: str) -> str:
     for pattern in _STRONG_SECRETS + (_LOOSE_SECRET,):
         text = pattern.sub("[REDACTED]", text)
     return text
+
+
+# ----------------------------------------------- failure diagnostics
+# A stored reason is NEVER free error text. It is a message this file
+# builds itself (matched in full below), a safeguard code, an exception
+# type name, or WITHHELD.
+WITHHELD = "message withheld"
+_MAX_NOTED_REQUESTS = 100   # unread diagnostics kept in memory
+_REASON_CODES = frozenset({
+    LIVE_DISABLED, MODEL_NOT_ALLOWED, CAP_UNSET, CAP_REACHED, NOT_RESERVED,
+    "budget_calls", "budget_time"})
+_NAME = r"[A-Z][A-Za-z]{0,60}"      # an exception type name: letters only
+# (whole message, category, text to store instead of the message)
+_KNOWN_MESSAGES = tuple((re.compile(p), c, t) for p, c, t in (
+    (r"Gemini HTTP ([0-9]{1,3})", "http_{}", None),
+    (r"Gemini request exceeded its time limit", "timeout", None),
+    (rf"Gemini network error {_NAME}", "network", None),
+    (r"Gemini reply not complete: [A-Z_]{1,40}", "incomplete_reply", None),
+    (r"Gemini reply had no text\.", "empty_reply", None),
+    (rf"Gemini request failed: {_NAME}", "backend_error", None),
+    (r"The backend cannot run inside an event loop\.", "client_error", None),
+    (r"GEMINI_API_KEY is not set\.", "missing_key", None),
+    (r"Image input is not supported in this build\.",
+     "unsupported_input", None),
+    (r"No price entry for model '[A-Za-z0-9.\-]{1,60}'\.", "no_price", None),
+    (r"Could not read the cache; no call was made\.", "local_database", None),
+    (r"Could not claim an API attempt slot \(.*\); no call was made\.",
+     "local_database",
+     "Could not claim an API attempt slot; no call was made."),
+))
+
+
+def describe_message(message: str,
+                     transient: bool = False) -> tuple[str, str]:
+    """(category, storable reason) for one of this file's fixed LLMError
+    messages. An unrecognised message gives WITHHELD."""
+    for pattern, category, instead in _KNOWN_MESSAGES:
+        found = pattern.fullmatch(message)
+        if found:
+            return category.format(*found.groups()), instead or message
+    return ("transient" if transient else "llm_error"), WITHHELD
+
+
+def _type_name(exc: BaseException) -> str:
+    """An exception's class name: code, not data. Anything that is not a
+    plain identifier is withheld."""
+    name = type(exc).__name__
+    plain = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,60}", name)
+    return name if plain else WITHHELD
+
+
+def _failure(exc: BaseException, from_backend: bool = False) -> dict:
+    """Category and reason for an exception. One that is not an LLMError
+    is kept by type name only."""
+    if isinstance(exc, LLMError) and exc.stored is not None:
+        category, reason = exc.stored
+    elif isinstance(exc, (LLMBlockedError, LLMBudgetError)):
+        category = "blocked" if isinstance(exc, LLMBlockedError) else "limit"
+        reason = exc.reason if exc.reason in _REASON_CODES else WITHHELD
+    elif isinstance(exc, LLMError):
+        category, reason = describe_message(
+            str(exc), isinstance(exc, TransientLLMError))
+    else:
+        category = ("backend_error" if from_backend
+                    else "local_database" if isinstance(exc, sqlite3.Error)
+                    else "local_error")
+        reason = _type_name(exc)
+    return {"category": category, "reason": reason}
 
 
 def pacific_day(epoch_s: float) -> str:
@@ -439,6 +536,7 @@ class LLMClient:
         self._backend: Backend = _make_backend()
         self._cache_path = Path(config.CACHE_DB_PATH)
         self._calls_path = Path(config.CALLS_DB_PATH)
+        self._noted: dict[str, list] = {}   # request_id -> troubled calls
         with closing(_connect(self._calls_path)) as conn:
             conn.executescript(_CALLS_SCHEMA)
         with closing(_connect(self._cache_path)) as conn:
@@ -459,6 +557,27 @@ class LLMClient:
 
         A call whose prompt or reply looks like it holds a credential is
         not cached, so repeating it costs another API call."""
+        # What went wrong, if anything, for take_diagnostics(). It is
+        # settled only here, when the whole call has returned or raised.
+        record: dict = {"model": config.MODELS[model_key], "attempts": 0,
+                        "sent": 0, "not_sent": 0, "reply_received": False,
+                        "failures": []}
+        try:
+            answer = self._call(model_key, prompt, image_path, max_tokens,
+                                request_id, prompt_version, max_attempts,
+                                time_left_s, record)
+        except Exception as exc:
+            self._note(request_id, record, exc)
+            raise
+        if record["failures"]:                  # succeeded after retries
+            self._note(request_id, record, None)
+        return answer
+
+    def _call(self, model_key: str, prompt: str, image_path: Optional[str],
+              max_tokens: int, request_id: str,
+              prompt_version: Optional[str], max_attempts: Optional[int],
+              time_left_s: Optional[float],
+              record: dict) -> tuple[str, config.Step]:
         model_id = config.MODELS[model_key]
         prompt_hash = _sha256(prompt)
         key = self.cache_key(model_key, prompt, image_path, max_tokens,
@@ -485,7 +604,7 @@ class LLMClient:
             # Safeguards 1-4 are all inside _live_call.
             result, ms = self._live_call(model_id, prompt, image_path,
                                          max_tokens, request_id,
-                                         max_attempts, deadline)
+                                         max_attempts, deadline, record)
         except LLMError as exc:
             try:
                 self._log(request_id, model_id, prompt_hash,
@@ -517,6 +636,34 @@ class LLMClient:
         self._log_success(request_id, model_id, prompt_hash, step,
                           deadline)
         return result.text, step
+
+    # --------------------------------------------------- diagnostics
+    def _note(self, request_id: str, record: dict,
+              exc: Optional[BaseException]) -> None:
+        """Keep how one troubled call ended (exc None: it succeeded). The
+        category comes from this exception alone, never from an earlier
+        attempt."""
+        if not request_id:
+            return
+        try:
+            if exc is None:
+                record.update(outcome="succeeded", category=None, reason=None)
+            else:
+                outcome = ("blocked" if isinstance(exc, LLMBlockedError)
+                           else "limit" if isinstance(exc, LLMBudgetError)
+                           else "failed")
+                record.update(outcome=outcome, **_failure(exc))
+            self._noted.setdefault(request_id, []).append(record)
+            while len(self._noted) > _MAX_NOTED_REQUESTS:
+                self._noted.pop(next(iter(self._noted)), None)
+        except Exception:  # noqa: BLE001 - never replace the real outcome
+            pass
+
+    def take_diagnostics(self, request_id: str) -> list[dict]:
+        """The calls of this request that failed, were refused or needed a
+        retry, oldest first. Reading removes them. Calls that worked at
+        the first attempt, and cache replays, are not listed."""
+        return self._noted.pop(request_id, [])
 
     # ----------------------------------------------------- safeguards
     def _require_live_allowed(self, model_id: str) -> None:
@@ -597,8 +744,29 @@ class LLMClient:
     def _live_call(self, model_id: str, prompt: str,
                    image_path: Optional[str], max_tokens: int,
                    request_id: str, max_attempts: Optional[int] = None,
-                   deadline: Optional[float] = None
+                   deadline: Optional[float] = None,
+                   record: Optional[dict] = None
                    ) -> tuple[BackendResult, float]:
+        if record is None:
+            record = {"attempts": 0, "sent": 0, "not_sent": 0,
+                      "failures": []}
+
+        def failed(exc: BaseException) -> dict:
+            sent = getattr(exc, "request_sent", None)
+            if sent is not None:
+                record["sent" if sent else "not_sent"] += 1
+            if getattr(exc, "reply_received", False):
+                record["reply_received"] = True
+            noted = _failure(exc, from_backend=True)
+            record["failures"].append(
+                {"attempt": record["attempts"], **noted, "retried": False})
+            return noted
+
+        def carrying(error: LLMError, noted: dict) -> LLMError:
+            """The error to raise, keeping what its cause was."""
+            error.stored = (noted["category"], noted["reason"])
+            return error
+
         def wait_for(seconds: float) -> None:
             if deadline is not None and _now() + seconds >= deadline:
                 raise LLMBudgetError("budget_time")
@@ -623,6 +791,9 @@ class LLMClient:
             token = _attempt_seconds.set(
                 None if deadline is None else deadline - _now())
             ticket = _reserved_model.set(model_id)   # counted above
+            record["attempts"] += 1
+            if record["failures"]:        # the retry really is being made
+                record["failures"][-1]["retried"] = True
             try:
                 result = self._backend.generate(
                     model_id=model_id, prompt=prompt,
@@ -630,28 +801,36 @@ class LLMClient:
                     temperature=config.TEMPERATURE,
                     thinking_budget=config.THINKING_BUDGET)
             except TransientLLMError as exc:
+                last = failed(exc)
                 _check_time(deadline)
                 delays = tuple(config.RETRY_DELAYS_S)
                 if attempt >= len(delays):
-                    raise LLMError(
-                        f"API failed after {attempt} retries: "
-                        f"{redact(str(exc))}") from None
+                    prefix = f"API failed after {attempt} retries: "
+                    raise carrying(
+                        LLMError(prefix + redact(str(exc))),
+                        {"category": last["category"],
+                         "reason": prefix + last["reason"]}) from None
                 attempt += 1
                 if max_attempts is not None and attempt >= max_attempts:
                     raise LLMBudgetError("budget_calls") from None
                 wait_for(delays[attempt - 1])        # retry back-off
                 continue
-            except (LLMBlockedError, LLMBudgetError):
+            except (LLMBlockedError, LLMBudgetError) as exc:
+                failed(exc)
                 raise                            # keep the reason code
             except LLMError as exc:
-                raise LLMError(redact(str(exc))) from None
+                noted = failed(exc)
+                raise carrying(LLMError(redact(str(exc))), noted) from None
             except Exception as exc:  # noqa: BLE001
-                raise LLMError(
+                noted = failed(exc)
+                raise carrying(LLMError(
                     f"Backend error {type(exc).__name__}: "
-                    f"{redact(str(exc))}") from None
+                    f"{redact(str(exc))}"), noted) from None
             finally:                     # success, error or retry
                 _reserved_model.reset(ticket)
                 _attempt_seconds.reset(token)
+            record["sent"] += 1
+            record["reply_received"] = True
             _check_time(deadline)       # a late reply is thrown away
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             return result, elapsed_ms

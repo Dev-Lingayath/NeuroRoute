@@ -141,7 +141,7 @@ def test_a_trace_has_a_start_time_and_schema_version(setup):
     saved = stored(trace.request_id)
     assert before <= datetime.fromisoformat(saved.started_at) <= after
     assert saved.started_at == trace.started_at
-    assert saved.schema_version == config.TRACE_SCHEMA_VERSION == 2
+    assert saved.schema_version == config.TRACE_SCHEMA_VERSION == 3
 
 
 def old_row(trace):
@@ -172,7 +172,7 @@ def test_an_old_row_in_an_existing_database_stays_readable(setup):
     detail = app.trace_detail({"key": "stored-old-row", "source": "stored",
                                "at": 0.0, "trace": old}, [])
     assert detail["status"] == first.status
-    assert stored(second.request_id).schema_version == 2
+    assert stored(second.request_id).schema_version == 3
 
 
 # ------------------------------------------------------ outcome kinds

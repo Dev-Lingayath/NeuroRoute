@@ -79,6 +79,43 @@ The complexity estimator (`router.estimate_complexity`, Phase 4 workstream B) re
 - The Streamlit interface has seven pages (Overview, Playground, Live Graph Explorer, Execution Traces, Models & Components, Evaluation, Configuration & Budgets). They show only what the backend recorded or what files contain, and mark everything else NOT MEASURED. It is offline by default, with an opt-in live mode. It has no measured baseline comparison, accuracy or calibration figures, because none exist.
 - Trace saving depends on the mode. The default offline demonstration does **not** save traces. The opt-in live mode saves a redacted trace of each request to a SQLite database under `logs/`. The Execution Traces page reads saved traces read-only, and shows traces saved before per-node records existed as a plan only.
 
+### Trace diagnostics
+
+Each saved trace (schema version 3) has a `diagnostics` field for investigating a request later. It never changes what the request does.
+
+| Key | Contents |
+| --- | --- |
+| `code` | Read when the application process first loads the code: `commit` (Git hash), `modified` (`true`: a tracked file differed, or there was an untracked module or prompt; `false`: checked and clean; `null`: unknown), `unavailable` (why there is no commit: `git_not_found`, `not_a_repository` or `git_failed`) and `changed_since_start` (a module or prompt has changed since; it stays `true` until the process is restarted) |
+| `knowledge_base` | `status` (`identified`, `unversioned` or `unavailable`), `content_sha256` of the indexed passages, `embedding_revision`, and `searched` (whether this request retrieved from it) |
+| `model_calls` | Only calls that failed, were refused or needed a retry: the model, `attempts`, `sent`, `not_sent`, `reply_received` (see below), final `outcome`, `category` and `reason`, and each failed attempt with whether it was retried |
+
+The counters of a `model_calls` entry:
+
+| Field | Meaning |
+| --- | --- |
+| `attempts` | Times the call was handed to the model backend |
+| `sent` | Attempts where the provider is known to have answered, with a reply or an HTTP error |
+| `not_sent` | Attempts known to have stopped before any request left, for example with no API key |
+| `reply_received` | A model reply arrived, even if it was empty, cut off, too late or not usable |
+
+`attempts - sent - not_sent` is the number that cannot be known: a time limit, a network error or an unexpected exception.
+
+The events, node records and failure kinds are in the same JSON. To print the latest trace's diagnostics:
+
+```
+python -c "import json,sqlite3; row=sqlite3.connect('logs/neuroroute.db').execute('SELECT trace_json FROM traces ORDER BY id DESC LIMIT 1').fetchone(); print(json.dumps(json.loads(row[0]).get('diagnostics'), indent=2))"
+```
+
+Limitations:
+
+- No screen or API endpoint shows these fields yet.
+- A missing key means unknown. Older traces have no `diagnostics`.
+- Git is read once per process (for Streamlit, when the first page opens). Streamlit re-imports edited modules, but cached objects keep running the older code, so the trace keeps the first commit and does not claim `false` (clean) after a change. A later commit is not noticed. **Restart the app to record the new code.**
+- Changes are noticed by the size and time of the top-level modules and prompts. Edits to other files, an untracked package folder, and an edit made while the app is still loading are not noticed.
+- The knowledge-base hash covers passage IDs and text as checked when the retriever loaded, not the stored vectors or later changes on disk.
+- A `reason` is never free error text: it is one of the client's own messages, a safeguard code, an exception type name or `message withheld`. The separate `calls` table keeps its earlier redacted error text, which is best effort.
+- Offline demonstration traces are not saved, and a process that is killed saves nothing.
+
 ### Scripted or simulated in the demonstration
 
 - In the default offline mode, all model replies are scripted in advance.
@@ -622,6 +659,7 @@ In particular:
 - On 7 December 2026, at the author's instruction, Claude Code updated this file and `docs/SUBMISSION_READINESS.md` to state that the review sheets are private, and ran the test suite on a copy of the files to be committed.
 - On 7 December 2026, Claude Code fixed a trace fault in `executor.py`: checks that had already run were lost when a later step stopped the request. Failure records now carry the attempt number. It also wrote `tests/test_trace_checks.py`. No routing, status or check rule was changed.
 - On 7 December 2026, Claude Code made stored traces more complete: execution events, a start time, a schema version, the kind of each failure (check, limit, block or error) and an interrupted verifier re-ask shown as attempted but not completed. Changes to `config.py`, `executor.py`, `app.py`, `frontend/src/lib/api.ts` and `frontend/src/lib/lifecycle.ts`, and the new `tests/test_trace_persistence.py`. No routing, status or check rule was changed.
+- On 7 December 2026, Claude Code added trace diagnostics (failed and retried model calls, code version, knowledge-base identity) and the "Trace diagnostics" section of this file. Changes to `config.py`, `llm_client.py`, `executor.py`, `app.py` and `tests/test_trace_persistence.py` (schema version number), and the new `tests/test_trace_diagnostics.py`. No retry count or timing, routing, status or check rule was changed.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
 

@@ -1210,6 +1210,8 @@ def trace_from_dict(data: dict) -> config.Trace:
     trace.started_at = stamp if isinstance(stamp, str) else None
     trace.events = [dict(e) for e in data.get("events") or []
                     if isinstance(e, dict)]
+    found = data.get("diagnostics")
+    trace.diagnostics = found if isinstance(found, dict) else {}
     return trace
 
 
