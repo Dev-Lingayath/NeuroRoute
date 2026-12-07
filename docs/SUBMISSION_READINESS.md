@@ -46,6 +46,13 @@ As of commit `0c5aaec` (5 December 2026).
   repository on `main`, the default branch, does not see the current work.**
 - `data/review/` and `docs/d3_review/` are deliberately not committed;
   `data/draft_test/` is ignored by Git. GitHub holds no backup of them.
+- Dynamic graph composition (6 December: `router.py`, `executor.py`,
+  `config.py`, `app.py`, `tests/test_dynamic_graph.py`) is **not
+  committed** at the time of writing, nor are the per-node execution
+  records and the composed graph in the API (`tests/test_node_runs.py`),
+  the canonical node order (`tests/test_node_order.py`) and the seven-page
+  dashboard (`tests/test_dashboard.py`), and the graph-driven executor
+  (`tests/test_graph_execution.py`).
 - No release tag. No `final-eval` tag.
 
 ## Mandatory requirements
@@ -60,7 +67,7 @@ The specification's "never cut" list, then other must-haves.
 | Risk gate | **Not validated** | Rules only; missed 15 of 30 development high-risk items. |
 | Safe graph with its verifier | **Partial** | Graph runs. No real verifier review has ever run. |
 | NLI check | **Not validated** | Opt-in with `--nli`, off by default; known false contradictions. |
-| Calculator check | **Tested** | |
+| Calculator check | **Tested** | Also a tool node for plain arithmetic; see below. |
 | Reliability lookup | **Partial** | Code and tests only. No calibration records. |
 | Logging | **Tested** | SQLite calls and traces; offline demo saves none. |
 | Honest measurement | **Partial** | Development measurements and an NLI diagnostic only. |
@@ -72,7 +79,8 @@ The specification's "never cut" list, then other must-haves.
 ## Architecture and graph paths
 
     input check -> keyword rules (reasoning, retrieval) + rule risk gate
-      -> one of five graphs -> executor -> checks -> escalate or stop
+      -> composed graph (five presets, or a calculator-only graph)
+      -> executor -> checks -> escalate or stop
 
 | Module | Role |
 |---|---|
@@ -94,6 +102,7 @@ specification.
 | reason | Logic | Tested; seen in the offline demo (large model is scripted) |
 | grounded_reason | Nexus | Tested only |
 | safe | Sentinel | Tested; seen in the offline demo; no real verifier |
+| tool | Tool | Tested with fakes only; plain arithmetic requests; no model call; not seen in a browser |
 | vision | none | **Not done** (stretch goal). Images are refused. |
 
 Balanced profile only; Economy and Thorough were cut by approved decision.
@@ -227,7 +236,7 @@ no language model was called. 95% Wilson intervals.
 
 ## Tests and setup
 
-- 1101 automated tests passed, 0 failed, 0 skipped (5 December 2026). Models
+- 1742 automated tests passed, 0 failed, 0 skipped (6 December 2026). Models
   and search are faked.
 - Not present from the specification's list: `test_stats.py`,
   `test_grading.py`, `test_integration.py` (some of their subjects are covered
@@ -275,7 +284,10 @@ The NLI model is not needed for the default demonstration.
 
 ## Specification deviations and known limitations
 
-- Five graphs, not six; no vision route; audio declined.
+- Five preset graphs plus a calculator-only graph, not six; no vision
+  route; audio declined. Graphs are composed from nodes, but by keyword
+  rules, and apart from the calculator graph they equal the presets.
+  There is no sub-task decomposition and no tool except the calculator.
 - Keyword rules, not logistic-regression classifiers.
 - No similarity risk layer in the application.
 - 13 handbook pages instead of 8; no SQuAD in the knowledge base.
@@ -306,5 +318,10 @@ The NLI model is not needed for the default demonstration.
 - [ ] **Needs you:** the specification PDF is already public (tracked on both
   branches). Decide whether that is acceptable.
 - [ ] Keep `data/review/` and `docs/d3_review/` private and out of any commit, and keep a separate private backup of them: the repository is public and GitHub holds no backup of these folders. Also keep `data/draft_test/` and `data/test/` out of any commit.
+  The dataset splits may be published under their licences (README, "Dataset
+  attribution"). The review sheets stay private. `APPROVED_DECISIONS_SHA256`
+  stays in `config.py` as a published commitment: it was calculated from the
+  private sheets, so a clone cannot recompute it or check the decisions behind
+  it. That is intended, not a missing file.
 - [ ] Check that no `.env`, key, database or model file is staged.
 - [ ] Submit early and save the confirmation.

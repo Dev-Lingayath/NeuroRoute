@@ -3,6 +3,11 @@
 3 December 2026. Written by Claude for the author's review. All demonstrations
 use synthetic data and fake components.
 
+**Later change (7 December 2026):** this is a record of 3 December and has not
+been rewritten. The blind label audit tested here was replaced: it now covers
+train and tune only and writes to a separate ledger. See "Label audit
+workflow" in `docs/SPECIFICATION_COMPLIANCE_MATRIX.md`.
+
 ## 0. Findings that need attention first
 
 1. **The approval gate can be bypassed.** The gate works when the split is

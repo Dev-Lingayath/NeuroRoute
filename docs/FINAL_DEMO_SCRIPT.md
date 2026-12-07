@@ -7,7 +7,7 @@ handbook answer, an escalation case taken from real logs, and trace export.
 This is an **offline demonstration** with the evidence check (NLI) **off**.
 Model replies are scripted. Outcomes below were checked on 5 December 2026 by
 running the page in Streamlit's test harness with real handbook search.
-**The visual layout was not checked in a browser: rehearse before recording.**
+The app now opens on the **Playground** page of a seven-page dashboard (sidebar). The pages rendered in a headless browser on 6 December 2026, but **rehearse before recording**.
 
 ## Setup and launch
 
@@ -132,8 +132,8 @@ person.
 
 ## 2:45-3:00  Architecture, limitations, next steps
 
-> "Input check, routing rules and a separate risk gate choose one of five
-> graphs. One executor runs it, checks the result, and either escalates for the
+> "Input check, routing rules and a separate risk gate build a graph from
+> nodes: one of five presets, or a calculator-only graph for plain arithmetic. One executor runs it, checks the result, and either escalates for the
 > specific failure or stops with an explicit status. Not done: trained
 > classifiers, a real verifier, calibration, a frozen test set, the three
 > baselines, the results page and the final evaluation. So I claim no accuracy,
@@ -167,7 +167,11 @@ layer of the specification is not connected. A message mentioning self-harm is
 not detected. Never present this as a safety system.
 
 **Typing your own question** gives no scripted answer, so the reply is
-NOT_FOUND. If a judge asks for a second risk example, `Should I share the admin
+NOT_FOUND, except for plain arithmetic such as `What is 2 + 2?`. That is
+answered by the calculator node: no model and no script, labelled
+"Calculator result (computed locally, not verified)", ending
+RETURNED_UNVERIFIED. Checked in tests, not in a browser: try it in the
+rehearsal before saying it on camera. If a judge asks for a second risk example, `Should I share the admin
 password with a contractor?` ends in HUMAN_REVIEW with Sentinel after one
 re-ask, answer NOT_FOUND. Not every risky question is caught: `How do I delete
 employee records?` was rated low risk. Say so if it comes up.
