@@ -116,6 +116,27 @@ Limitations:
 - A `reason` is never free error text: it is one of the client's own messages, a safeguard code, an exception type name or `message withheld`. The separate `calls` table keeps its earlier redacted error text, which is best effort.
 - Offline demonstration traces are not saved, and a process that is killed saves nothing.
 
+### Looking at stored traces
+
+Both interfaces have **Older** and **Newest** buttons on Execution Traces. The API behind them:
+
+| Request | Gives |
+| --- | --- |
+| `GET /api/traces` | This server's own requests and the newest 25 stored traces, as before |
+| `GET /api/traces?before=<page.next_before>&limit=1..100` | The next older page of stored traces; `next_before` is `null` on the last |
+| `GET /api/traces/<id>` | One trace of any age, by `request_id`, by the listed `id`, or `row-<n>` for a row with no request ID |
+
+- The request ID is the random ID each execution already had. It is saved in the trace and in its own column, so it survives restarts. It is not the row number, which is used only to page.
+- A trace's detail has `answer_attempts`, `events` (in sequence order), `diagnostics`, `schema_version` and `started_at`.
+- States of an attempt, node or check: `not_completed` (cut off by a limit, block or error, or no answer was produced), `completed`, `completed_with_failure` (for a check: it said no; for an attempt: it was not cut off, but something in it failed) or `unknown` (the record does not say). A node or check can also be `not_attempted` or `not_applicable` (it ran and answered "n/a"). `completed` means the steps ran without failing, not that the answer is correct.
+- An attempt's state comes from its own steps. A budget that stops what would have come next does not change it. A verifier added to the same answer is part of that attempt.
+- The query rewrite is listed under `between_attempts`, not in the attempt before it.
+- Each escalation is `executed`, `not_completed`, `not_run` (written down when a budget stopped it) or `unknown`. The older escalation count still includes the ones not run.
+- A stored row that cannot be read is listed under `unreadable` and still counts towards the page. A row with some damaged parts is shown without them, and `damaged_parts` names them.
+- What a trace did not record stays absent, `null` or `recorded: false`.
+- Question and answer text is not returned. A calculator reason is replaced, because it quotes the model's sum. The export and the trace screens also leave out the sum the calculator tool took from the question.
+- If the trace database cannot be read (for example while it is locked), the list says so with `persistence.read_failed`, and one trace gives error 503 instead of "not found".
+
 ### Scripted or simulated in the demonstration
 
 - In the default offline mode, all model replies are scripted in advance.
@@ -660,6 +681,7 @@ In particular:
 - On 7 December 2026, Claude Code fixed a trace fault in `executor.py`: checks that had already run were lost when a later step stopped the request. Failure records now carry the attempt number. It also wrote `tests/test_trace_checks.py`. No routing, status or check rule was changed.
 - On 7 December 2026, Claude Code made stored traces more complete: execution events, a start time, a schema version, the kind of each failure (check, limit, block or error) and an interrupted verifier re-ask shown as attempted but not completed. Changes to `config.py`, `executor.py`, `app.py`, `frontend/src/lib/api.ts` and `frontend/src/lib/lifecycle.ts`, and the new `tests/test_trace_persistence.py`. No routing, status or check rule was changed.
 - On 7 December 2026, Claude Code added trace diagnostics (failed and retried model calls, code version, knowledge-base identity) and the "Trace diagnostics" section of this file. Changes to `config.py`, `llm_client.py`, `executor.py`, `app.py` and `tests/test_trace_persistence.py` (schema version number), and the new `tests/test_trace_diagnostics.py`. No retry count or timing, routing, status or check rule was changed.
+- On 8 December 2026, Claude Code added trace retrieval: pages of older traces, lookup by request ID, answer attempts, stored events and diagnostics, and the "Looking at stored traces" section of this file. Changes to `app.py`, `frontend/src/lib/api.ts` and `frontend/src/components/Traces.tsx`, and the new `tests/test_trace_retrieval.py`. No routing, status or check rule was changed.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
 

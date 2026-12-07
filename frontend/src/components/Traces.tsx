@@ -15,6 +15,7 @@ function Detail({ id }: { id: string }) {
   const { data, error, loading, reload } = useLoad(() => getTrace(id), [id])
   if (error) return <LoadError title="This trace could not be loaded" message={error} onRetry={reload} />
   if (loading || !data) return <Loading what="the trace" />
+  if (data.unreadable) return <Panel title="Unreadable record"><p className="text-sm text-warning">{data.message}</p></Panel>
   return <DetailBody detail={data} />
 }
 
@@ -23,6 +24,11 @@ function DetailBody({ detail }: { detail: TraceDetail }) {
   const origin = traceOrigin(detail)
   return (
     <div className="space-y-4" data-testid="trace-detail">
+      {!!detail.damaged_parts?.length && (
+        <p className="rounded-md border border-warning/40 p-2 text-xs text-warning">
+          Damaged parts of this stored record were left out: {detail.damaged_parts.join(', ')}.
+        </p>
+      )}
       <Panel title="Request">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <Badge variant="outline">{detail.status.replaceAll('_', ' ')}</Badge>
@@ -72,10 +78,49 @@ function DetailBody({ detail }: { detail: TraceDetail }) {
           : <p className="text-xs text-muted-foreground">Unavailable: this trace has no per-node records, so no lifecycle can be shown.</p>}
       </Panel>
 
+      <Panel title="Answer attempts">
+        {detail.answer_attempts?.recorded ? (
+          <DataTable caption="What each answer attempt did"
+            rows={detail.answer_attempts.attempts.map((a) => ({
+              attempt: a.attempt, state: a.state.replaceAll('_', ' '), graph: a.graph ?? NOT_RECORDED,
+              path: a.path.join(' > '),
+              'ended by': a.ended_by ?? '—',
+              'failed checks': a.failures.map((x) => `${x.check}: ${x.code}`).join(', ') || '—',
+            }))} />
+        ) : <p className="text-xs text-muted-foreground">Attempts: {NOT_RECORDED}.</p>}
+        {!!detail.answer_attempts?.between_attempts.length && (
+          <DataTable caption="Steps taken between answer attempts"
+            rows={detail.answer_attempts.between_attempts.map((b) => ({
+              'after attempt': b.after_attempt, step: b.kind, state: b.state.replaceAll('_', ' '),
+            }))} />
+        )}
+      </Panel>
+
+      <Panel title="Stored events">
+        {detail.events?.recorded ? (
+          <details>
+            <summary className="cursor-pointer text-sm">{detail.events.items.length} events</summary>
+            <DataTable caption="Execution events in order"
+              rows={detail.events.items.map((e) => ({
+                seq: e.seq ?? null, ms: e.t_ms ?? null, type: e.type ?? null, node: e.kind ?? '—',
+              }))} />
+          </details>
+        ) : <p className="text-xs text-muted-foreground">Events: {NOT_RECORDED}.</p>}
+      </Panel>
+
+      <Panel title="Diagnostics">
+        {detail.diagnostics
+          ? <pre className="overflow-x-auto text-xs">{JSON.stringify(detail.diagnostics, null, 2)}</pre>
+          : <p className="text-xs text-muted-foreground">Diagnostics: {NOT_RECORDED}.</p>}
+      </Panel>
+
       <Panel title="Escalations">
         {detail.escalation_list.length ? (
           <DataTable caption="Recorded escalations"
-            rows={detail.escalation_list.map((e) => ({ '#': e.n, reason: e.reason, action: e.action }))} />
+            rows={detail.escalation_list.map((e, i) => ({
+              '#': e.n, reason: e.reason, action: e.action,
+              state: detail.answer_attempts?.escalations[i]?.state.replaceAll('_', ' ') ?? NOT_RECORDED,
+            }))} />
         ) : <p className="text-xs text-muted-foreground">No escalation was recorded.</p>}
       </Panel>
 
@@ -157,11 +202,12 @@ function Row({ item, selected, onPick }: { item: TraceItem; selected: boolean; o
 }
 
 export function Traces() {
-  const list = useLoad(getTraces)
+  const [before, setBefore] = useState<number | null>(null)
+  const list = useLoad(() => getTraces(before), [before])
   const [picked, setPicked] = useState<string | null>(null)
   if (list.error) return <LoadError title="Traces could not be loaded" message={list.error} onRetry={list.reload} />
   if (list.loading || !list.data) return <Loading what="traces" />
-  const { persistence, stats, records } = list.data
+  const { persistence, stats, records, page, unreadable = [] } = list.data
   const chosen = records.find((r) => r.id === picked) ?? records[0]
   return (
     <div className="space-y-4">
@@ -185,13 +231,35 @@ export function Traces() {
             <Chip tone="border-warning/60 text-warning">{stats.without_node_runs} without node records</Chip>
           )}
         </div>
+        {(before !== null || page?.next_before) && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Button size="sm" variant="outline" disabled={before === null} onClick={() => setBefore(null)}>Newest</Button>
+            <Button size="sm" variant="outline" disabled={!page?.next_before}
+              onClick={() => setBefore(page?.next_before ?? null)}>Older</Button>
+            <span className="text-muted-foreground">
+              {before === null ? 'Showing the newest traces.' : 'Showing older stored traces.'}
+            </span>
+          </div>
+        )}
       </Panel>
+
+      {unreadable.length > 0 && (
+        <Panel title="Unreadable records">
+          <p className="text-sm text-warning">
+            {unreadable.length} stored record(s) on this page are damaged and cannot be read:{' '}
+            {unreadable.map((u) => u.id).join(', ')}.
+          </p>
+        </Panel>
+      )}
 
       {records.length === 0 ? (
         <Panel>
           <p className="text-sm text-muted-foreground">
-            No trace is available. Nothing has run through this API server since it started, and the trace
-            database holds no rows. Ask a question in Conversation, then refresh.
+            {persistence.read_failed
+              ? 'The trace database could not be read. Press Refresh to try again.'
+              : before === null && unreadable.length === 0
+              ? 'No trace is available. Nothing has run through this API server since it started, and the trace database holds no rows. Ask a question in Conversation, then refresh.'
+              : 'No readable trace on this page.'}
           </p>
         </Panel>
       ) : (
