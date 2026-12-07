@@ -2761,6 +2761,151 @@ def _count_attempts(trace: config.Trace, llm: Any) -> None:
     trace.totals.update(attempts=len(mine), retries=retries)
 
 
+def read_code_version(root: Any) -> dict:
+    """{commit, modified, unavailable} for the code in `root`, from Git.
+    `modified` is True if a tracked file differs from the commit or there
+    is an untracked module or prompt; False only if all of that could be
+    checked and found nothing; otherwise None (unknown)."""
+    # No GIT_* variable may redirect or reinterpret these commands. This
+    # is a copy: the process's own environment is not changed.
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith("GIT_")}
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+             "-C", str(root), *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5, check=True,
+            env=env).stdout.strip()
+
+    def none(why: str) -> dict:
+        return {"commit": None, "modified": None, "unavailable": why}
+
+    try:
+        # A copy of the code inside some OTHER repository has no commit.
+        if Path(git("rev-parse", "--show-toplevel")).resolve() != \
+                Path(root).resolve():
+            return none("not_a_repository")
+        commit = git("rev-parse", "--verify", "HEAD")
+    except FileNotFoundError:
+        return none("git_not_found")
+    except subprocess.CalledProcessError:
+        return none("not_a_repository")
+    except (OSError, subprocess.SubprocessError):
+        return none("git_failed")
+    if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+        return none("git_failed")
+    def check(*args: str, found: Callable = bool) -> Optional[bool]:
+        try:
+            return bool(found(git(*args)))
+        except (OSError, subprocess.SubprocessError):
+            return None                                  # unknown
+
+    # Each check stands alone, so one that fails cannot hide a change
+    # that another has found.
+    tracked = check("status", "--porcelain", "--untracked-files=no")
+    untracked = check("ls-files", "--others", "--", ":(glob)*.py",
+                      ":(glob)prompts/**")
+    # Files marked "assume unchanged" or "skip worktree" are hidden from
+    # status (tags in lower case, or S).
+    hidden = check("ls-files", "-v", found=lambda out: any(
+        line[:1].islower() or line.startswith("S")
+        for line in out.splitlines()))
+    if tracked or untracked:
+        modified = True
+    elif None in (tracked, untracked, hidden) or hidden:
+        modified = None
+    else:
+        modified = False
+    return {"commit": commit, "modified": modified, "unavailable": None}
+
+
+def _source_stamp(root: Any) -> Optional[tuple]:
+    """Names, sizes and times of the modules and prompts. None if they
+    cannot be read."""
+    try:
+        found = [*Path(root).glob("*.py"), *Path(root).glob("prompts/**/*")]
+        return tuple(sorted(
+            (str(p), p.stat().st_size, p.stat().st_mtime_ns)
+            for p in found if p.is_file()))
+    except OSError:
+        return None
+
+
+def snapshot_code(root: Any) -> dict:
+    """The code version as it is now, plus what is needed to notice later
+    edits."""
+    stamp = _source_stamp(root)                    # before asking Git
+    return {"root": str(root), "stamp": stamp, **read_code_version(root)}
+
+
+# Where the first snapshot of this PROCESS is kept. Streamlit drops and
+# re-imports the project's modules after an edit, while cached objects keep
+# running the old code. The built-in sys module is never re-imported.
+_STARTUP_STORE = "_neuroroute_startup_code"
+
+
+def startup_snapshot(root: Any) -> dict:
+    """The snapshot taken the first time this process loaded the code in
+    `root`. Loading this module again returns the same one."""
+    store = sys.__dict__.setdefault(_STARTUP_STORE, {})
+    key = str(Path(root).resolve())
+    if key not in store:
+        store[key] = snapshot_code(root)
+    return store[key]
+
+
+_STARTUP_CODE = startup_snapshot(config.CODE_ROOT)
+
+
+def _code_diagnostics() -> dict:
+    """The process's startup snapshot. Git is not asked again. Once a
+    module or prompt has been seen to change, "clean" is never claimed
+    again: some of the running code may be older than the files."""
+    start = _STARTUP_CODE
+    if (start["stamp"] is None
+            or _source_stamp(start["root"]) != start["stamp"]):
+        start["changed"] = True
+    changed = start.get("changed", False)
+    modified = start["modified"]
+    if changed and modified is False:
+        modified = None
+    return {"commit": start["commit"], "modified": modified,
+            "unavailable": start["unavailable"],
+            "changed_since_start": changed}
+
+
+def _kb_diagnostics(trace: config.Trace, retriever: Any) -> dict:
+    """Which knowledge base this request had. The hash is the one the
+    retriever checked against its index when it loaded."""
+    declared = getattr(retriever, "provenance", None)
+    declared = declared if isinstance(declared, dict) else {}
+    digest = declared.get("content_sha256")
+    digest = digest if isinstance(digest, str) and digest else None
+    if retriever is None or declared.get("name") == "UnavailableRetriever":
+        status = "unavailable"
+    else:
+        status = "identified" if digest else "unversioned"
+    return {"status": status, "content_sha256": digest,
+            "embedding_revision": declared.get("revision"),
+            "searched": any(r.kind == "retrieve" and r.status == config.NODE_OK
+                            for r in trace.node_runs)}
+
+
+def _add_diagnostics(trace: config.Trace, components: Components) -> None:
+    """Facts for later investigation. Nothing here affects a decision, and
+    a part that cannot be read is left out."""
+    with contextlib.suppress(Exception):
+        trace.diagnostics["code"] = _code_diagnostics()
+    with contextlib.suppress(Exception):
+        trace.diagnostics["knowledge_base"] = _kb_diagnostics(
+            trace, components.retriever)
+    take = getattr(components.llm, "take_diagnostics", None)
+    if take is not None:
+        with contextlib.suppress(Exception):
+            trace.diagnostics["model_calls"] = take(trace.request_id)
+
+
 def _complete_node_runs(trace: config.Trace, outcome: Outcome,
                         execution: Optional[Execution] = None) -> None:
     """Add a not_reached record for every node the graph (or the path
@@ -2836,6 +2981,7 @@ def _finish(trace: config.Trace, outcome: Outcome,
         "stop_kind", config.KIND_ERROR
         if str(outcome.reason).startswith("routing_error:") else None)
     _count_attempts(trace, components.llm)       # before the one save
+    _add_diagnostics(trace, components)
     # The closing event is logged before the save, so the stored trace
     # has it, and delivered after, so a watcher hears of a finished save.
     sink = events if events is not None else EventSink()

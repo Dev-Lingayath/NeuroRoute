@@ -629,7 +629,8 @@ FAILURE_KINDS = (KIND_CHECK_FAILED, KIND_LIMIT, KIND_BLOCKED, KIND_ERROR)
 
 # Version of the stored trace. 1 = rows saved before the field existed.
 # 2 added schema_version, started_at, events and failure kinds.
-TRACE_SCHEMA_VERSION = 2
+# 3 added diagnostics (code version, knowledge base, failed model calls).
+TRACE_SCHEMA_VERSION = 3
 
 # The optional execution observer (executor.EventSink). The queue is bounded:
 # a full queue drops the newest event and counts it, it never blocks the
@@ -696,6 +697,9 @@ class Trace:
     # The execution events in order (see executor.EVENT_FIELDS): codes,
     # ids and counts only, never question, answer or passage text.
     events: list[Any] = field(default_factory=list)
+    # For investigating a request later (README, "Trace diagnostics").
+    # A missing key means unknown, never "nothing happened".
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
