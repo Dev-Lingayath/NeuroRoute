@@ -620,6 +620,7 @@ In particular:
 - On 6 December 2026, Claude Code added live progress streaming: `executor.py`, `app.py`, `config.py`, `App.tsx`, `components/LiveProgress.tsx`, `lib/stream.ts`, `tests/test_dashboard.py`, `tests/test_observer.py`, `tests/test_sse_spike.py`, `tests/test_stream_api.py`, `tests/test_react_stream.py`.
 - On 7 December 2026, at the author's instruction, Claude Code prepared the repository for committing: removed the draft safety layer from `config.py` and `router.py`, updated `tests/test_similarity_wiring.py`, added `.gitattributes`, and added these entries and the dataset attribution to this file. 2,136 tests in the offline suite passed, with the uncommitted draft test file ignored.
 - On 7 December 2026, at the author's instruction, Claude Code updated this file and `docs/SUBMISSION_READINESS.md` to state that the review sheets are private, and ran the test suite on a copy of the files to be committed.
+- On 7 December 2026, Claude Code fixed a trace fault in `executor.py`: checks that had already run were lost when a later step stopped the request. Failure records now carry the attempt number. It also wrote `tests/test_trace_checks.py`. No routing, status or check rule was changed.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
 

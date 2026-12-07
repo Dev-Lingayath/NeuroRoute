@@ -1434,11 +1434,25 @@ class Execution:
         walk = Walk(state, instruction, nodes,
                     frozenset(n.kind for n in nodes))
         self.passages = []
-        if not self._run_nodes(walk, order):
+        try:
+            completed = self._run_nodes(walk, order)
+        except Exception:
+            self._keep_checks(walk)
+            raise
+        if not completed:
             return None
         if not walk.published:
             self._publish(walk)
         return walk.answer, walk.checks
+
+    def _keep_checks(self, walk: Walk) -> None:
+        """The attempt is stopping part-way. Keep the checks that did run
+        and record their failures. A check that was never reached gets no
+        entry at all, so it cannot look passed or failed."""
+        if walk.checks and not walk.published:
+            self.trace.checks = walk.checks
+        _record_failures(self.trace, walk.checks, walk.state.graph_name,
+                         self.attempt_no)
 
     def add_verifier(self, state: State, checks: Mapping,
                      answer: str) -> dict:
@@ -2361,13 +2375,14 @@ def _final_value(answer: Optional[str]) -> object:
 
 
 def _record_failures(trace: config.Trace, checks: Mapping,
-                     graph_name: str) -> None:
+                     graph_name: str, attempt: int) -> None:
+    """attempt is the same number the node records use."""
     for name, result in checks.items():
         if result.status == FAIL:
-            trace.totals["failures"].append({
+            trace.totals.setdefault("failures", []).append({
                 "graph": graph_name, "check": name,
                 "code": result.detail.get("code"),
-                "reason": result.reason})
+                "reason": result.reason, "attempt": attempt})
 
 
 def _evidence_ready(c: Components) -> bool:
@@ -2456,7 +2471,8 @@ def _drive(run: Execution, state: State,
             current = decision.state
             _, checks = run.attempt(current)
         while True:
-            _record_failures(trace, checks, current.graph_name)
+            _record_failures(trace, checks, current.graph_name,
+                             run.attempt_no)
             failure = failure_key(checks)
             # A contradiction stays unresolved until a later evidence check
             # passes, even if the next failure is a different one.
@@ -2541,6 +2557,10 @@ def _drive(run: Execution, state: State,
                         return stop(failed_status(), "no_new_step")
                     _, checks = result
                     if _final_value(trace.answer) != first:
+                        # Returning here skips the record at the top of
+                        # the loop, so record this attempt's failures now.
+                        _record_failures(trace, checks, current.graph_name,
+                                         run.attempt_no)
                         return stop(failed_status(), "answers_differ")
                     continue
                 reason = ("below_bar" if reliability.sufficient
@@ -2870,7 +2890,8 @@ def run_baseline(query: config.Query, components: Components,
         status = REVIEW if high else UNVERIFIED
         try:
             _, checks = execution.attempt(state)
-            _record_failures(trace, checks, state.graph_name)
+            _record_failures(trace, checks, state.graph_name,
+                             execution.attempt_no)
             reason = ("baseline_check_failed" if failed_checks(checks)
                       else "baseline_checks_passed")
         except BudgetExceeded as exc:
