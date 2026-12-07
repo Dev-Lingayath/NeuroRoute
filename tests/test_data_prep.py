@@ -610,16 +610,29 @@ def test_audit_template_is_header_only(small):
         ",".join(dp.AUDIT_COLUMNS)]
 
 
-def test_audit_sample_is_stratified_blind_and_unfilled(built, small):
-    mapping = dp.audit_sample(all_items(built[0]), n=8)
+@pytest.fixture
+def written(built):
+    """The synthetic splits and manifest on disk, in temporary files."""
+    dp.write_splits(built[0], built[1])
+    return built
+
+
+def split_bytes():
+    paths = [*config.SPLIT_FILES.values(), config.SPLITS_MANIFEST_PATH]
+    return [p.read_bytes() for p in paths]
+
+
+def test_audit_sample_is_stratified_blind_and_unfilled(written, small):
+    mapping = dp.audit_sample(n=8)
     assert list(mapping) == [f"A{i:03d}" for i in range(1, 9)]
-    by_id = {i.id: i for i in all_items(built[0])}
+    by_id = {i.id: i for i in all_items(written[0])}
     cells = [(by_id[v].label_reasoning, by_id[v].label_retrieval)
              for v in mapping.values()]
     for cell in dp.AUDIT_CELLS:
         assert cells.count(cell) == 2
-    raw = (config.AUDIT_DIR / "audit.csv").read_text(encoding="utf-8")
-    with open(config.AUDIT_DIR / "audit.csv", encoding="utf-8",
+    assert not {by_id[v].split for v in mapping.values()} - {"train", "tune"}
+    raw = (config.AUDIT_DIR / "audit.csv").read_text(encoding="utf-8-sig")
+    with open(config.AUDIT_DIR / "audit.csv", encoding="utf-8-sig",
               newline="") as handle:
         rows = list(csv.DictReader(handle))
     assert list(rows[0]) == dp.AUDIT_COLUMNS
@@ -633,32 +646,33 @@ def test_audit_sample_is_stratified_blind_and_unfilled(built, small):
     assert not any(i in raw for i in by_id)   # real IDs stay in the map
 
 
-def test_audit_sample_is_reproducible(built, small):
-    first = dp.audit_sample(all_items(built[0]), n=8)
-    second = dp.audit_sample(all_items(built[0]), n=8)
+def test_audit_sample_is_reproducible(written, small, tmp_path):
+    first = dp.audit_sample(n=8, out_dir=tmp_path / "first")
+    second = dp.audit_sample(n=8, out_dir=tmp_path / "second")
     assert first == second
 
 
-def test_audit_sample_reports_a_thin_pool(built, small):
+def test_audit_sample_reports_a_thin_pool(written, small):
     with pytest.raises(dp.ShortfallError, match="Audit pool too small"):
-        dp.audit_sample(all_items(built[0]), n=40)
+        dp.audit_sample(n=40)
 
 
-def test_audit_never_overwrites_the_authors_labels(built, small):
-    dp.audit_sample(all_items(built[0]), n=8)
+def test_audit_never_overwrites_the_authors_labels(written, small):
+    dp.audit_sample(n=8)
     csv_path = config.AUDIT_DIR / "audit.csv"
     text = csv_path.read_text(encoding="utf-8").replace(
         ",,,", ",simple,no,", 1)
     csv_path.write_text(text, encoding="utf-8")
-    with pytest.raises(dp.AuditError, match="already contains"):
-        dp.audit_sample(all_items(built[0]), n=8)
-    with pytest.raises(dp.AuditError):
+    with pytest.raises(dp.AuditError, match="refusing to overwrite"):
+        dp.audit_sample(n=8)
+    with pytest.raises(dp.AuditError, match="already has content"):
         dp.write_audit_template()
+    assert csv_path.read_text(encoding="utf-8") == text
 
 
 def fill_audit(path, mapping, by_id, flip=()):
     """TEST helper: plays the role of the human with made-up labels."""
-    with open(path, encoding="utf-8", newline="") as handle:
+    with open(path, encoding="utf-8-sig", newline="") as handle:
         rows = list(csv.DictReader(handle))
     for row in rows:
         old = by_id[mapping[row["audit_id"]]]
@@ -674,36 +688,42 @@ def fill_audit(path, mapping, by_id, flip=()):
 
 
 def test_apply_audit_overrides_labels_and_reports_counts_only(
-        built, small):
-    items = all_items(built[0])
+        written, small):
+    items = all_items(written[0])
     by_id = {i.id: i for i in items}
-    mapping = dp.audit_sample(items, n=8)
+    mapping = dp.audit_sample(n=8)
     csv_path = config.AUDIT_DIR / "audit.csv"
     fill_audit(csv_path, mapping, by_id, flip={"A001", "A002", "A003",
                                                "A004", "A005", "A006",
                                                "A007", "A008"})
-    updated, report = dp.apply_audit(csv_path, items)
-    changed = [u for u, o in zip(updated, items) if u != o]
+    before = split_bytes()
+    report = dp.apply_audit(csv_path)
+    assert split_bytes() == before          # the data is never rewritten
+    view = dp.reviewed_view()
+    changed = [r.item for r in view if r.review == "reviewed"]
     assert len(changed) == 8
     assert all(c.label_source == "human_audit" for c in changed)
+    assert all(r.item.label_reasoning is None
+               and r.item.label_retrieval is None
+               for r in view if r.review == "unreviewed")
     assert report["n_audited"] == 8
     assert report["prior_label_sources"]["source_prior"] \
         + report["prior_label_sources"].get("claude_draft_approved",
                                             0) == 8
-    saved = (config.AUDIT_DIR / "audit_report.json").read_text(
-        encoding="utf-8")
+    saved = json.dumps(report)
     assert not any(i.text in saved for i in items)
-    assert [u.id for u in updated] == [o.id for o in items]
+    assert [r.item.id for r in view] == [
+        o.id for o in items if o.split != "calib"]
 
 
 @pytest.mark.parametrize("mutate", ["blank", "invalid", "missing_row"])
-def test_incomplete_or_invalid_audits_are_refused(built, small, mutate):
-    items = all_items(built[0])
+def test_incomplete_or_invalid_audits_are_refused(written, small, mutate):
+    items = all_items(written[0])
     by_id = {i.id: i for i in items}
-    mapping = dp.audit_sample(items, n=8)
+    mapping = dp.audit_sample(n=8)
     path = config.AUDIT_DIR / "audit.csv"
     fill_audit(path, mapping, by_id)
-    with open(path, encoding="utf-8", newline="") as handle:
+    with open(path, encoding="utf-8-sig", newline="") as handle:
         rows = list(csv.DictReader(handle))
     if mutate == "blank":
         rows[0]["human_retrieval"] = ""
@@ -717,7 +737,8 @@ def test_incomplete_or_invalid_audits_are_refused(built, small, mutate):
         writer.writeheader()
         writer.writerows(rows)
     with pytest.raises(dp.AuditError, match="not finished"):
-        dp.apply_audit(path, items)
+        dp.apply_audit(path)
+    assert dp.read_ledger() == []           # all rows are added, or none
 
 
 # ----------------------------------------------------- knowledge base

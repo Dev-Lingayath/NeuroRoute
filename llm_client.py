@@ -426,6 +426,15 @@ class LLMClient:
 
     provenance = {"name": "LLMClient"}     # for record provenance
 
+    @property
+    def timing_source(self) -> str:
+        """Only the Gemini backend gives real model latency. A fake
+        backend (tests) never does."""
+        if isinstance(self._backend, GeminiBackend):
+            return "real"
+        name = type(self._backend).__name__.lower()
+        return "fake" if "fake" in name else "unknown"
+
     def __init__(self) -> None:
         self._backend: Backend = _make_backend()
         self._cache_path = Path(config.CACHE_DB_PATH)

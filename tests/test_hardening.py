@@ -19,6 +19,11 @@ from test_evaluate import (approve, batches, enabled, grade, item,  # noqa: F401
                            read, world, write)
 from test_executor import Retriever, nli, setup  # noqa: F401
 
+# The fingerprint the author approved for the filled review sheets. A new
+# approval means changing it here as well as in config.py, on purpose.
+APPROVED_DIGEST = (
+    "36420c2c88452d78bb27e8599b693aa944a63d974fcbd5d74c5f03a9c08d7a9f")
+
 
 def calib_file(items):
     config.SPLIT_FILES["calib"].write_text(
@@ -444,7 +449,7 @@ def test_safety_defaults():
     assert not config.APPROVED_LIVE_MODELS and config.DAILY_CALL_CAP is None
     assert config.BASELINE_MODE_ENABLED is False
     assert config.CALIBRATION_MODE_ENABLED is False
-    assert config.APPROVED_DECISIONS_SHA256 is None
+    assert config.APPROVED_DECISIONS_SHA256 == APPROVED_DIGEST
     assert config.APPROVED_RECORDS_SHA256 is None
     assert config.BARS == {"low": 0.80, "high": 0.90}
     assert config.MIN_GROUP_N == 20 and config.SPLIT_SIZES["test"] == 170
@@ -453,7 +458,8 @@ def test_safety_defaults():
 
 
 def test_no_module_writes_a_trust_anchor():
-    anchors = {"APPROVED_DECISIONS_SHA256", "APPROVED_RECORDS_SHA256"}
+    anchors = {"APPROVED_DECISIONS_SHA256": APPROVED_DIGEST,
+               "APPROVED_RECORDS_SHA256": None}
     for name in CODE + ("config.py",):
         source = (Path(config.CODE_ROOT) / name).read_text(encoding="utf-8")
         for node in ast.walk(ast.parse(source)):
@@ -463,7 +469,70 @@ def test_no_module_writes_a_trust_anchor():
                     label = getattr(target, "id", getattr(target, "attr", ""))
                     if label in anchors:
                         assert name == "config.py"
-                        assert node.value.value is None
+                        # a literal typed by hand, never computed
+                        assert isinstance(node.value, ast.Constant)
+                        assert node.value.value == anchors[label]
+
+
+def test_the_approved_pin_refuses_any_other_sheets(world, configure):
+    configure(APPROVED_DECISIONS_SHA256=APPROVED_DIGEST)
+    with pytest.raises(dp.DataPrepError, match="differ from the confirmed"):
+        evaluate.load_calibration()                   # synthetic sheets
+
+
+# ====================================================== 6. isolation
+def test_tests_never_see_the_real_local_files():
+    project = Path(config.PROJECT_ROOT).resolve()
+    for path in (config.KB_DIR, config.KB_MANIFEST_PATH, config.MODELS_DIR,
+                 config.SPLITS_MANIFEST_PATH, *config.SPLIT_FILES.values(),
+                 *config.REVIEW_SHEETS.values()):
+        assert project not in Path(path).resolve().parents
+        assert not Path(path).exists()
+
+
+def test_the_real_knowledge_base_cannot_be_opened(_isolated_session):
+    real = Path(config.PROJECT_ROOT) / "kb"
+    with pytest.raises(RuntimeError, match="real kb"):
+        dp._chroma_client(real)
+    assert _isolated_session.pop() == str(real.resolve())  # expected here
+
+
+# Runs in a separate program, in a folder holding a DUMMY .env.
+ENV_PROBE = """
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+opened = []
+
+def watch(event, args):
+    if event == "open" and isinstance(args[0], (str, os.PathLike)):
+        if os.path.basename(os.fspath(args[0])) == ".env":
+            opened.append(1)
+
+sys.addaudithook(watch)
+if sys.argv[2] == "guarded":
+    import data_prep
+    kb = os.path.join(os.getcwd(), "kb")
+    data_prep._release_chroma(data_prep._chroma_client(kb))
+from chromadb.config import Settings
+print(bool(opened), Settings().chroma_server_host)
+"""
+
+
+@pytest.mark.parametrize("mode,expected", [
+    ("guarded", "False None"),
+    # the control: without the guard the same watch DOES see the read
+    ("unguarded", "True dummy-marker")])
+def test_chromadb_does_not_read_a_dotenv_file(tmp_path, mode, expected):
+    import subprocess
+    import sys
+
+    (tmp_path / ".env").write_text("CHROMA_SERVER_HOST=dummy-marker\n",
+                                   encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", ENV_PROBE, str(config.CODE_ROOT), mode],
+        cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    assert result.stdout.strip() == expected, result.stderr
 
 
 def test_review_sheet_code_never_fills_a_decision(world):

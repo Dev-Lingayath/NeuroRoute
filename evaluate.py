@@ -20,6 +20,7 @@ language model, needs no switch, and is NOT the specified evaluation.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import hashlib
 import json
@@ -28,11 +29,14 @@ import platform
 import re
 import secrets
 import shutil
+import statistics
 import sys
 import tempfile
+from collections import Counter
+from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import config
 import data_prep
@@ -162,7 +166,8 @@ def first_pass(components: executor.Components, items: list) -> list[dict]:
         query, expect = _question(item)
         routed = router.route_with_explanation(
             query, components.reasoning_estimator,
-            components.retrieval_estimator, components.similarity)
+            components.retrieval_estimator, components.similarity,
+            rules_floor=True)
         graph = router.compose(routed.decision, config.DEFAULT_PROFILE)
         trace = executor.run_baseline(query, components, graph.name, expect)
         _stop_on_error(trace, item.id)
@@ -605,7 +610,12 @@ def dev_metrics(confirm: str, target: Any = None, embed: Any = None) -> dict:
             **page_metrics([(i, expected[i], found[i]) for i in expected])},
         "run": {
             "calls_to_language_models": 0,
-            "similarity_risk_layer": "off, as in the application",
+            "similarity_risk_layer": (
+                "off in this evaluation (rules only; no similarity metric "
+                "is reported). Application status: "
+                + ("off (disabled by default); rules only"
+                   if config.SIMILARITY_ENABLED is not True else
+                   "enabled in config.py but not used here")),
             "reasoning_and_retrieval": "keyword rules, no estimators",
             "wilson_z": config.WILSON_Z,
             "retriever": retriever_info,
@@ -654,6 +664,337 @@ def _print_dev(result: dict) -> None:
           f"{show(pages['secondary_any_expected_page_in_top_k'])}")
 
 
+# ===================================================================
+# Paired evaluation: adaptive NeuroRoute against fixed baselines.
+#
+# STRUCTURAL by default. Every input is run through every arm. The
+# report records routes, nodes, calls, escalations, outcomes and stop
+# reasons, and labels what produced each timing. It never contains a
+# question, a passage or an answer. ANSWER QUALITY is NOT MEASURED
+# unless independent human grades are supplied AND the model nodes were
+# real: scripted, fake or unlabelled runs can never give a quality
+# number, and a structural difference is never read as better answers.
+# ===================================================================
+ARMS = ("adaptive", "always_small", "always_large", "fixed_full")
+ARM_GRAPHS = {"adaptive": None, "always_small": "fast",
+              "always_large": "reason", "fixed_full": "safe"}
+ARM_DEFINITIONS = {
+    "adaptive": "NeuroRoute as the application runs it: routing, dynamic "
+                "graph, escalation and the budgets of the "
+                f"'{config.DEFAULT_PROFILE}' profile (executor.run).",
+    "always_small": "The Fast graph for every input, one attempt "
+                    "(executor.run_baseline, graph 'fast').",
+    "always_large": "The Reason graph for every input, one attempt "
+                    "(executor.run_baseline, graph 'reason').",
+    "fixed_full": "The Safe node set for every input: search, large "
+                  "model, checks, evidence check and verifier, one "
+                  "attempt (executor.run_baseline, graph 'safe')."}
+CONDITIONS = (
+    "Each arm gets the same input id and text and freshly built "
+    "components. Arms run in a rotating order so no arm always runs "
+    "first.",
+    "Baselines run once with no escalation, no query rewrite and no "
+    "time limit, as executor.run_baseline defines them. The adaptive arm "
+    "may escalate and has the profile's time limit. These conditions are "
+    "NOT identical, and the difference is part of what is compared.",
+    "A high-risk input ends HUMAN_REVIEW in every arm, because the risk "
+    "gate runs in every arm.",
+    "A cache can make a later arm faster. Cached replies are counted in "
+    "every run and a cached run never counts as a latency sample.")
+NOT_MEASURED = "NOT MEASURED"
+REPORT_FORMAT = "neuroroute-paired-eval/1"
+
+
+@dataclass(frozen=True)
+class PairInput:
+    """One eligible input. The id pairs the arms, so it must be stable
+    and unique."""
+    id: str
+    text: str
+    expect: executor.AnswerExpectation = executor.AnswerExpectation()
+    group: Optional[str] = None
+
+
+@contextlib.contextmanager
+def baseline_mode():
+    """Baseline mode is on only inside this block, then put back. The
+    application never calls this."""
+    before = config.BASELINE_MODE_ENABLED
+    config.BASELINE_MODE_ENABLED = True
+    try:
+        yield
+    finally:
+        config.BASELINE_MODE_ENABLED = before
+
+
+def arm_order(index: int, arms: tuple, rotate: bool) -> tuple:
+    """The order the arms run for the input at `index`. Rotating by the
+    index spreads any first-run or warm-cache effect over all arms."""
+    if not rotate or not arms:
+        return tuple(arms)
+    shift = index % len(arms)
+    return tuple(arms[shift:] + arms[:shift])
+
+
+def _latency_label(runs: list) -> str:
+    """real, scripted, fake, unknown, or mixed(...), from the nodes that
+    ran. Only exactly "real" is a valid latency sample."""
+    found = sorted({r.source for r in runs if r.attempt > 0})
+    if not found:
+        return "none"
+    return found[0] if len(found) == 1 else "mixed(" + "+".join(found) + ")"
+
+
+def _record(item: PairInput, arm: str, position: int,
+            trace: Optional[config.Trace], error: Optional[str]) -> dict:
+    """One run as codes and numbers. No question, passage or answer."""
+    base = {"input_id": item.id, "group": item.group, "arm": arm,
+            "position": position}
+    if trace is None:
+        return {**base, "run_status": "error" if error else "not_run",
+                "error": error, "outcome": None, "stop_reason": None,
+                "final_graph": None, "nodes": [], "node_status": [],
+                "node_timings": [], "model_calls": None, "tool_calls": None,
+                "escalations": None, "cached_calls": None,
+                "budget_termination": None, "wall_ms": None,
+                "latency_basis": "none", "estimated_counts": None}
+    ran = [r for r in trace.node_runs if r.attempt > 0]
+    reason = str(trace.totals.get("reason"))
+    plan = (executor.plan_counts(trace.graph)
+            if trace.graph is not None else None)
+    return {
+        **base, "run_status": "completed", "error": None,
+        "outcome": trace.status, "stop_reason": reason,
+        "final_graph": trace.totals.get("final_graph")
+        or (trace.graph.name if trace.graph is not None else None),
+        "nodes": [r.kind for r in ran],
+        "node_status": [r.status for r in ran],
+        "node_timings": [{"kind": r.kind, "status": r.status,
+                          "ms": r.ms, "source": r.source,
+                          "cached": bool(r.output.get("cached"))}
+                         for r in ran],
+        "model_calls": trace.totals.get("model_calls"),
+        "tool_calls": sum(r.kind == "calc_tool" for r in ran),
+        "escalations": len(trace.escalations),
+        "cached_calls": trace.totals.get("cached_calls"),
+        "budget_termination": reason if reason.startswith("budget_")
+        else None,
+        "wall_ms": trace.totals.get("ms"),
+        "latency_basis": _latency_label(ran),
+        "estimated_counts": plan}
+
+
+def run_paired(inputs: list, make_components: Callable, *,
+               arms: tuple = ARMS, rotate: bool = True,
+               grades: Optional[dict] = None,
+               components_label: str = "unlabelled") -> dict:
+    """Run every input through every arm and return the report.
+
+    make_components(item, arm) builds FRESH components for each run. A
+    run that raises is recorded as an error and the pair stays in the
+    report as incomplete; nothing is dropped. `grades` maps
+    (input_id, arm) to True/False from independent human grading; it is
+    never produced here."""
+    ids = [i.id for i in inputs]
+    if len(set(ids)) != len(ids) or not all(ids):
+        raise EvaluationError("Input ids must be non-empty and unique: "
+                              "they are what pairs the arms.")
+    unknown = [a for a in arms if a not in ARM_GRAPHS]
+    if unknown or len(set(arms)) != len(arms) or not arms:
+        raise EvaluationError(f"Unknown or repeated arms: {unknown}")
+    records = []
+    with baseline_mode():
+        for index, item in enumerate(inputs):
+            query = config.Query(item.id, item.text, group=item.group)
+            for position, arm in enumerate(arm_order(index, arms, rotate)):
+                trace, error = None, None
+                try:
+                    components = make_components(item, arm)
+                    if arm == "adaptive":
+                        trace = executor.run(query, components)
+                    else:
+                        trace = executor.run_baseline(
+                            query, components, ARM_GRAPHS[arm],
+                            item.expect)
+                except Exception as exc:  # noqa: BLE001 - kept, not hidden
+                    error = type(exc).__name__
+                records.append(_record(item, arm, position, trace, error))
+    return summarise(records, ids, arms, grades, components_label, rotate)
+
+
+def _stats(values: list) -> dict:
+    if not values:
+        return {"n": 0, "mean": None, "median": None}
+    return {"n": len(values), "mean": round(statistics.mean(values), 4),
+            "median": round(statistics.median(values), 4)}
+
+
+def _table_without(records: list, run: dict) -> dict:
+    """Real node timings of every OTHER run, so a run is never part of
+    its own estimate."""
+    return executor.timing_table(
+        config.NodeRun(node=t["kind"], kind=t["kind"], status=t["status"],
+                       attempt=1, ms=t["ms"], source=t["source"],
+                       output={"cached": t["cached"]})
+        for r in records if r is not run for t in r["node_timings"])
+
+
+def _arm_summary(rows: list, eligible: int, grades: Optional[dict],
+                 arm: str, records: list) -> dict:
+    done = [r for r in rows if r["run_status"] == "completed"]
+    valid = [r for r in done if r["latency_basis"] == "real"
+             and not r["cached_calls"]]
+    estimates = []
+    for r in done:
+        kinds = list(dict.fromkeys(r["nodes"]))
+        if kinds:
+            est = executor.estimate_latency(
+                kinds, _table_without(records, r))
+            if est["complete"]:
+                estimates.append(est["total_ms"])
+    quality: dict = {"status": NOT_MEASURED,
+                     "why": "no independent human grades were supplied"}
+    if grades:
+        mine = {r["input_id"]: r for r in done}
+        graded = [(i, g) for (i, a), g in grades.items()
+                  if a == arm and i in mine]
+        real = [i for i, _ in graded
+                if mine[i]["latency_basis"] == "real"]
+        if graded and len(real) == len(graded):
+            quality = {"status": "measured", **proportion(
+                sum(1 for i, g in graded if g), len(graded))}
+        elif graded:
+            quality = {"status": NOT_MEASURED,
+                       "why": "grades exist but the answers came from "
+                              "scripted, fake or unlabelled components, "
+                              "which cannot give a quality number"}
+    return {
+        "eligible": eligible, "attempted": len(rows),
+        "completed": len(done),
+        "errors": sum(r["run_status"] == "error" or r["outcome"] == "ERROR"
+                      for r in rows),
+        "not_run": eligible - len(rows),
+        "outcomes": dict(Counter(r["outcome"] for r in done)),
+        "stop_reasons": dict(Counter(r["stop_reason"] for r in done)),
+        "routes": dict(Counter(r["final_graph"] for r in done)),
+        "budget_terminations": dict(Counter(
+            r["budget_termination"] for r in done
+            if r["budget_termination"])),
+        "model_calls": _stats([r["model_calls"] for r in done
+                               if r["model_calls"] is not None]),
+        "tool_calls": _stats([r["tool_calls"] for r in done]),
+        "nodes_run": _stats([len(r["nodes"]) for r in done]),
+        "escalations": _stats([r["escalations"] for r in done]),
+        "planned_model_calls": _stats([
+            r["estimated_counts"]["model_calls_planned"] for r in done
+            if r["estimated_counts"]]),
+        "measured_latency": {
+            "valid_samples": len(valid), "of_completed": len(done),
+            "ms": _stats([r["wall_ms"] for r in valid]) if valid else None,
+            "status": ("measured from real components" if valid else
+                       f"{NOT_MEASURED}: no run used only real "
+                       "components, so no latency is reported"),
+            "bases": dict(Counter(r["latency_basis"] for r in done))},
+        "estimated_latency": {
+            "n_estimated": len(estimates),
+            "ms": _stats(estimates) if estimates else None,
+            "status": ("estimated from real node timings" if estimates
+                       else f"{NOT_MEASURED}: not enough real node "
+                       "timings"),
+            "separate_from_measured": True},
+        "quality": quality}
+
+
+def summarise(records: list, ids: list, arms: tuple,
+              grades: Optional[dict], components_label: str,
+              rotate: bool = True) -> dict:
+    """The report from run records. Every eligible id appears in the pair
+    accounting, and a failed or missing run keeps its pair visible."""
+    by_arm = {a: [r for r in records if r["arm"] == a] for a in arms}
+    done = {(r["input_id"], r["arm"]) for r in records
+            if r["run_status"] == "completed"}
+    complete = [i for i in ids if all((i, a) in done for a in arms)]
+    incomplete = [i for i in ids if i not in complete]
+    summary = {a: _arm_summary(by_arm[a], len(ids), grades, a, records)
+               for a in arms}
+    difference = {}
+    if "adaptive" in arms:
+        mine = {r["input_id"]: r for r in by_arm["adaptive"]}
+        for arm in arms:
+            if arm == "adaptive":
+                continue
+            rows = [(mine[r["input_id"]], r) for r in by_arm[arm]
+                    if r["input_id"] in complete
+                    and r["input_id"] in mine]
+            difference[arm] = {
+                "label": "STRUCTURAL ONLY: counts, not answer quality",
+                "pairs": len(rows),
+                "model_calls_baseline_minus_adaptive": _stats([
+                    b["model_calls"] - a["model_calls"] for a, b in rows
+                    if a["model_calls"] is not None
+                    and b["model_calls"] is not None]),
+                "nodes_baseline_minus_adaptive": _stats([
+                    len(b["nodes"]) - len(a["nodes"]) for a, b in rows])}
+    return {
+        "format": REPORT_FORMAT, "kind": "structural",
+        "components": components_label, "arms": list(arms),
+        "arm_definitions": {a: ARM_DEFINITIONS[a] for a in arms},
+        "conditions": list(CONDITIONS), "order_rotated": bool(rotate),
+        "pairs": {"eligible": len(ids), "completed": len(complete),
+                  "incomplete": len(incomplete),
+                  "incomplete_ids": incomplete,
+                  "complete_ids": complete},
+        "arm_summary": summary, "structural_difference": difference,
+        "quality": {"status": NOT_MEASURED if not any(
+            s["quality"]["status"] == "measured"
+            for s in summary.values()) else "see per arm",
+            "why": "answer quality needs independent human grades on "
+                   "answers from a real generator; none are in this "
+                   "report"},
+        "claims": {
+            "improvement_over_fixed_pipeline": "NOT ESTABLISHED",
+            "why": "this report compares structure on a small set run "
+                   "with " + components_label + "; it contains no valid "
+                   "quality measurement"},
+        "runs": records}
+
+
+def export_report(report: dict) -> str:
+    """The report as JSON. Refuses a report that carries free text."""
+    for run in report["runs"]:
+        for key in ("question", "text", "answer", "passages"):
+            if key in run:
+                raise EvaluationError("A run record carries free text.")
+    return json.dumps(report, indent=2, sort_keys=True)
+
+
+def paired_demo(out: Any = None) -> dict:
+    """The four offline demo scenarios through all four arms. The model
+    is the demo SCRIPT, so this is structural only and every latency is
+    labelled scripted. No network is used."""
+    import app          # the demo script and retriever live here
+
+    retriever = app.load_retriever()
+    scenarios = list(app.SCENARIOS.items())
+    by_id = {f"demo-{n}": s for n, (_, s) in enumerate(scenarios, 1)}
+    inputs = [PairInput(f"demo-{n}", s.question, group="demo scenario")
+              for n, (_, s) in enumerate(scenarios, 1)]
+
+    def make(item: PairInput, arm: str) -> executor.Components:
+        return executor.Components(
+            llm=app.ScriptedModel(by_id[item.id]),
+            retriever=app.Recording(retriever), nli=None,
+            verifier=executor.FakeVerifier())
+
+    report = run_paired(inputs, make, components_label=(
+        "the offline demo script (scripted replies, a fake verifier, "
+        "real local handbook search)"))
+    target = Path(out) if out else config.PAIRED_REPORT_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(export_report(report).encode("utf-8"))
+    return report
+
+
 def build_components() -> executor.Components:
     raise EvaluationError(
         "The retriever, evidence model and live backend are not built, "
@@ -668,12 +1009,19 @@ def main(argv: Optional[list[str]] = None) -> int:
                    required=True)
     sub.add_parser("grading-sheet")
     sub.add_parser("build-records")
+    sub.add_parser("paired-demo")
     d = sub.add_parser("dev-metrics")
     d.add_argument("--confirm-sheets", required=True)
     d.add_argument("--out", help="default: results/dev/metrics.json")
     args = parser.parse_args(argv)
     try:
-        if args.command == "dev-metrics":
+        if args.command == "paired-demo":
+            report = paired_demo()
+            print(f"Wrote {config.PAIRED_REPORT_PATH}: "
+                  f"{report['pairs']['completed']} of "
+                  f"{report['pairs']['eligible']} pairs complete. "
+                  "STRUCTURAL ONLY; quality NOT MEASURED.")
+        elif args.command == "dev-metrics":
             _print_dev(dev_metrics(args.confirm_sheets, args.out))
         elif args.command == "calibrate-run":
             if config.CALIBRATION_MODE_ENABLED is not True:

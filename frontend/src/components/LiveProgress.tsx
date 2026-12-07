@@ -1,0 +1,86 @@
+import { LoaderCircle } from 'lucide-react'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { sourceOf, SOURCE_SHORT } from '@/lib/execution'
+import { chips, historyProblems, type ChipState, type Progress } from '@/lib/stream'
+
+const SYMBOL: Record<ChipState, string> = { waiting: '·', running: '…', succeeded: '✓', failed: '✕', skipped: '↷' }
+const LABEL: Record<ChipState, string> = {
+  waiting: 'No event yet', running: 'Running', succeeded: 'Passed', failed: 'Failed', skipped: 'Skipped',
+}
+const TONE: Record<ChipState, string> = {
+  waiting: 'border-dashed text-muted-foreground',
+  running: 'border-primary text-primary',
+  succeeded: 'border-emerald-500/50 text-emerald-400',
+  failed: 'border-destructive text-destructive',
+  skipped: 'text-warning',
+}
+
+// The events of ONE request as they arrived over the stream. Drawn only
+// from what the server sent; the answer is NOT here (it comes from the
+// final result), and nothing is drawn for an event that did not arrive.
+export function LiveProgress({ progress, running }: { progress: Progress; running: boolean }) {
+  const items = chips(progress)
+  const problems = running
+    ? [...(progress.missing ? [`${progress.missing} event(s) never arrived so far`] : []),
+       ...(progress.malformed ? [`${progress.malformed} frame(s) could not be read`] : [])]
+    : historyProblems(progress)
+  return (
+    <section aria-label="Execution events" className="space-y-2 rounded-lg border bg-card p-3 text-xs">
+      <p className="flex flex-wrap items-center gap-2 font-semibold tracking-wider text-muted-foreground uppercase">
+        {running && <LoaderCircle className="size-3.5 animate-spin" aria-hidden />}
+        {running ? 'Live execution: events as the server sent them' : 'Execution events received'}
+      </p>
+      {progress.graph
+        ? <p>Graph: <span className="font-medium">{progress.graph}</span> · {progress.mode ?? 'composition mode not recorded'}</p>
+        : <p className="text-muted-foreground">{running ? 'Waiting for the first event.' : 'No graph was announced.'}</p>}
+      {items.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5">
+          {items.map((chip) => (
+            <li key={chip.id} className={`rounded-md border px-2 py-1 ${TONE[chip.state]}`}
+              title={`${chip.id}: ${LABEL[chip.state]}${chip.added ? ' (added after the plan)' : ''}`}>
+              <span aria-hidden>{SYMBOL[chip.state]}</span> {chip.id}
+              <span className="sr-only"> {LABEL[chip.state]}</span>
+              {chip.attempts > 1 && <span> ×{chip.attempts}</span>}
+              {chip.earlier && <span> · earlier attempt: {LABEL[chip.earlier].toLowerCase()}</span>}
+              {chip.added && <span> · added</span>}
+              {chip.durationMs !== null && <span className="text-muted-foreground"> · {chip.durationMs} ms</span>}
+              {chip.source && <span className="text-muted-foreground"> · {SOURCE_SHORT[sourceOf(chip.source)]}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {progress.terminated && (
+        <p>Server reports: <span className="font-medium">{progress.terminated.status ?? 'status not recorded'}</span>
+          {progress.terminated.reason ? ` (${progress.terminated.reason})` : ''}</p>
+      )}
+      {problems.length > 0 && (
+        <p role="alert" className="rounded-md border border-warning/50 p-2 text-warning">
+          {running ? 'Possible gap: ' : 'These events are NOT a complete record of the execution: '}
+          {problems.join('; ')}.
+        </p>
+      )}
+      {progress.log.length > 0 && (
+        <Collapsible defaultOpen={running}>
+          <CollapsibleTrigger className="text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Event log ({progress.log.length})
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <ol className="mt-1 max-h-56 space-y-0.5 overflow-y-auto font-mono">
+              {progress.log.map((line) => (
+                <li key={line.seq} className="break-words">
+                  <span className="text-muted-foreground">#{line.seq}{line.tMs !== null ? ` · ${line.tMs} ms` : ''} </span>
+                  {line.text}
+                </li>
+              ))}
+            </ol>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+      <p className="text-muted-foreground">
+        {progress.events} event{progress.events === 1 ? '' : 's'} received · last #{progress.lastSeq}
+        {' '}· keep-alive signals {progress.heartbeats} (not events)
+        {progress.unknown > 0 && ` · ${progress.unknown} of a type this page does not draw`}
+      </p>
+    </section>
+  )
+}
