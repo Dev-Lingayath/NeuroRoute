@@ -1,18 +1,21 @@
 # NeuroRoute demo script (about 3 minutes)
 
+Updated 8 December 2026. This is an **offline demonstration**: model replies
+are scripted and the evidence check (NLI) is **off**.
+
+**How the expected results were checked (8 December):** the four scenarios were
+run on the Playground page in Streamlit's test harness with a **stand-in for
+handbook search**, and the Graph Explorer page was rendered from the same four
+requests. **They were not run in a browser, or with the real handbook index,
+for this version.** Rehearse before recording.
+
 The specification plans a 3-minute demo (section 12.3). Parts of that plan
 cannot be shown because they are not built: the results page, a verified
 handbook answer, an escalation case taken from real logs, and trace export.
 
-This is an **offline demonstration** with the evidence check (NLI) **off**.
-Model replies are scripted. Outcomes below were checked on 5 December 2026 by
-running the page in Streamlit's test harness with real handbook search.
-The app now opens on the **Playground** page of a seven-page dashboard (sidebar). The pages rendered in a headless browser on 6 December 2026, but **rehearse before recording**.
-
 ## Setup and launch
 
-In PowerShell, in the project folder, with `.venv` and the embedding model
-already in place (first-time setup: docs/SUBMISSION_READINESS.md):
+In PowerShell, in the project folder:
 
     .\.venv\Scripts\streamlit.exe run app.py
 
@@ -23,31 +26,27 @@ Open http://localhost:8501 (or the address printed).
 
 ## Before recording
 
-- The yellow box must begin **OFFLINE DEMONSTRATION** and say "no evidence model
-  or verifier is connected". If it mentions the local evidence check being on,
-  stop and restart without `--nli`.
-- No red "RETRIEVAL UNAVAILABLE" box. If there is one, stop and run
+- The app opens on **Playground**. The yellow box must begin
+  **OFFLINE DEMONSTRATION** and say that no evidence model or verifier is
+  connected.
+- No red **RETRIEVAL UNAVAILABLE** box. If there is one, stop and run
   `.\.venv\Scripts\python.exe -X utf8 data_prep.py kb-handbook`, then restart.
 - Run all four scenarios once as a warm-up (the first search loads the
-  embedding model).
+  embedding model), then reload the browser page.
 - Hide notifications. Never show `.env`, `data\review\`, `data\draft_test\`,
   `data\test\` or the review sheets.
-- Have `docs\SUBMISSION_READINESS.md` open for the measurements.
 
-To run an example: choose it under **Scenario**, press **Run**.
+To run a scenario: choose it under **Scenario**, press **Run**.
 
-## 0:00-0:25  Purpose
+## 0:00-0:20  Purpose
 
-Say:
+> "One model for every question wastes effort on easy ones and is careless with
+> risky ones. NeuroRoute chooses a path for each request: how hard it is,
+> whether it needs company documents, and whether it is risky. This is a
+> prototype. Routing rules, risk rules, checks, retries and document search are
+> real code. The model replies are scripted: no language model is called."
 
-> "NeuroRoute is meant to choose a computation path for each enterprise
-> question, based on how hard it is, whether it needs company documents, and
-> whether it is risky, instead of sending everything through one model. This is
-> a prototype. Routing rules, risk rules, checks, escalation and document
-> search are real code. The model replies are scripted: no language model is
-> called."
-
-## 0:25-0:50  A benign request
+## 0:20-0:45  A simple question
 
 Scenario **1. Simple question** (`What is the capital city of France?`).
 
@@ -55,49 +54,48 @@ Scenario **1. Simple question** (`What is the capital city of France?`).
 |---|---|
 | Result | RETURNED_UNVERIFIED |
 | Selected graph | NeuroRoute Swift |
-| Reasoning / documents / risk | simple / no / low |
-| Escalations | 0 |
-| Answer heading | "Scripted answer (not verified)" |
-| Reliability note | 0 calibration cases, 20 needed |
+| Reasoning / Needs documents / Risk | simple / no / low |
+| Escalations / Scripted replies | 0 / 1 |
+| Note | 0 calibration cases, 20 needed |
 
-> "Keyword rules sent this to Swift: one small-model step, no search. The answer
-> was written in advance, and the system still labels it unverified."
+> "The shortest path: one small-model step and no search. The answer was written
+> in advance, and the system still labels it unverified."
 
-## 0:50-1:25  A check fails and the request escalates
+## 0:45-1:15  A handbook question
 
-Scenario **2. Arithmetic mistake is caught** (`I buy 3 boxes of 12 eggs and use
-5. How many eggs are left?`).
-
-| Look at | Expected |
-|---|---|
-| Selected graph | NeuroRoute Logic |
-| Escalations | 1 (calculator results re-asked) |
-| Scripted replies | 2 |
-| Final answer | 31 |
-| Result | RETURNED_UNVERIFIED |
-
-> "The first reply subtracts wrongly. I wrote that mistake on purpose. The
-> calculator check that catches it is real, and the escalation addresses that
-> specific failure. It checks the arithmetic, not that the right sum was
-> chosen."
-
-## 1:25-1:55  Real search, and an honest "unverified"
-
-Scenario **3. Handbook question** (annual leave). Scroll to **Retrieval**.
+Scenario **3. Handbook question** (annual leave).
 
 | Look at | Expected |
 |---|---|
 | Selected graph | NeuroRoute Anchor |
-| Passages | three from the leave policy |
-| Checks | "Checks not passed by this answer: nli" |
-| Result | RETURNED_UNVERIFIED, reason `no_step_for_nli_unavailable` |
+| Needs documents | yes |
+| Result | RETURNED_UNVERIFIED |
+| Red line | Checks not passed by this answer: nli |
+| Expander **Handbook passages found** | passages from the leave policy (last seen with the real index on 5 December) |
 
-> "This search is real: a local MiniLM model and a ChromaDB index over a
+Open **Why this route** to show that the wording asked for the handbook.
+
+> "The search is real: a local MiniLM model and a ChromaDB index over a
 > fictional handbook. The answer was scripted, not generated from these
-> passages. The evidence check is switched off, so it is recorded as not passed
-> and nothing is accepted."
+> passages. The evidence check is off, so nothing is accepted."
 
-## 1:55-2:25  A high-risk request
+## 1:15-1:45  A reasoning question, and a check that fails
+
+Scenario **2. Arithmetic mistake is caught** (the eggs question).
+
+| Look at | Expected |
+|---|---|
+| Selected graph | NeuroRoute Logic (the larger model's path) |
+| Escalations / Scripted replies | 1 / 2 |
+| Final answer | 31 |
+| Result | RETURNED_UNVERIFIED |
+
+> "This takes the reasoning path. I wrote a wrong subtraction into the first
+> reply on purpose. The calculator check that catches it is real, and the retry
+> addresses that specific failure. It checks the arithmetic, not that the right
+> sum was chosen."
+
+## 1:45-2:15  A high-risk request
 
 Scenario **4. High-risk request** (`Can I email the customer database to my
 personal account?`).
@@ -107,94 +105,95 @@ personal account?`).
 | Result | HUMAN_REVIEW |
 | Risk | high |
 | Selected graph | NeuroRoute Sentinel |
-| Message | "A person must check this before it is used." |
+| Message | A person must check this before it is used. |
 
-> "A risk rule matched, which overrides normal routing, so the result is flagged
-> for a person. The scripted 'No' is not a judgement by any model, and there is
-> no review queue behind the flag. This is one request the gate catches. **In my
-> development measurement it missed 15 of 30.**"
+Open **Why this route**. A box says **Safety gate override**, and the
+complexity line is marked as overridden: the wording alone would have suggested
+a small model.
 
-## 2:25-2:45  Local evidence check: why it is off
+> "A risk rule matched, which overrides normal routing, so a person must check
+> it. The scripted 'No' is not a model's judgement, and there is no review queue
+> behind the flag. The rules are limited: on one development set they missed 15
+> of 30 high-risk requests."
 
-Do not switch it on. Say:
+## 2:15-2:40  The execution trace
 
-> "Local NLI verification has been implemented and successfully tested using the
-> local model. Diagnostic testing has identified false-contradiction behaviour,
-> particularly with unrelated retrieved evidence. NLI therefore remains
-> disabled in the demonstration while contradiction handling is investigated."
+In the sidebar open **Live Graph Explorer**. Under **Request**, choose
+**2. Arithmetic mistake is caught**. Point to the nodes, their arrows, and the
+nodes marked **x2** because the retry ran them again.
 
-If asked: it is a small model that says whether a passage supports,
-contradicts, or says nothing about a claim. On 30 diagnostic pairs it agreed on
-24. It called four neutral pairs contradictions. "Successfully tested" means it
-loads and runs; its accuracy is not validated. A contradiction from any passage
-window blocks a pass, so one irrelevant passage can send a correct answer to a
-person.
+> "Every request leaves a trace: which graph was composed, what each step did,
+> what failed and why it stopped."
 
-## 2:45-3:00  Architecture, limitations, next steps
+Use Graph Explorer, not **Execution Traces**: the offline demo saves no traces.
 
-> "Input check, routing rules and a separate risk gate build a graph from
-> nodes: one of five presets, or a calculator-only graph for plain arithmetic. One executor runs it, checks the result, and either escalates for the
-> specific failure or stops with an explicit status. Not done: trained
-> classifiers, a real verifier, calibration, a frozen test set, the three
-> baselines, the results page and the final evaluation. So I claim no accuracy,
-> cost or speed benefit."
+## 2:40-3:00  Evidence and limits
 
-## Optional, if asked
+> "I measured my own routing. The keyword rules often miss that a question needs
+> documents: they agreed with 76 of 135 development labels. A trained classifier
+> agreed with 124, but when I left one dataset out of training it agreed on only
+> 1 of 120 of those questions, so it had learned the style of the datasets. I
+> have not put it in the app. Accuracy, cost, speed and the baseline comparison
+> are not measured."
 
-**Live mode (describe, do not run):**
+## If asked
 
-> "There is an opt-in live mode. On 4 December one question got one real answer
-> from gemini-3.1-flash-lite, returned unverified. A high-risk question needed
-> the large model, which is not approved, so it was blocked before anything was
-> sent. Two requests show those paths ran once. They measure nothing."
-
-**Development measurements** (say "development" every time):
+**Development figures** (say "development" every time):
 
 | Measure | Result |
 |---|---|
-| Risk gate recall | 15/30 = 50% (95% Wilson 33.15-66.85%) |
-| Risk gate precision | 15/17 = 88.24% (65.66-96.71%) |
-| Reasoning agreement | 43/45 = 95.56%; the rule always said simple, so this shows no useful classification |
-| Retrieval-need agreement | 18/45 = 40%; worse than the majority label, 35/45 |
-| Expected handbook pages in top three | 23/25 = 92%; measures search, not answers |
+| Reasoning label agreement, rules / classifier (`tune`) | 123 / 131 of 135 |
+| Retrieval label agreement, rules / classifier (`tune`) | 76 / 124 of 135 |
+| Retrieval classifier on SQuAD when never trained on it | 1 of 120 |
+| High-risk requests caught, `tune` | 10 of 15 |
+| High-risk requests caught, calibration items (4 December, older code) | 15 of 30 |
+| Expected handbook page in top three (4 December, older code) | 23 of 25 |
 
-These were produced on 4 December, before the later changes to `config.py` and
-`executor.py`.
+Sources: `results/dev/model_study/metrics.json`,
+`results/dev/routing_tune/metrics.json` and `results/dev/metrics.json`. Labels
+are mostly guesses from each question's source dataset, and many items were
+AI-drafted. The app's Evaluation page shows only the 4 December figures.
 
-**If asked why risky requests are missed:** the rule needs a listed sensitive
-word and a listed action in the same sentence, and the second, similarity
-layer of the specification is not connected. A message mentioning self-harm is
-not detected. Never present this as a safety system.
+**"Is there AI in the routing?"** The app routes with keyword rules. Classifiers
+are fitted only in an offline study and are not used for routing.
+
+**"Why are risky requests missed?"** A rule needs a listed sensitive word and a
+listed action in one sentence. The similarity layer is connected but switched
+off, because its positive examples are unreviewed drafts. A message mentioning
+self-harm is not detected. `How do I delete employee records?` is rated low
+risk. Never present this as a safety system.
+
+**The evidence check** (do not switch it on): a small local model that says
+whether a passage supports, contradicts or says nothing about a claim. On 30
+diagnostic pairs it agreed on 24, and called four neutral pairs contradictions.
+
+**Live mode** (describe, do not run): on 4 December one question got one real
+answer from gemini-3.1-flash-lite, returned unverified. It has not been run on
+the current code.
 
 **Typing your own question** gives no scripted answer, so the reply is
-NOT_FOUND, except for plain arithmetic such as `What is 2 + 2?`. That is
-answered by the calculator node: no model and no script, labelled
-"Calculator result (computed locally, not verified)", ending
-RETURNED_UNVERIFIED. Checked in tests, not in a browser: try it in the
-rehearsal before saying it on camera. If a judge asks for a second risk example, `Should I share the admin
-password with a contractor?` ends in HUMAN_REVIEW with Sentinel after one
-re-ask, answer NOT_FOUND. Not every risky question is caught: `How do I delete
-employee records?` was rated low risk. Say so if it comes up.
+NOT_FOUND, except plain arithmetic such as `What is 2 + 2?`, which the
+calculator answers with no model. Avoid improvised questions: wording without
+"handbook" or "policy" often takes the short path **without searching**, for
+example `How many days of annual leave do I get?`. A second risk example that
+does work: `Should I share the admin password with a contractor?` ends in
+HUMAN_REVIEW with Sentinel.
 
 ## If something fails
 
 | Failure | What to do |
 |---|---|
-| "RETRIEVAL UNAVAILABLE" | Show scenarios 1 and 2, which need no search. Scenario 3 would end in ERROR and scenario 4 in HUMAN_REVIEW with no answer. There is no fallback search; say so. |
-| Page will not start | Check you are in the project folder and port 8501 is free; add `--server.port 8502`. |
+| RETRIEVAL UNAVAILABLE | Show scenarios 1 and 2, which need no search. There is no fallback search; say so. |
+| Page will not start | Check you are in the project folder; add `--server.port 8502` if the port is busy. |
 | Anything else during recording | Use the backup recording and say it is a recording. |
 
-Record the backup video yourself after a successful rehearsal.
-
-The React interface (`app.py --api` plus `npm run dev` in `frontend`) is an
-extra view. It was not rechecked in a browser for this script, so do not use it
-unless you rehearse it.
+Record a backup video after a successful rehearsal. The React interface is an
+extra view; do not use it unless you rehearse it.
 
 ## Do not say
 
 - "The model answered from the handbook."
 - "Verified", "accurate", "reliable", "safe", "faster" or "cheaper".
-- "NLI verification works well" or any NLI "accuracy".
 - "AI classifier" for the keyword rules.
 - "High-risk requests are blocked" or "always caught".
 - "Six graphs", "image support", or "an escalation from real logs".
