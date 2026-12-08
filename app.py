@@ -1746,10 +1746,10 @@ def estimator_status_rows() -> list:
     return [
         ("Complexity estimator", "Heuristic rules, not validated",
          "Cue lists in config.py, written without labelled data."),
-        ("Trained classifier", "Not trained",
+        ("Trained classifier", "Not in use",
          "; ".join(blockers[:3]) if blockers else
-         "the splits pass the review-status gate; training has not been "
-         "done and needs the author's go-ahead"),
+         "an offline study can fit one on the train split; the application "
+         "saves and uses none"),
         ("Classification accuracy", NOT_MEASURED,
          "needs approved independent labels"),
         ("Calibrated confidence", NOT_MEASURED,

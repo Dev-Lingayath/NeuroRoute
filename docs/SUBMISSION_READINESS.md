@@ -99,7 +99,7 @@ The specification's "never cut" list, then other must-haves.
 | Reliability lookup | **Partial** | Code and tests only. No calibration records. |
 | Logging | **Tested** | SQLite calls and traces; offline demo saves none. |
 | Honest measurement | **Partial** | Development measurements and an NLI diagnostic only. |
-| Trained routing classifiers | **Not done** | Keyword rules instead. |
+| Trained routing classifiers | **Not in use** | Keyword rules instead. Fitted in an offline study only (`results/dev/model_study/metrics.json`, 8 December). |
 | Streamlit live demo page | **Partial** | No image upload, profile selector or trace export. |
 | Streamlit results page | **Not done** | |
 | Final evaluation | **Not done** | No `evaluate.py --final`. |
@@ -266,7 +266,7 @@ no language model was called. 95% Wilson intervals.
 
 | Item | Status |
 |---|---|
-| train (450), tune (150), calib (150) split files | **Partial** (7 December): the three files and `data/splits_manifest.json` are committed on `feature/graph-explorer-m1`. Test-overlap check and near-duplicate removal: **NOT RUN**. Many routing labels are provisional (`source_prior`). 5 December: the files did not exist |
+| train (450), tune (150), calib (150) split files | **Partial** (7 December): the three files and `data/splits_manifest.json` are committed on `feature/graph-explorer-m1`. Test-overlap check: **NOT RUN**. Near-duplicate check (8 December): none above 0.95. Many routing labels are provisional (`source_prior`). 5 December: the files did not exist |
 | 60-item label audit | **Needs you**: `data/audit/` is empty |
 | Test set (170, approved) | **Needs you**: you must write the questions and keys. The existing draft is AI-generated and seen by the assisting AI. |
 | Risk banks | **Needs you**: AI-drafted. The benign bank is marked approved; the positive bank (60 items) is still draft |

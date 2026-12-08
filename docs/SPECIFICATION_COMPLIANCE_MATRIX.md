@@ -41,9 +41,9 @@ cut by an approved decision).
 | 3 | 10.4 | Named test files | Must | `tests/` | Real | PARTIAL | `test_stats` and `test_grading` added (no bootstrap test, as no bootstrap exists); `test_integration` absent |
 | 4 | 5.1 | Modality gate: text, image, audio | Must | `router.detect_modality` | Mock | PARTIAL | Text works; images and audio refused; no image upload in the app |
 | 5 | 5.2 | Vision extraction and Vision graph | Stretch | none | None | MISSING | Stretch by approved decision |
-| 6 | 5.3 | Two logistic-regression estimators | Must | `router.features`, estimator protocol | Code | MISSING | Keyword rules used; no model trained. The splits now pass the training gate, and `evaluate.py routing` reports confusion matrices for the rules |
+| 6 | 5.3 | Two logistic-regression estimators | Must | `router.fit_estimator`, `evaluate.py model-study` | Real, development only | PARTIAL | Both estimators fitted on train and compared on tune in an offline study; not used by the application, which keeps keyword rules; no confusion matrices on test |
 | 7 | 5.4 | Independent risk gate, rule layer | Must | `router.rule_hits`, `risk_gate` | Real | PARTIAL | Wired; recall 15/30 on calibration items and 10/15 on tune (development figures) |
-| 8 | 5.4 | Risk similarity layer and tuned cutoffs | Must | `router.SimilarityScorer` | Mock | PARTIAL | Wired but off by default; no cutoffs; positive bank draft |
+| 8 | 5.4 | Risk similarity layer and tuned cutoffs | Must | `router.SimilarityScorer` | Mock | PARTIAL | Wired but off by default; no cutoffs; calibration blocked by the draft positive bank |
 | 9 | 4.1 | Composer; high risk always Sentinel | Must | `router.compose` | Real | COMPLETE | |
 | 10 | 4.2 | Fast graph | Must | `executor` | Real flow, scripted model; one live answer | PARTIAL | Live use beyond one answer |
 | 11 | 4.2 | Grounded graph | Must | `executor` | Real search, scripted model | PARTIAL | Never run with a live model |
@@ -66,7 +66,7 @@ cut by an approved decision).
 | 28 | 4.4 | Trace as one object per request, in SQLite | Must | `executor.save_trace` | Mock; live mode | PARTIAL | Offline demo saves none; no export |
 | 29 | 9.1, 12.2 | Tokens, shadow cost, latency per call and request | Must | `shadow_cost`, `Step`, trace totals | Mock; one live | PARTIAL | No per-graph or pipeline measurements |
 | 30 | 8.2 | Hardware, memory, load and timing figures | Must | none | Two NLI diagnostics only | PARTIAL | [TO MEASURE] |
-| 31 | 7.1-7.2 | Splits train 450, tune 150, calib 150 | Must | `data_prep.build_splits`, `dedupe` | Real files | PARTIAL | 450/150/150 built and matching `splits_manifest.json`; near-duplicate and test-overlap checks not run |
+| 31 | 7.1-7.2 | Splits train 450, tune 150, calib 150 | Must | `data_prep.build_splits`, `dedupe` | Real files | PARTIAL | 450/150/150 built and matching `splits_manifest.json`; no near-duplicate above 0.95; test-overlap check not run |
 | 32 | 7.3 | Test set (170) written by the author | Must | `data/test/` (not inspected) | None | BLOCKED | Author must write it; the AI draft does not qualify |
 | 33 | 7.4 | 60-item label audit | Must | `data_prep.audit_sample`, `apply_audit`, `reviewed_view` | Mock | BLOCKED | Tool built and tested on synthetic data; not run on real splits; author labels not given; `data/audit/` empty |
 | 34 | 7.5 | Freeze, `final-eval` tag | Must | none | None | MISSING | |
@@ -89,13 +89,16 @@ cut by an approved decision).
 Rows 3, 6, 7, 8, 31 and 36 and the counts were updated; other rows still
 describe earlier dates.
 
+**Update, 8 December 2026, model study (uncommitted):** rows 6, 8 and 31
+and the counts were updated.
+
 ## Count
 
 | Status | Rows |
 |---|---|
 | COMPLETE | 7 (1, 9, 15, 16, 23, 25, 27) |
-| PARTIAL | 23 |
-| MISSING | 11 (5, 6, 20, 34, 35, 37, 38, 39, 40, 42, 44), of which 4 are stretch |
+| PARTIAL | 24 |
+| MISSING | 10 (5, 20, 34, 35, 37, 38, 39, 40, 42, 44), of which 4 are stretch |
 | BLOCKED | 6 (19, 21, 32, 33, 43, 47) |
 
 ## Deviations

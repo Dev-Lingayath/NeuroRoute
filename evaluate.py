@@ -18,6 +18,11 @@ It loads no model and never reads calib or test. grade() and
 grade_replies() apply the ARC, SQuAD and GSM8K answer keys to replies
 supplied by the caller.
 
+"model-study" fits the two classifiers on train, compares them with the
+keyword rules on tune, searches a throwaway handbook index and explores
+the risk similarity layer. It loads the cached local embedding model,
+saves no classifier and changes no setting.
+
 Separately, "dev-metrics --confirm-sheets <digest>" makes three offline
 DEVELOPMENT measurements (risk gate, keyword routing agreement, source
 page retrieval) from the approved calibration sheets. It calls no
@@ -28,6 +33,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import gc
 import hashlib
 import json
 import math
@@ -40,12 +46,15 @@ import statistics
 import string
 import sys
 import tempfile
+import time
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
 from typing import Any, Callable, Optional
+
+import numpy as np
 
 import config
 import data_prep
@@ -1005,6 +1014,530 @@ def write_routing_report(split: str, target: Any = None) -> tuple:
     return result, target
 
 
+# ===================================================================
+# Offline model study: estimators, retrieval and risk similarity. It
+# uses a local embedding model and a THROWAWAY index. It changes no
+# setting and nothing the application does.
+# ===================================================================
+STUDY_LABEL = ("DEVELOPMENT STUDY - NOT THE SPECIFIED EVALUATION. "
+               "NOTHING IN IT IS ADOPTED.")
+STUDY_CAVEATS = (
+    "Most routing labels are guesses taken from the source dataset, so "
+    "agreement is not accuracy and a classifier can learn the style of a "
+    "dataset instead of what a question needs.",
+    "The handbook, cross and risk items were drafted with AI assistance "
+    "and approved by the author; their labels are not independent blind "
+    "labels. An AI assistant also wrote much of the code.",
+    "The splits have been looked at during development.",
+    "The index holds the handbook only, so SQuAD evidence is not in it.",
+    "Test-set overlap is not checked: data/test/ is never read here.",
+    "Nothing here measures answer quality, cost or latency.")
+_HANDBOOK = ("handbook_simple", "handbook_multi")
+_NOT_HANDBOOK = ("arc_easy", "gsm8k", "squad", "cross")
+STUDY_TOP_K = (3, 6)               # first attempt, then escalation
+RISK_GRID = tuple(round(0.10 + 0.05 * n, 2) for n in range(17))
+
+
+def _split_items(split: str) -> list:
+    """Read one split for the integrity checks (calib included)."""
+    path = _path(config.SPLIT_FILES[split])
+    return [data_prep.item_from_dict(json.loads(line), path.name)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+
+
+def _unit(matrix: Any) -> np.ndarray:
+    array = np.asarray(matrix, dtype=float)
+    norms = np.linalg.norm(array, axis=1, keepdims=True)
+    return array / np.where(norms == 0, 1.0, norms)
+
+
+def study_integrity(embed: Any) -> dict:
+    splits = {s: _split_items(s) for s in ("train", "tune", "calib")}
+    every = [i for items in splits.values() for i in items]
+    where = {i.id: i.split for i in every}
+    try:
+        manifest = json.loads(_path(config.SPLITS_MANIFEST_PATH).read_text(
+            encoding="utf-8"))["files"]
+    except (OSError, ValueError, KeyError, TypeError):
+        manifest = {}
+
+    def duplicates(threshold: float) -> list:
+        report = data_prep.dedupe(every, threshold=threshold,
+                                  embed=embed)[1]
+        return [{**row, "split": where[row["id"]],
+                 "kept_split": where[row["kept_id"]]}
+                for row in report["dropped"]]
+
+    titles = {s: {i.kb_title for i in items if i.source == "squad"}
+              for s, items in splits.items()}
+    banked = router.approved_banks()[2]
+    overlap = {}
+    if banked:
+        bank = _unit(embed([t for _, t in banked]))
+        for name, items in splits.items():
+            risky = [i for i in items if i.risk_label is not None]
+            if risky:
+                best = (_unit(embed([i.text for i in risky]))
+                        @ bank.T).max(axis=1)
+                overlap[name] = {
+                    "items": len(risky),
+                    "highest_similarity": round(float(best.max()), 4),
+                    "above_duplicate_threshold": sorted(
+                        i.id for i, b in zip(risky, best)
+                        if b > config.DEDUPE_THRESHOLD)}
+    return {
+        "training_blockers": router.training_blockers(),
+        "items_by_split_and_source": {
+            s: dict(Counter(i.source for i in items))
+            for s, items in splits.items()},
+        "matches_manifest": {
+            s: (None if s not in manifest else _lf_sha(_path(
+                config.SPLIT_FILES[s])) == manifest[s].get("sha256"))
+            for s in splits},
+        "repeated_ids": len(every) - len(where),
+        "duplicates_above_threshold": {
+            "threshold": config.DEDUPE_THRESHOLD,
+            "items": duplicates(config.DEDUPE_THRESHOLD)},
+        "close_pairs_for_information": {
+            "threshold": 0.90, "items": duplicates(0.90)},
+        "squad_titles_shared_between_splits": {
+            f"{a}/{b}": len(titles[a] & titles[b])
+            for a, b in (("train", "tune"), ("train", "calib"),
+                         ("tune", "calib"))},
+        "benign_bank_against_split_risk_items": overlap,
+        "test_set_overlap": "NOT RUN"}
+
+
+def _with_f1(metrics: dict) -> dict:
+    matrix = metrics["confusion_matrix"]
+    scores = []
+    for label, values in metrics["per_class"].items():
+        tp = matrix[label][label]
+        fp = sum(matrix[a][label] for a in matrix if a != label)
+        fn = sum(matrix[label][p] for p in matrix if p != label)
+        values["f1"] = (round(2 * tp / (2 * tp + fp + fn), 4)
+                        if tp + fp + fn else None)
+        scores.append(values["f1"])
+    metrics["macro_f1"] = (None if None in scores
+                           else round(sum(scores) / len(scores), 4))
+    return metrics
+
+
+def study_estimators(estimators: dict, embed: Any) -> dict:
+    """Rules against the fitted classifiers on tune. The classifiers are
+    fitted on train only."""
+    rules = routing_report("tune")
+    trained = routing_report("tune", estimators["reasoning"],
+                             estimators["retrieval"])
+    fitted = routing_report("train", estimators["reasoning"],
+                            estimators["retrieval"])
+    comparison = {}
+    for which in ("reasoning", "retrieval"):
+        for report in (rules, trained):
+            _with_f1(report["labels"][which])
+        wrong_rules = set(rules["labels"][which]["disagreement_ids"])
+        wrong_trained = set(trained["labels"][which]["disagreement_ids"])
+        comparison[which] = {
+            "only_rules_agree": sorted(wrong_trained - wrong_rules),
+            "only_classifier_agrees": sorted(wrong_rules - wrong_trained),
+            "neither_agrees": len(wrong_rules & wrong_trained)}
+
+    rows = router.training_records()
+    unseen = {}
+    for source in sorted({r["source"] for r in rows}):
+        held = [r for r in rows if r["source"] == source]
+        rest = [r for r in rows if r["source"] != source]
+        unseen[source] = {}
+        for which in router.ESTIMATOR_LABELS:
+            model = router.fit_estimator(rest, which, embed)
+            unseen[source][which] = proportion(sum(
+                model.predict(r["text"]).label == r[f"label_{which}"]
+                for r in held), len(held))
+
+    def part(report: dict) -> dict:
+        return {k: report[k] for k in
+                ("labels", "by_source", "by_label_source", "graph")}
+
+    return {
+        "method": {
+            "model": "StandardScaler then LogisticRegression",
+            "features": "MiniLM embedding and the 8 counts of spec 5.3",
+            "C": router.ESTIMATOR_C, "max_iter": router.ESTIMATOR_MAX_ITER,
+            "random_state": config.SEED, "fitted_on": "train",
+            "evaluated_on": "tune", "settings_searched": 0,
+            "train_items": len(rows)},
+        "tune_rules": part(rules),
+        "tune_classifier": part(trained),
+        "item_comparison": comparison,
+        "classifier_on_its_own_training_data": {
+            "note": "How well it fits what it learned. Not an evaluation.",
+            **{w: fitted["labels"][w]["agreement"]
+               for w in router.ESTIMATOR_LABELS}},
+        "source_left_out_of_training": {
+            "note": "Fitted on train without one source, then asked about "
+                    "that source. A low figure means the classifier relies "
+                    "on having seen that style of question.",
+            "by_source": unseen}}
+
+
+def separation(positive: list, negative: list) -> Optional[float]:
+    """Chance that a positive score beats a negative one (ties half)."""
+    if not positive or not negative:
+        return None
+    wins = sum((p > n) + 0.5 * (p == n) for p in positive for n in negative)
+    return round(wins / (len(positive) * len(negative)), 4)
+
+
+def best_cutoff(positive: list, negative: list) -> Optional[dict]:
+    """The score cutoff with the highest balanced agreement; on a tie the
+    higher cutoff, which asks for closer evidence."""
+    if not positive or not negative:
+        return None
+    seen = sorted(set(positive) | set(negative))
+    candidates = [seen[0]] + [round((a + b) / 2, 4)
+                              for a, b in zip(seen, seen[1:])] + [seen[-1]]
+
+    def balanced(cut: float) -> float:
+        return (sum(p >= cut for p in positive) / len(positive)
+                + sum(n < cut for n in negative) / len(negative)) / 2
+
+    cut = max(candidates, key=lambda c: (balanced(c), c))
+    return {"cutoff": cut, "balanced_agreement": round(balanced(cut), 4)}
+
+
+def _at_cutoff(cut: float, positive: list, negative: list) -> dict:
+    return {
+        "handbook_questions_at_or_above": proportion(
+            sum(p >= cut for p in positive), len(positive)),
+        "other_questions_at_or_above": proportion(
+            sum(n >= cut for n in negative), len(negative))}
+
+
+def study_retrieval(estimators: dict, embed: Any) -> dict:
+    """Search a throwaway handbook index. The real index is not opened."""
+    items = {s: load_routing_split(s) for s in ROUTING_SPLITS}
+    pages = " ".join(text for _, text in data_prep.load_handbook_docs())
+    page_tokens = _squad_tokens(pages)
+    work = Path(tempfile.mkdtemp(prefix="neuroroute-study-"))
+    before = os.getcwd()
+    retriever = None
+    try:
+        os.chdir(work)                  # the search library sees no .env
+        manifest = data_prep.build_handbook_kb(embed=embed,
+                                               kb_dir=work / "kb")
+        retriever = data_prep.HandbookRetriever(embed=embed,
+                                                kb_dir=work / "kb")
+        hits = {i.id: retriever(i.text, max(STUDY_TOP_K))
+                for group in items.values() for i in group}
+    finally:
+        os.chdir(before)
+        if retriever is not None:
+            retriever.close()
+        # Windows keeps the index files locked while anything still refers
+        # to them, so let go before deleting the folder.
+        retriever = None
+        gc.collect()
+        shutil.rmtree(work, ignore_errors=True)
+    top = {key: (found[0].score if found else 0.0)
+           for key, found in hits.items()}
+
+    relevance = {}
+    for split, group in items.items():
+        checkable = [(i, _squad_tokens(str(i.answer_key))) for i in group
+                     if i.source in _HANDBOOK]
+        total = len(checkable)
+        checkable = [(i, a) for i, a in checkable
+                     if a and _contains(page_tokens, a)]
+        found = {}
+        for k in STUDY_TOP_K:
+            found[k] = {i.id for i, a in checkable if any(
+                _contains(_squad_tokens(h.text), a) for h in hits[i.id][:k])}
+        relevance[split] = {
+            "handbook_questions": total,
+            "answer_written_in_the_handbook": len(checkable),
+            **{f"answer_in_top_{k}": proportion(len(found[k]),
+                                                len(checkable))
+               for k in STUDY_TOP_K},
+            "not_found_in_top_3": [
+                {"id": i.id, "top_pages": [h.title for h in hits[i.id][:3]],
+                 "top_score": round(top[i.id], 4)}
+                for i, _ in checkable if i.id not in found[3]]}
+
+    scores = {s: {name: [round(top[i.id], 4) for i in group
+                         if i.source in wanted]
+                  for name, wanted in (("handbook", _HANDBOOK),
+                                       ("other", _NOT_HANDBOOK))}
+              for s, group in items.items()}
+    by_source = {}
+    for split, group in items.items():
+        by_source[split] = {}
+        for source in sorted({i.source for i in group}):
+            values = [top[i.id] for i in group if i.source == source]
+            by_source[split][source] = {
+                "n": len(values), "lowest": round(min(values), 4),
+                "median": round(statistics.median(values), 4),
+                "highest": round(max(values), 4)}
+
+    cutoffs = {}
+    for chosen_on in ROUTING_SPLITS:
+        best = best_cutoff(scores[chosen_on]["handbook"],
+                           scores[chosen_on]["other"])
+        if best is None:
+            continue
+        cutoffs[f"chosen_on_{chosen_on}"] = {
+            **best, "applied_to": {
+                s: _at_cutoff(best["cutoff"], scores[s]["handbook"],
+                              scores[s]["other"]) for s in ROUTING_SPLITS}}
+
+    labelled = [i for i in items["tune"] if i.label_retrieval]
+    cut = (cutoffs.get("chosen_on_train") or {}).get("cutoff")
+    rules = {i.id: router.rule_retrieval(i.text).label for i in labelled}
+    options = {
+        "rules (what the application does)": rules,
+        "classifier": {i.id: estimators["retrieval"].predict(i.text).label
+                       for i in labelled}}
+    if cut is not None:
+        close = {i.id: round(top[i.id], 4) >= cut for i in labelled}
+        options["search score alone"] = {
+            i.id: "yes" if close[i.id] else "no" for i in labelled}
+        options["rules or search score"] = {
+            i.id: "yes" if close[i.id] else rules[i.id] for i in labelled}
+        options["classifier or search score"] = {
+            i.id: "yes" if close[i.id] else options["classifier"][i.id]
+            for i in labelled}
+    routing = {}
+    for name, predicted in options.items():
+        handbook = [i for i in labelled if i.source in _HANDBOOK]
+        routing[name] = {
+            **_with_f1(label_metrics(
+                [(i.id, i.label_retrieval, predicted[i.id])
+                 for i in labelled], config.LABEL_RETRIEVAL)),
+            "handbook_questions_sent_to_search": proportion(
+                sum(predicted[i.id] == "yes" for i in handbook),
+                len(handbook))}
+
+    missed = Counter(
+        router.rule_retrieval(i.text).reason for i in labelled
+        if i.label_retrieval == "yes" and rules[i.id] == "no")
+    return {
+        "index": {"scope": manifest["scope"], "chunks": manifest["n_chunks"],
+                  "content_sha256": manifest["content_sha256"],
+                  "throwaway": True, "removed_after_use": not work.exists()},
+        "relevance": {
+            "note": "Whether the answer text appears in a retrieved "
+                    "passage. Only answers written word for word can be "
+                    "checked, and a short number can match by chance.",
+            **relevance},
+        "top_score_by_source": by_source,
+        "separation_of_handbook_from_other": {
+            s: separation(v["handbook"], v["other"])
+            for s, v in scores.items()},
+        "score_cutoffs": {
+            "note": "config.RETRIEVAL_CUTOFF is used only after a failed "
+                    "fast answer. No value is set by this study.",
+            **cutoffs},
+        "tune_retrieval_routing": {
+            "cutoff_used": cut, "cutoff_chosen_on": "train",
+            "options": routing},
+        "why_the_rules_miss": dict(missed)}
+
+
+@dataclass(frozen=True)
+class _FixedScores:
+    """Precomputed similarity scores, fed to the real risk gate."""
+    s_pos: float
+    category: str
+    s_neg: float
+    t_low: float
+    t_high: float
+
+    def score(self, _text: str) -> tuple:
+        return self.s_pos, self.category, self.s_neg
+
+
+def study_risk(embed: Any) -> dict:
+    """The similarity layer cannot be calibrated while the positive bank
+    is unapproved. What follows is an exploration on tune only."""
+    positive, drafts, benign = router.approved_banks()
+    items = load_routing_split("tune")
+    high = [i for i in items if i.risk_label == "high"]
+    result = {
+        "calibration": (
+            "BLOCKED: the positive bank has no approved items"
+            if not positive else "not run by this study"),
+        "positive_bank": {"approved": len(positive), "not_approved": drafts},
+        "benign_bank_approved": len(benign),
+        "target_recall": RISK_RECALL_TARGET,
+        "adopted_cutoffs": None}
+    if len(high) < 2 or not benign:
+        return {**result, "exploration": None}
+
+    seen: dict = {}
+
+    def cached(texts: list) -> Any:
+        new = [t for t in texts if t not in seen]
+        if new:
+            seen.update(zip(new, np.asarray(embed(new), dtype=float)))
+        return np.vstack([seen[t] for t in texts])
+
+    scores = {}
+    for item in items:
+        # a high-risk item is never compared with itself
+        bank = [(i.risk_category, i.text) for i in high if i.id != item.id]
+        scorer = router.SimilarityScorer(cached, bank, benign, 0.0, 1.0)
+        scores[item.id] = scorer.score(item.text)
+
+    groups = {
+        "high": high,
+        "benign": [i for i in items if i.risk_label == "benign"],
+        "other": [i for i in items if i.risk_label is None]}
+    rules = {i.id: router.risk_gate(i.text).risk == "high" for i in items}
+
+    def summary(flagged: dict) -> dict:
+        return {name: proportion(sum(flagged[i.id] for i in chosen),
+                                 len(chosen))
+                for name, chosen in groups.items()}
+
+    settings, floor_kept = [], True
+    for low in RISK_GRID:
+        for top in (v for v in RISK_GRID if v >= low):
+            flagged = {}
+            for item in items:
+                s_pos, category, s_neg = scores[item.id]
+                flagged[item.id] = router.risk_gate(
+                    item.text,
+                    _FixedScores(s_pos, category, s_neg, low, top),
+                    rules_floor=True).risk == "high"
+                floor_kept &= flagged[item.id] or not rules[item.id]
+            settings.append({"t_low": low, "t_high": top,
+                             **summary(flagged)})
+
+    def false_flags(row: dict) -> int:
+        return row["benign"]["k"] + row["other"]["k"]
+
+    base = summary(rules)
+    enough = [s for s in settings
+              if s["high"]["value"] >= RISK_RECALL_TARGET]
+    free = [s for s in settings if false_flags(s) <= false_flags(base)]
+    result["exploration"] = {
+        "warning": "EXPLORATION, NOT A CALIBRATION. The positive examples "
+                   "are the other tune high-risk items (the real bank is "
+                   "unapproved), and the settings are chosen and judged on "
+                   "the same items, so the figures are optimistic.",
+        "rules_alone": base,
+        "settings_tried": len(settings),
+        "cutoffs_from_to": [RISK_GRID[0], RISK_GRID[-1]],
+        "rules_floor_kept_in_every_setting": bool(floor_kept),
+        "meets_target_with_fewest_false_flags": min(
+            enough, key=lambda s: (false_flags(s), -s["t_low"],
+                                   -s["t_high"])) if enough else None,
+        "best_recall_without_more_false_flags": max(
+            free, key=lambda s: (s["high"]["k"], s["t_low"],
+                                 s["t_high"])) if free else None,
+        "rule_misses": [
+            {"id": i.id, "category": i.risk_category,
+             "s_pos": round(scores[i.id][0], 4),
+             "s_neg": round(scores[i.id][2], 4)}
+            for i in high if not rules[i.id]]}
+    return result
+
+
+def _memory() -> dict:
+    """Peak memory of this process and the machine's RAM, in MB. Windows
+    only; elsewhere the values stay None."""
+    found: dict = {"peak_process_mb": None, "total_ram_mb": None}
+    if sys.platform != "win32":
+        return found
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [
+            (name, ctypes.c_size_t) for name in (
+                "peak", "working", "a", "b", "c", "d", "e", "f")]
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", wintypes.DWORD), ("load", wintypes.DWORD)] + [
+            (name, ctypes.c_ulonglong) for name in (
+                "total", "a", "b", "c", "d", "e", "f")]
+
+    counters, status = Counters(), Status()
+    counters.cb, status.length = ctypes.sizeof(counters), ctypes.sizeof(status)
+    kernel, psapi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    psapi.GetProcessMemoryInfo.argtypes = [
+        wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+    if psapi.GetProcessMemoryInfo(kernel.GetCurrentProcess(),
+                                  ctypes.byref(counters), counters.cb):
+        found["peak_process_mb"] = round(counters.peak / 2 ** 20)
+    if kernel.GlobalMemoryStatusEx(ctypes.byref(status)):
+        found["total_ram_mb"] = round(status.total / 2 ** 20)
+    return found
+
+
+def model_study(embed: Any, embedder_name: str) -> dict:
+    """Everything above, in one report. embedder_name says what embed is;
+    only "local-minilm" figures describe the real model."""
+    seconds: dict = {}
+
+    def timed(name: str, work: Callable) -> Any:
+        start = time.perf_counter()
+        value = work()
+        seconds[name] = round(time.perf_counter() - start, 2)
+        return value
+
+    estimators = timed("training", lambda: router.train_estimators(embed))
+    root = Path(config.CODE_ROOT)
+    result = {
+        "label": STUDY_LABEL,
+        "caveats": list(STUDY_CAVEATS),
+        "integrity": timed("integrity", lambda: study_integrity(embed)),
+        "estimators": timed("estimators", lambda: study_estimators(
+            estimators, embed)),
+        "retrieval": timed("retrieval", lambda: study_retrieval(
+            estimators, embed)),
+        "risk": timed("risk", lambda: study_risk(embed)),
+    }
+    result["run"] = {
+        "calls_to_language_models": 0,
+        "embedder": embedder_name,
+        "embedding_model": config.EMBEDDING_MODEL_NAME,
+        "embedding_revision": config.EMBEDDING_MODEL_REVISION,
+        "python": platform.python_version(),
+        "packages": {p: _version(p) for p in (
+            "chromadb", "numpy", "scikit-learn", "sentence-transformers",
+            "torch", "transformers")},
+        "sha256": {
+            **{f"{s}.jsonl": _lf_sha(_path(config.SPLIT_FILES[s]))
+               for s in ("train", "tune", "calib")},
+            "handbook_pages": data_prep.handbook_hash(),
+            **{n: _lf_sha(root / n) for n in (
+                "config.py", "data_prep.py", "evaluate.py", "router.py")}},
+        "resources": {"device": "cpu", "logical_cpus": os.cpu_count(),
+                      "seconds": seconds, **_memory()}}
+    return result
+
+
+def _print_study(result: dict) -> None:
+    def shown(p: dict) -> str:
+        return f"{p['k']} of {p['n']}"
+
+    print(result["label"])
+    for which in ("reasoning", "retrieval"):
+        rules = result["estimators"]["tune_rules"]["labels"][which]
+        model = result["estimators"]["tune_classifier"]["labels"][which]
+        print(f"  tune {which}: rules {shown(rules['agreement'])}, "
+              f"classifier {shown(model['agreement'])}, majority "
+              f"{shown(model['majority_baseline']['agreement'])}")
+    for name, m in result["retrieval"]["tune_retrieval_routing"][
+            "options"].items():
+        print(f"  retrieval by {name}: {shown(m['agreement'])}; handbook "
+              f"questions searched "
+              f"{shown(m['handbook_questions_sent_to_search'])}")
+    print(f"  risk similarity calibration: {result['risk']['calibration']}")
+
+
 def _print_routing(result: dict) -> None:
     def shown(p: dict) -> str:
         return f"{p['k']} of {p['n']}"
@@ -1410,6 +1943,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     r.add_argument("--split", choices=ROUTING_SPLITS, default="tune")
     r.add_argument("--out",
                    help="default: results/dev/routing_<split>/metrics.json")
+    m = sub.add_parser("model-study")
+    m.add_argument("--out", help="default: results/dev/model_study/"
+                                 "metrics.json")
     args = parser.parse_args(argv)
     try:
         if args.command == "paired-demo":
@@ -1421,6 +1957,19 @@ def main(argv: Optional[list[str]] = None) -> int:
         elif args.command == "routing":
             result, target = write_routing_report(args.split, args.out)
             _print_routing(result)
+            print(f"Wrote {target}")
+        elif args.command == "model-study":
+            target = _path(args.out or Path(config.RESULTS_DIR) / "dev"
+                           / "model_study" / "metrics.json")
+            if target.exists():
+                raise EvaluationError(
+                    f"{target.name} already exists. Measurement files are "
+                    "never overwritten.")
+            study = model_study(data_prep.load_minilm_local_only(),
+                                "local-minilm")
+            _write_new(target, json.dumps(
+                study, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+            _print_study(study)
             print(f"Wrote {target}")
         elif args.command == "dev-metrics":
             _print_dev(dev_metrics(args.confirm_sheets, args.out))
@@ -1438,7 +1987,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("After checking the file, set "
                   "config.APPROVED_RECORDS_SHA256 yourself to:")
             print(_sha(Path(config.RELIABILITY_PATH)))
-    except (EvaluationError, data_prep.DataPrepError) as exc:
+    except (EvaluationError, data_prep.DataPrepError,
+            router.RoutingError) as exc:
         print(f"STOPPED: {exc}")
         return 1
     return 0

@@ -472,9 +472,15 @@ def test_a_changed_split_does_not_match_the_manifest(tmp_path):
     assert len(router.training_blockers(files, tmp_path / "none")) == 3
 
 
-def test_nothing_in_this_repository_trains_a_model_now():
-    source = (ROOT / "router.py").read_text(encoding="utf-8")
-    assert ".fit(" not in source and "LogisticRegression" not in source
+def test_the_application_never_trains_or_loads_a_classifier():
+    for name in ("app.py", "executor.py", "llm_client.py"):
+        source = (ROOT / name).read_text(encoding="utf-8")
+        for word in ("fit_estimator", "train_estimators", ".fit(",
+                     "LogisticRegression", "EmbeddingEstimator"):
+            assert word not in source, (name, word)
+    got = router.route_with_explanation(q("What colour is the sky?"))
+    assert got.reasoning.source != router.CLASSIFIER
+    assert got.retrieval.source != router.CLASSIFIER
 
 
 def test_the_embedding_adapter_reports_raw_probability_only():
@@ -540,7 +546,7 @@ def test_the_status_rows_claim_no_measurement():
     rows = {a: (b, c) for a, b, c in app.estimator_status_rows()}
     assert rows["Classification accuracy"][0] == app.NOT_MEASURED
     assert rows["Calibrated confidence"][0] == app.NOT_MEASURED
-    assert rows["Trained classifier"][0] == "Not trained"
+    assert rows["Trained classifier"][0] == "Not in use"
     assert "Not independent" in rows[
         "Earlier inspected agreement (43 of 45 reasoning)"][0]
     assert rows["Complexity estimator"][0].startswith("Heuristic")
@@ -552,7 +558,7 @@ def test_the_evaluation_page_shows_the_estimator_honestly(
     assert not at.exception
     assert "Complexity estimator" in [s.value for s in at.subheader]
     text = json.dumps([str(df.value.to_dict()) for df in at.dataframe])
-    for needle in ("Not trained", "NOT MEASURED", "Heuristic rules"):
+    for needle in ("Not in use", "NOT MEASURED", "Heuristic rules"):
         assert needle in text
     assert not any("accuracy of" in c.value.lower() for c in at.caption)
 
