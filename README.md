@@ -57,7 +57,7 @@ The current implementation is an **offline prototype**. Its routing, graph execu
 - Wilson confidence-interval calculation.
 - SQLite call and trace logging code.
 
-The full local test suite last reported **1742 passed** on 6 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+The full local test suite last reported **2558 passed** on 8 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
 
 Every node record now says what did the work (real, scripted, fake or not labelled). Latency estimates use real timings only and show NOT MEASURED otherwise; estimates are stored apart from measurements and never affect routing (Phase 4, workstream D). No real model latency has been measured.
 
@@ -67,15 +67,15 @@ The similarity risk layer is wired but **off by default** (Phase 4, workstream C
 
 A paired evaluation harness (`python evaluate.py paired-demo`, Phase 4 workstream E) runs each input through the adaptive pipeline and three fixed baselines (always-small, always-large, fixed full pipeline) and writes a structural report with no question or answer text. Its demo uses scripted replies, so it reports no valid latency and no answer quality (both NOT MEASURED), and **no improvement over a fixed pipeline is claimed**.
 
-The complexity estimator (`router.estimate_complexity`, Phase 4 workstream B) returns one explainable result: a level (direct, reasoning, grounded, grounded reasoning, calculation), the reasoning and retrieval labels with the cue words behind them, and an `uncertain` flag where only weak wording was seen. The cue lists in `config.py` were drafted by Claude without any labelled example. They are heuristic rules, **not a trained or validated classifier**; accuracy and calibrated confidence are NOT MEASURED. Training is refused until approved train, tune and calibration splits exist (`router.training_blockers`). Risk is decided separately and cannot be lowered by the estimate.
+The complexity estimator (`router.estimate_complexity`, Phase 4 workstream B) returns one explainable result: a level (direct, reasoning, grounded, grounded reasoning, calculation), the reasoning and retrieval labels with the cue words behind them, and an `uncertain` flag where only weak wording was seen. The cue lists in `config.py` were drafted by Claude without any labelled example. They are heuristic rules, **not a trained or validated classifier**; accuracy and calibrated confidence are NOT MEASURED. Training is refused unless every split item has the review status its source requires and the split files match their manifest (`router.training_blockers`). The built splits pass this gate, but no classifier has been trained. Risk is decided separately and cannot be lowered by the estimate.
 
 ### Partially implemented
 
 - Reasoning and retrieval decisions use keyword rules, not trained classifiers.
-- Embedding-similarity risk logic exists but is not connected to the application risk gate.
+- Embedding-similarity risk logic is connected to the risk gate but off by default, with no cutoffs.
 - Image inputs are recognised and refused; image text extraction and audio processing are not implemented.
 - Reliability lookup code exists, but there are no approved calibration records.
-- `evaluate.py` prepares calibration outcomes and grading sheets, and makes offline [development measurements](#development-measurements); it does not produce final evaluation metrics.
+- `evaluate.py` prepares calibration outcomes and grading sheets, and makes offline [development measurements](#development-measurements); it does not produce final evaluation metrics. It also grades ARC, SQuAD and GSM8K replies against their keys and measures [routing against the split labels](#routing-evaluation-and-grading).
 - The Streamlit interface has seven pages (Overview, Playground, Live Graph Explorer, Execution Traces, Models & Components, Evaluation, Configuration & Budgets). They show only what the backend recorded or what files contain, and mark everything else NOT MEASURED. It is offline by default, with an opt-in live mode. It has no measured baseline comparison, accuracy or calibration figures, because none exist.
 - Trace saving depends on the mode. The default offline demonstration does **not** save traces. The opt-in live mode saves a redacted trace of each request to a SQLite database under `logs/`. The Execution Traces page reads saved traces read-only, and shows traces saved before per-node records existed as a plan only.
 
@@ -153,7 +153,7 @@ Both interfaces have **Older** and **Newest** buttons on Execution Traces. The A
   - SDK retries and redirects disabled; any retry is made by `LLMClient` and counts towards the cap.
 - A validated evidence check. A local NLI model can be [switched on](#optional-local-evidence-check) but is off by default. The real model has been run directly in a smoke test, but not yet through the application's pages or API, and it showed [false contradictions](#smoke-test-of-the-real-model).
 - Trained routing classifiers.
-- A connected embedding-similarity risk layer.
+- A calibrated embedding-similarity risk layer.
 - Working image/vision and audio processing routes.
 - Completed baselines, calibration, the specified metrics, answer-accuracy measurement, and final evaluation.
 
@@ -471,7 +471,7 @@ Run the complete test suite:
 
 A clone needs no exclusions: no committed test uses the uncommitted drafts or the private review sheets. The author's working copy also holds an uncommitted draft test, which has to be excluded there with pytest's `--ignore` option. The React logic tests need Node.js (version 23.6.1 was used).
 
-Last result: **2136 passed** (7 December 2026), on a copy of the files to be committed, on the author's machine. A fresh clone on another machine has not been tested.
+Last result: **2558 passed** (8 December 2026), in the author's working copy with the uncommitted draft test excluded. A fresh clone on another machine has not been tested.
 
 Tests use fake model components and synthetic test data. A passing test suite establishes tested software behaviour under those test conditions; it does not establish answer accuracy, safety performance on real users, model quality, or cost/latency performance.
 
@@ -505,7 +505,8 @@ Generated model files, vector-index data, local databases, caches, secrets, and 
 - The Acme Ltd handbook is fictional and synthetic.
 - Handbook questions, cross-items, and risk-bank examples were drafted with AI assistance.
 - The 30 benign-lookalike risk examples were reviewed and approved by the author. Their labels were AI-proposed and author-approved, not independently blind-labelled.
-- Other risk-bank and training/tuning items remain drafts or pending review.
+- The 60 positive risk-bank examples remain drafts.
+- The train (450), tune (150) and calibration (150) split files are built. Public dataset rows are marked `public_dataset` in train and tune and `approved` in calibration; the project's own rows are `approved`. Most routing labels are guesses from the source. Near-duplicate and test-overlap checks have not been run.
 - No calibration records exist, and the approval fingerprints in `config.py` are unset.
 - The author approved 25 handbook and 45 risk calibration items and confirmed them as final for the development measurements below. The items were AI-drafted.
 
@@ -526,7 +527,37 @@ The draft test set and private review material are intentionally not included in
 
 ### Evaluation results
 
-**The specified evaluation has not been run.** Answer accuracy, cost, latency, reliability and baseline comparisons remain unmeasured. Do not interpret the 999 passing unit tests as evaluation results.
+**The specified evaluation has not been run.** Answer accuracy, cost, latency, reliability and baseline comparisons remain unmeasured. Do not interpret passing unit tests as evaluation results.
+
+### Routing evaluation and grading
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 evaluate.py routing --split tune
+```
+
+It compares the routing decisions with the labels in `train` or `tune`: confusion matrices, a majority-class baseline, over-routing and under-routing, graph agreement, figures by source, and the risk rules' precision and recall. It loads no model, makes no call and never reads the calibration or test data. A result file is written once, so the command above stops while the committed result exists. To measure again, name a new file:
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 evaluate.py routing --split tune --out results/dev/routing_tune_rerun/metrics.json
+```
+
+The command prints a warning if the split no longer matches `splits_manifest.json`.
+
+> **DEVELOPMENT MEASUREMENTS — NOT THE SPECIFIED EVALUATION.** Most labels are guesses from the source dataset, so agreement is not accuracy. The handbook, cross and risk items were **AI-drafted and author-approved**, and their labels are not independent blind labels. An AI assistant also wrote much of the routing code, so the results may be optimistic.
+
+From [`results/dev/routing_tune/metrics.json`](results/dev/routing_tune/metrics.json), measured on 8 December 2026 with the keyword rules:
+
+| Measure | Rules | Comparison |
+|---|---|---|
+| Reasoning label agreement | 123 of 135 | always "simple": 75 of 135 |
+| Retrieval label agreement | 76 of 135 | always "yes": 69 of 135 |
+| Items needing retrieval routed without it | 59 of 69 | |
+| High-risk items caught | 10 of 15 | specification target: recall 0.95 |
+| Flagged items that were high-risk | 10 of 12 | |
+
+**Retrieval routing is weak**: most handbook and SQuAD questions are routed without retrieval. The rules were not changed in response to these figures.
+
+`evaluate.grade` applies the specification's rules: ARC letter match, GSM8K number match, and SQuAD normalised reference contained, as whole words, in the answer. A reply needs exactly one `ANSWER:` value. For GSM8K the number must come first and only listed units may follow, so a correct reply with a counting word ("18 apples") is marked wrong. SQuAD containment accepts "not Paris" for "Paris", and the usual normalisation drops decimal points and minus signs. A missing reply counts against the correct fraction. Handbook, cross and risk items are never graded by code. No model reply has been graded, so there is no accuracy figure.
 
 ### Development measurements
 
@@ -617,7 +648,7 @@ The most important gaps between the current prototype and the intended system ar
 
 1. Test live mode beyond the single real answer so far, and verify the large model. Live calls stay disabled by default, and the no-paid-usage policy and explicit call safeguards still apply.
 2. Train and validate the routing classifiers.
-3. Improve high-risk detection, including connecting and evaluating the embedding-similarity risk layer, and measure it on data not used to build it.
+3. Improve high-risk detection, including calibrating and evaluating the embedding-similarity risk layer, which is connected but switched off, and measure it on data not used to build it.
 4. Try the local evidence model for real, validate it, and add a real verifier.
 5. Decide whether image/vision support is feasible within the remaining scope.
 6. Complete data review and calibration preparation.
@@ -682,6 +713,8 @@ In particular:
 - On 7 December 2026, Claude Code made stored traces more complete: execution events, a start time, a schema version, the kind of each failure (check, limit, block or error) and an interrupted verifier re-ask shown as attempted but not completed. Changes to `config.py`, `executor.py`, `app.py`, `frontend/src/lib/api.ts` and `frontend/src/lib/lifecycle.ts`, and the new `tests/test_trace_persistence.py`. No routing, status or check rule was changed.
 - On 7 December 2026, Claude Code added trace diagnostics (failed and retried model calls, code version, knowledge-base identity) and the "Trace diagnostics" section of this file. Changes to `config.py`, `llm_client.py`, `executor.py`, `app.py` and `tests/test_trace_persistence.py` (schema version number), and the new `tests/test_trace_diagnostics.py`. No retry count or timing, routing, status or check rule was changed.
 - On 8 December 2026, Claude Code added trace retrieval: pages of older traces, lookup by request ID, answer attempts, stored events and diagnostics, and the "Looking at stored traces" section of this file. Changes to `app.py`, `frontend/src/lib/api.ts` and `frontend/src/components/Traces.tsx`, and the new `tests/test_trace_retrieval.py`. No routing, status or check rule was changed.
+- On 8 December 2026, Claude Code added offline answer grading, the `evaluate.py routing` command and its two result files, and changed the training gate to follow the split review rules. Changes to `evaluate.py`, `router.py`, `config.py`, `data_prep.py`, `app.py`, this file and the compliance matrix; tests in the new `tests/test_grading.py` and `tests/test_stats.py`, and in `tests/test_evaluate.py`, `tests/test_complexity.py` and `tests/test_similarity_wiring.py`. No routing behaviour was changed.
+- On 8 December 2026, after a self-review, Claude Code made GSM8K grading stricter, counted missing replies, added the AI-drafting disclosure and a manifest warning to routing results, made the training gate always check the project's splits, regenerated the two routing result files and added regression tests. Changes to `evaluate.py`, `router.py`, `tests/test_grading.py`, `tests/test_evaluate.py`, `tests/test_complexity.py`, this file and `docs/SUBMISSION_READINESS.md`.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
 

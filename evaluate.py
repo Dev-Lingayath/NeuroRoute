@@ -8,9 +8,15 @@ Commands (in this order):
   build-records            counts per exact path -> reliability.json
 
 It reads ONLY the calibration split, and checks every item against the
-author's confirmed decisions. It never grades an answer, never
-reports accuracy, and has no --final command yet. Collection is off by
+author's confirmed decisions. Calibration answers are graded by the
+author, never by this code. There is no --final command yet. Collection is off by
 default (config.CALIBRATION_MODE_ENABLED).
+
+"routing [--split train|tune]" compares the routing decisions with the
+split labels: confusion matrices, majority baselines and the risk rules.
+It loads no model and never reads calib or test. grade() and
+grade_replies() apply the ARC, SQuAD and GSM8K answer keys to replies
+supplied by the caller.
 
 Separately, "dev-metrics --confirm-sheets <digest>" makes three offline
 DEVELOPMENT measurements (risk gate, keyword routing agreement, source
@@ -24,14 +30,17 @@ import contextlib
 import csv
 import hashlib
 import json
+import math
 import os
 import platform
 import re
 import secrets
 import shutil
 import statistics
+import string
 import sys
 import tempfile
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from importlib import metadata
@@ -638,6 +647,390 @@ def dev_metrics(confirm: str, target: Any = None, embed: Any = None) -> dict:
     return result
 
 
+# ===================================================================
+# Grading (spec 7.1). Only the three public sources have a key a program
+# can apply. Everything else is graded by the author, never by code.
+# ===================================================================
+AUTO_GRADED = ("arc_easy", "squad", "gsm8k")
+_ARTICLES = re.compile(r"\b(a|an|the)\b")
+# Dashes that a model may type as a minus sign.
+_MINUS = str.maketrans(dict.fromkeys("\u2012\u2013\u2212\ufe63\uff0d", "-"))
+# The only words allowed after a GSM8K number. Anything else (million,
+# dozen, "or 20") could change the value, so the answer is not accepted.
+_UNITS = frozenset((
+    "dollar dollars cent cents rupee rupees usd inr percent "
+    "second seconds minute minutes hour hours day days week weeks "
+    "month months year years "
+    "mm cm m km meter meters metre metres kilometer kilometers "
+    "kilometre kilometres inch inches foot feet yard yards mile miles "
+    "g kg gram grams kilogram kilograms ounce ounces pound pounds "
+    "ml liter liters litre litres cup cups gallon gallons").split())
+
+
+@dataclass(frozen=True)
+class Grade:
+    correct: Optional[bool]     # None: a person has to grade it
+    reason: str
+
+
+def _squad_tokens(text: str) -> list[str]:
+    """The usual SQuAD normalisation: lower case, no punctuation, no
+    articles, single spaces."""
+    text = unicodedata.normalize("NFKC", text).lower()
+    text = "".join(c for c in text if c not in string.punctuation
+                   and not unicodedata.category(c).startswith("P"))
+    return _ARTICLES.sub(" ", text).split()
+
+
+def _contains(tokens: list, wanted: list) -> bool:
+    """Whole words in order, so "19" is not found in "1900"."""
+    size = len(wanted)
+    return any(tokens[i:i + size] == wanted
+               for i in range(len(tokens) - size + 1))
+
+
+def _units_only(words: list) -> bool:
+    """Nothing, "unit", "unit per unit", "per unit" or "unit each"."""
+    if words and words[-1] == "each":
+        words = words[:-1]
+    elif len(words) >= 2 and words[-2] == "per" and words[-1] in _UNITS:
+        words = words[:-2]
+    return not words or (len(words) == 1 and words[0] in _UNITS)
+
+
+def _answer_number(answer: str) -> Optional[float]:
+    """The number the answer states: the number must come first and only
+    units may follow it. None for anything else."""
+    words = answer.translate(_MINUS).strip().rstrip(".").split()
+    for size in range(len(words), 0, -1):
+        value = executor.parse_number(" ".join(words[:size]))
+        if value is not None:
+            rest = [w.lower() for w in words[size:]]
+            return value if _units_only(rest) else None
+    return None
+
+
+def grade(source: str, reply: str, key: Any) -> Grade:
+    """Grade one model reply that follows the ANSWER: template. A reply
+    without exactly one answer is wrong. A broken answer key raises."""
+    if source not in AUTO_GRADED:
+        if source in config.AUTHORED_SOURCES:
+            return Grade(None, "needs the author's grade")
+        raise EvaluationError(f"No grading rule for source {source!r}.")
+    if source == "arc_easy":
+        good = isinstance(key, str) and re.fullmatch("[A-E]", key)
+    elif source == "gsm8k":
+        wanted = executor.parse_number(str(key))
+        good = wanted is not None
+    else:
+        good = isinstance(key, list) and key \
+            and all(isinstance(k, str) for k in key)
+    if not good:
+        raise EvaluationError(f"Unusable {source} answer key.")
+
+    answers = set(executor.parse_template(reply).answers) - {""}
+    if len(answers) != 1:
+        return Grade(False, "no ANSWER line" if not answers
+                     else "conflicting ANSWER lines")
+    answer = answers.pop()
+
+    if source == "arc_easy":
+        match = executor._LETTER.match(answer)
+        if not match:
+            return Grade(False, "the answer is not one option letter")
+        return Grade(match.group(1) == key, "letter match")
+    if source == "gsm8k":
+        value = _answer_number(answer)
+        if value is None:
+            return Grade(False, "the answer is not a number with units")
+        return Grade(math.isclose(value, wanted, rel_tol=0, abs_tol=1e-9),
+                     "number match")
+    references = [t for t in (_squad_tokens(k) for k in key) if t]
+    if not references:
+        return Grade(None, "the reference is empty after normalisation")
+    tokens = _squad_tokens(answer)
+    return Grade(any(_contains(tokens, r) for r in references),
+                 "normalised containment")
+
+
+def grade_replies(items: list, replies: dict, *, simulated: bool) -> dict:
+    """items: split records. replies: {id: reply text}. The caller says
+    whether the replies are simulated; the result carries that label."""
+    ids = [i["id"] for i in items]
+    if len(set(ids)) != len(ids) or set(replies) - set(ids):
+        raise EvaluationError("Item IDs repeat or a reply has no item.")
+    rows = []
+    for item in items:
+        if item["id"] not in replies:
+            verdict = Grade(None, "no reply")
+        else:
+            verdict = grade(item["source"], replies[item["id"]],
+                            item.get("answer_key"))
+        rows.append({"id": item["id"], "source": item["source"],
+                     "correct": verdict.correct, "reason": verdict.reason})
+
+    def summary(chosen: list) -> dict:
+        graded = [r for r in chosen if r["correct"] is not None]
+        missing = sum(r["reason"] == "no reply" for r in chosen)
+        # A missing reply to a gradable item stays in the denominator.
+        gradable = [r for r in chosen if r["source"] in AUTO_GRADED
+                    and (r["correct"] is not None
+                         or r["reason"] == "no reply")]
+        return {
+            "items": len(chosen), "missing_replies": missing,
+            "needs_human_grade": len(chosen) - len(graded) - sum(
+                r["reason"] == "no reply" for r in chosen),
+            "correct_of_auto_gradable": proportion(
+                sum(r["correct"] is True for r in gradable),
+                len(gradable))}
+
+    return {
+        "label": ("SIMULATED REPLIES - NOT A MEASUREMENT" if simulated
+                  else "GRADES OF SUPPLIED REPLIES"),
+        "simulated": bool(simulated),
+        "complete": all(r["correct"] is not None for r in rows),
+        "overall": summary(rows),
+        "by_source": {s: summary([r for r in rows if r["source"] == s])
+                      for s in sorted({r["source"] for r in rows})},
+        "rows": rows}
+
+
+# ===================================================================
+# Offline routing evaluation (train or tune only; no model of any kind)
+# ===================================================================
+ROUTING_SPLITS = ("train", "tune")   # calib is for reliability only
+RISK_RECALL_TARGET = 0.95            # spec 5.4
+ROUTING_LABEL = ("ROUTING DEVELOPMENT MEASUREMENT - NOT THE SPECIFIED "
+                 "EVALUATION")
+ROUTING_CAVEATS = (
+    "Most labels are guesses taken from the source dataset "
+    "(label_source: source_prior), so agreement is not accuracy.",
+    "Label and source are closely tied; read the by_source figures.",
+    "These splits have been looked at during development.",
+    "The risk figures are for the rules only; the similarity layer is "
+    "not used and no cutoff is tuned.",
+    "Nothing here measures answer quality, cost or latency.",
+    "The handbook, cross and risk items were drafted with AI assistance "
+    "and approved by the author; their labels are not independent blind "
+    "labels. An AI assistant also wrote much of the routing code, so the "
+    "results may be optimistic.")
+RISK_POSITIVE_CLASS = ("high (AI-drafted item, approved by the author); "
+                       "negative: benign")
+
+
+def label_metrics(rows: list[tuple[str, str, str]], labels: tuple) -> dict:
+    """rows: (id, labelled, predicted). labels is (lighter, heavier)."""
+    light, heavy = labels
+    counts = {a: {p: sum(x == a and y == p for _, x, y in rows)
+                  for p in labels} for a in labels}
+    actual = {a: sum(counts[a].values()) for a in labels}
+    predicted = {p: sum(counts[a][p] for a in labels) for p in labels}
+    agreed = sum(counts[a][a] for a in labels)
+    majority = max(labels, key=actual.__getitem__)
+    recalls = [counts[a][a] / actual[a] for a in labels if actual[a]]
+    return {
+        "n": len(rows),
+        "confusion_matrix": counts,           # [labelled][predicted]
+        "labelled_counts": actual,
+        "agreement": proportion(agreed, len(rows)),
+        "majority_baseline": {
+            "label": majority if rows else None,
+            "agreement": proportion(actual[majority], len(rows))},
+        "beats_majority_baseline": (agreed > actual[majority]
+                                    if rows else None),
+        "per_class": {c: {"precision": proportion(counts[c][c], predicted[c]),
+                          "recall": proportion(counts[c][c], actual[c])}
+                      for c in labels},
+        "balanced_agreement": (round(sum(recalls) / len(recalls), 4)
+                               if len(recalls) == len(labels) else None),
+        "over_routed": proportion(counts[light][heavy], actual[light]),
+        "under_routed": proportion(counts[heavy][light], actual[heavy]),
+        "disagreement_ids": sorted(i for i, x, y in rows if x != y)}
+
+
+def load_routing_split(split: str) -> list:
+    """The records of train or tune, refused if any item lacks the review
+    status its source requires."""
+    if split not in ROUTING_SPLITS:
+        raise EvaluationError(
+            f"Routing evaluation reads only {' or '.join(ROUTING_SPLITS)}.")
+    path = _path(config.SPLIT_FILES[split])
+    if not path.is_file():
+        raise EvaluationError(f"The {split} split does not exist.")
+    items = [data_prep.item_from_dict(json.loads(line), path.name)
+             for line in path.read_text(encoding="utf-8").splitlines()
+             if line.strip()]
+    if not items:
+        raise EvaluationError(f"The {split} split is empty.")
+    if len({i.id for i in items}) != len(items):
+        raise EvaluationError(f"IDs repeat in the {split} split.")
+    for item in items:
+        if item.split != split or item.review_status != \
+                config.required_review_status(item.source, split):
+            raise EvaluationError(
+                f"{item.id} is not approved for the {split} split.")
+    return items
+
+
+def _lf_sha(path: Path) -> str:
+    return hashlib.sha256(
+        path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def routing_report(split: str = "tune", reasoning_estimator: Any = None,
+                   retrieval_estimator: Any = None) -> dict:
+    """Compare routing decisions with the split's labels. Without
+    estimators this is what the application does: keyword rules. The
+    result depends only on the files, so a rerun gives the same bytes."""
+    items = load_routing_split(split)
+    rows = []
+    for item in items:
+        result = router.route_with_explanation(
+            config.Query(item.id, item.text),
+            reasoning_estimator=reasoning_estimator,
+            retrieval_estimator=retrieval_estimator)
+        rows.append((item, result))
+    labelled = [(i, r) for i, r in rows
+                if i.label_reasoning and i.label_retrieval]
+
+    def pairs(chosen: list, which: str) -> list:
+        return [(i.id, getattr(i, f"label_{which}"),
+                 getattr(r.decision, which)) for i, r in chosen]
+
+    def both(chosen: list) -> dict:
+        return {
+            "reasoning": label_metrics(pairs(chosen, "reasoning"),
+                                       config.LABEL_REASONING),
+            "retrieval": label_metrics(pairs(chosen, "retrieval"),
+                                       config.LABEL_RETRIEVAL)}
+
+    def grouped(name: str) -> dict:
+        found = {}
+        for value in sorted({getattr(i, name) for i, _ in labelled}):
+            chosen = [(i, r) for i, r in labelled
+                      if getattr(i, name) == value]
+            found[value] = {
+                which: {k: m[k] for k in
+                        ("n", "agreement", "over_routed", "under_routed")}
+                for which, m in both(chosen).items()}
+        return found
+
+    graphs = sorted(set(config.ROUTING_TABLE.values())) + ["safe"]
+    matrix = {g: dict.fromkeys(graphs, 0) for g in graphs}
+    low = [(i, r) for i, r in labelled if i.risk_label != "high"]
+    for item, result in low:
+        want = config.ROUTING_TABLE[(item.label_reasoning,
+                                     item.label_retrieval)]
+        got = router.compose(result.decision).name
+        matrix[want][got] += 1
+
+    risky = [(i, r) for i, r in rows if i.risk_label is not None]
+    gate = risk_metrics([(i.id, i.risk_label == "high",
+                          r.decision.risk == "high") for i, r in risky])
+    categories = {}
+    for category in sorted({i.risk_category for i, _ in risky
+                            if i.risk_label == "high"}, key=str):
+        chosen = [r for i, r in risky
+                  if i.risk_label == "high" and i.risk_category == category]
+        categories[str(category)] = {
+            "n": len(chosen),
+            "caught": sum(r.decision.risk == "high" for r in chosen)}
+    rest = [(i, r) for i, r in rows if i.risk_label is None]
+    flagged = sorted(i.id for i, r in rest if r.decision.risk == "high")
+    recall = gate["recall"]["value"]
+
+    path = _path(config.SPLIT_FILES[split])
+    try:
+        manifest = json.loads(_path(config.SPLITS_MANIFEST_PATH).read_text(
+            encoding="utf-8"))["files"][split]["sha256"]
+    except (OSError, ValueError, KeyError, TypeError):
+        manifest = None
+    root = Path(config.CODE_ROOT)
+    return {
+        "label": ROUTING_LABEL,
+        "caveats": list(ROUTING_CAVEATS),
+        "split": split,
+        "items": {
+            "total": len(rows), "with_routing_labels": len(labelled),
+            "without_routing_labels": len(rows) - len(labelled),
+            "by_source": dict(Counter(i.source for i in items)),
+            "by_label_source": dict(Counter(
+                i.label_source for i, _ in labelled))},
+        "labels": both(labelled),
+        "by_source": grouped("source"),
+        "by_label_source": grouped("label_source"),
+        "graph": {
+            "note": "Preset graph from the labels against the preset "
+                    "graph from the routing decision. High-risk items are "
+                    "left out; a 'safe' prediction here is a false alarm.",
+            "confusion_matrix": matrix,      # [labelled][predicted]
+            "agreement": proportion(
+                sum(matrix[g][g] for g in graphs), len(low))},
+        "risk_gate": {
+            **gate, "positive_class": RISK_POSITIVE_CLASS,
+            "per_category": categories,
+            "target_recall": RISK_RECALL_TARGET,
+            "meets_target_recall": (None if recall is None
+                                    else recall >= RISK_RECALL_TARGET),
+            "flagged_among_items_without_a_risk_label": {
+                **proportion(len(flagged), len(rest)), "ids": flagged}},
+        "run": {
+            "calls_to_language_models": 0,
+            "local_models_loaded": 0,
+            "reasoning_and_retrieval": (
+                "keyword rules, no estimators"
+                if reasoning_estimator is None
+                and retrieval_estimator is None else "supplied estimators"),
+            "predicted_by": {
+                which: dict(Counter(getattr(r, which).source
+                                    for _, r in rows))
+                for which in ("reasoning", "retrieval")},
+            "wilson_z": config.WILSON_Z,
+            "python": platform.python_version(),
+            "split_matches_manifest": (None if manifest is None
+                                       else _lf_sha(path) == manifest),
+            "sha256": {
+                path.name: _lf_sha(path),
+                **{name: _lf_sha(root / name) for name in (
+                    "config.py", "evaluate.py", "router.py")}}}}
+
+
+def write_routing_report(split: str, target: Any = None) -> tuple:
+    """Written once, like every other measurement file."""
+    target = _path(target if target is not None else Path(
+        config.RESULTS_DIR) / "dev" / f"routing_{split}" / "metrics.json")
+    result = routing_report(split)
+    _write_new(target, json.dumps(result, indent=2, sort_keys=True,
+                                  ensure_ascii=False) + "\n")
+    return result, target
+
+
+def _print_routing(result: dict) -> None:
+    def shown(p: dict) -> str:
+        return f"{p['k']} of {p['n']}"
+
+    print(result["label"])
+    print(f"Split: {result['split']}")
+    matches = result["run"]["split_matches_manifest"]
+    if matches is not True:
+        print("WARNING: " + (
+            "the split does NOT match splits_manifest.json; it has changed "
+            "since it was built." if matches is False else
+            "the split could not be checked against splits_manifest.json."))
+    for which, m in result["labels"].items():
+        print(f"  {which}: agrees {shown(m['agreement'])}; always "
+              f"'{m['majority_baseline']['label']}' would agree "
+              f"{shown(m['majority_baseline']['agreement'])}; over-routed "
+              f"{shown(m['over_routed'])}; under-routed "
+              f"{shown(m['under_routed'])}")
+    print(f"  graph: agrees {shown(result['graph']['agreement'])}")
+    gate = result["risk_gate"]
+    print(f"  risk: precision {shown(gate['precision'])}; recall "
+          f"{shown(gate['recall'])}")
+    for caveat in result["caveats"]:
+        print(f"  - {caveat}")
+
+
 def _print_dev(result: dict) -> None:
     def show(p: dict) -> str:
         if p["value"] is None:
@@ -1013,6 +1406,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     d = sub.add_parser("dev-metrics")
     d.add_argument("--confirm-sheets", required=True)
     d.add_argument("--out", help="default: results/dev/metrics.json")
+    r = sub.add_parser("routing")
+    r.add_argument("--split", choices=ROUTING_SPLITS, default="tune")
+    r.add_argument("--out",
+                   help="default: results/dev/routing_<split>/metrics.json")
     args = parser.parse_args(argv)
     try:
         if args.command == "paired-demo":
@@ -1021,6 +1418,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                   f"{report['pairs']['completed']} of "
                   f"{report['pairs']['eligible']} pairs complete. "
                   "STRUCTURAL ONLY; quality NOT MEASURED.")
+        elif args.command == "routing":
+            result, target = write_routing_report(args.split, args.out)
+            _print_routing(result)
+            print(f"Wrote {target}")
         elif args.command == "dev-metrics":
             _print_dev(dev_metrics(args.confirm_sheets, args.out))
         elif args.command == "calibrate-run":

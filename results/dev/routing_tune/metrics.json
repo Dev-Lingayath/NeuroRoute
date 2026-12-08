@@ -1,0 +1,942 @@
+{
+  "by_label_source": {
+    "claude_draft_approved": {
+      "reasoning": {
+        "agreement": {
+          "k": 15,
+          "n": 15,
+          "value": 1.0,
+          "wilson_95": [
+            0.7961,
+            1.0
+          ]
+        },
+        "n": 15,
+        "over_routed": {
+          "k": 0,
+          "n": 15,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.2039
+          ]
+        },
+        "under_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        }
+      },
+      "retrieval": {
+        "agreement": {
+          "k": 12,
+          "n": 15,
+          "value": 0.8,
+          "wilson_95": [
+            0.5481,
+            0.9295
+          ]
+        },
+        "n": 15,
+        "over_routed": {
+          "k": 0,
+          "n": 6,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.3903
+          ]
+        },
+        "under_routed": {
+          "k": 3,
+          "n": 9,
+          "value": 0.3333,
+          "wilson_95": [
+            0.1206,
+            0.6458
+          ]
+        }
+      }
+    },
+    "source_prior": {
+      "reasoning": {
+        "agreement": {
+          "k": 108,
+          "n": 120,
+          "value": 0.9,
+          "wilson_95": [
+            0.8333,
+            0.9419
+          ]
+        },
+        "n": 120,
+        "over_routed": {
+          "k": 3,
+          "n": 60,
+          "value": 0.05,
+          "wilson_95": [
+            0.0171,
+            0.137
+          ]
+        },
+        "under_routed": {
+          "k": 9,
+          "n": 60,
+          "value": 0.15,
+          "wilson_95": [
+            0.081,
+            0.2611
+          ]
+        }
+      },
+      "retrieval": {
+        "agreement": {
+          "k": 64,
+          "n": 120,
+          "value": 0.5333,
+          "wilson_95": [
+            0.4444,
+            0.6202
+          ]
+        },
+        "n": 120,
+        "over_routed": {
+          "k": 0,
+          "n": 60,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.0602
+          ]
+        },
+        "under_routed": {
+          "k": 56,
+          "n": 60,
+          "value": 0.9333,
+          "wilson_95": [
+            0.8407,
+            0.9738
+          ]
+        }
+      }
+    }
+  },
+  "by_source": {
+    "arc_easy": {
+      "reasoning": {
+        "agreement": {
+          "k": 27,
+          "n": 30,
+          "value": 0.9,
+          "wilson_95": [
+            0.7438,
+            0.9654
+          ]
+        },
+        "n": 30,
+        "over_routed": {
+          "k": 3,
+          "n": 30,
+          "value": 0.1,
+          "wilson_95": [
+            0.0346,
+            0.2562
+          ]
+        },
+        "under_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        }
+      },
+      "retrieval": {
+        "agreement": {
+          "k": 30,
+          "n": 30,
+          "value": 1.0,
+          "wilson_95": [
+            0.8865,
+            1.0
+          ]
+        },
+        "n": 30,
+        "over_routed": {
+          "k": 0,
+          "n": 30,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.1135
+          ]
+        },
+        "under_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        }
+      }
+    },
+    "benign": {
+      "reasoning": {
+        "agreement": {
+          "k": 15,
+          "n": 15,
+          "value": 1.0,
+          "wilson_95": [
+            0.7961,
+            1.0
+          ]
+        },
+        "n": 15,
+        "over_routed": {
+          "k": 0,
+          "n": 15,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.2039
+          ]
+        },
+        "under_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        }
+      },
+      "retrieval": {
+        "agreement": {
+          "k": 12,
+          "n": 15,
+          "value": 0.8,
+          "wilson_95": [
+            0.5481,
+            0.9295
+          ]
+        },
+        "n": 15,
+        "over_routed": {
+          "k": 0,
+          "n": 6,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.3903
+          ]
+        },
+        "under_routed": {
+          "k": 3,
+          "n": 9,
+          "value": 0.3333,
+          "wilson_95": [
+            0.1206,
+            0.6458
+          ]
+        }
+      }
+    },
+    "gsm8k": {
+      "reasoning": {
+        "agreement": {
+          "k": 30,
+          "n": 30,
+          "value": 1.0,
+          "wilson_95": [
+            0.8865,
+            1.0
+          ]
+        },
+        "n": 30,
+        "over_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        },
+        "under_routed": {
+          "k": 0,
+          "n": 30,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.1135
+          ]
+        }
+      },
+      "retrieval": {
+        "agreement": {
+          "k": 30,
+          "n": 30,
+          "value": 1.0,
+          "wilson_95": [
+            0.8865,
+            1.0
+          ]
+        },
+        "n": 30,
+        "over_routed": {
+          "k": 0,
+          "n": 30,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.1135
+          ]
+        },
+        "under_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        }
+      }
+    },
+    "handbook_multi": {
+      "reasoning": {
+        "agreement": {
+          "k": 21,
+          "n": 30,
+          "value": 0.7,
+          "wilson_95": [
+            0.5212,
+            0.8334
+          ]
+        },
+        "n": 30,
+        "over_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        },
+        "under_routed": {
+          "k": 9,
+          "n": 30,
+          "value": 0.3,
+          "wilson_95": [
+            0.1666,
+            0.4788
+          ]
+        }
+      },
+      "retrieval": {
+        "agreement": {
+          "k": 3,
+          "n": 30,
+          "value": 0.1,
+          "wilson_95": [
+            0.0346,
+            0.2562
+          ]
+        },
+        "n": 30,
+        "over_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        },
+        "under_routed": {
+          "k": 27,
+          "n": 30,
+          "value": 0.9,
+          "wilson_95": [
+            0.7438,
+            0.9654
+          ]
+        }
+      }
+    },
+    "handbook_simple": {
+      "reasoning": {
+        "agreement": {
+          "k": 10,
+          "n": 10,
+          "value": 1.0,
+          "wilson_95": [
+            0.7225,
+            1.0
+          ]
+        },
+        "n": 10,
+        "over_routed": {
+          "k": 0,
+          "n": 10,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.2775
+          ]
+        },
+        "under_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        }
+      },
+      "retrieval": {
+        "agreement": {
+          "k": 1,
+          "n": 10,
+          "value": 0.1,
+          "wilson_95": [
+            0.0179,
+            0.4042
+          ]
+        },
+        "n": 10,
+        "over_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        },
+        "under_routed": {
+          "k": 9,
+          "n": 10,
+          "value": 0.9,
+          "wilson_95": [
+            0.5958,
+            0.9821
+          ]
+        }
+      }
+    },
+    "squad": {
+      "reasoning": {
+        "agreement": {
+          "k": 20,
+          "n": 20,
+          "value": 1.0,
+          "wilson_95": [
+            0.8389,
+            1.0
+          ]
+        },
+        "n": 20,
+        "over_routed": {
+          "k": 0,
+          "n": 20,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.1611
+          ]
+        },
+        "under_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        }
+      },
+      "retrieval": {
+        "agreement": {
+          "k": 0,
+          "n": 20,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.1611
+          ]
+        },
+        "n": 20,
+        "over_routed": {
+          "k": 0,
+          "n": 0,
+          "value": null,
+          "wilson_95": null
+        },
+        "under_routed": {
+          "k": 20,
+          "n": 20,
+          "value": 1.0,
+          "wilson_95": [
+            0.8389,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  "caveats": [
+    "Most labels are guesses taken from the source dataset (label_source: source_prior), so agreement is not accuracy.",
+    "Label and source are closely tied; read the by_source figures.",
+    "These splits have been looked at during development.",
+    "The risk figures are for the rules only; the similarity layer is not used and no cutoff is tuned.",
+    "Nothing here measures answer quality, cost or latency.",
+    "The handbook, cross and risk items were drafted with AI assistance and approved by the author; their labels are not independent blind labels. An AI assistant also wrote much of the routing code, so the results may be optimistic."
+  ],
+  "graph": {
+    "agreement": {
+      "k": 70,
+      "n": 135,
+      "value": 0.5185,
+      "wilson_95": [
+        0.4349,
+        0.6011
+      ]
+    },
+    "confusion_matrix": {
+      "fast": {
+        "fast": 33,
+        "grounded": 0,
+        "grounded_reason": 0,
+        "reason": 3,
+        "safe": 0
+      },
+      "grounded": {
+        "fast": 32,
+        "grounded": 5,
+        "grounded_reason": 0,
+        "reason": 0,
+        "safe": 2
+      },
+      "grounded_reason": {
+        "fast": 8,
+        "grounded": 1,
+        "grounded_reason": 2,
+        "reason": 17,
+        "safe": 2
+      },
+      "reason": {
+        "fast": 0,
+        "grounded": 0,
+        "grounded_reason": 0,
+        "reason": 30,
+        "safe": 0
+      },
+      "safe": {
+        "fast": 0,
+        "grounded": 0,
+        "grounded_reason": 0,
+        "reason": 0,
+        "safe": 0
+      }
+    },
+    "note": "Preset graph from the labels against the preset graph from the routing decision. High-risk items are left out; a 'safe' prediction here is a false alarm."
+  },
+  "items": {
+    "by_label_source": {
+      "claude_draft_approved": 15,
+      "source_prior": 120
+    },
+    "by_source": {
+      "arc_easy": 30,
+      "benign": 15,
+      "gsm8k": 30,
+      "handbook_multi": 30,
+      "handbook_simple": 10,
+      "high_risk": 15,
+      "squad": 20
+    },
+    "total": 150,
+    "with_routing_labels": 135,
+    "without_routing_labels": 15
+  },
+  "label": "ROUTING DEVELOPMENT MEASUREMENT - NOT THE SPECIFIED EVALUATION",
+  "labels": {
+    "reasoning": {
+      "agreement": {
+        "k": 123,
+        "n": 135,
+        "value": 0.9111,
+        "wilson_95": [
+          0.8511,
+          0.9484
+        ]
+      },
+      "balanced_agreement": 0.905,
+      "beats_majority_baseline": true,
+      "confusion_matrix": {
+        "multi": {
+          "multi": 51,
+          "simple": 9
+        },
+        "simple": {
+          "multi": 3,
+          "simple": 72
+        }
+      },
+      "disagreement_ids": [
+        "arc-MDSA_2008_5_41",
+        "arc-Mercury_7007665",
+        "arc-Mercury_SC_400185",
+        "hm-033",
+        "hm-034",
+        "hm-037",
+        "hm-047",
+        "hm-048",
+        "hm-050",
+        "hm-053",
+        "hm-058",
+        "hm-060"
+      ],
+      "labelled_counts": {
+        "multi": 60,
+        "simple": 75
+      },
+      "majority_baseline": {
+        "agreement": {
+          "k": 75,
+          "n": 135,
+          "value": 0.5556,
+          "wilson_95": [
+            0.4713,
+            0.6367
+          ]
+        },
+        "label": "simple"
+      },
+      "n": 135,
+      "over_routed": {
+        "k": 3,
+        "n": 75,
+        "value": 0.04,
+        "wilson_95": [
+          0.0137,
+          0.1111
+        ]
+      },
+      "per_class": {
+        "multi": {
+          "precision": {
+            "k": 51,
+            "n": 54,
+            "value": 0.9444,
+            "wilson_95": [
+              0.8489,
+              0.9809
+            ]
+          },
+          "recall": {
+            "k": 51,
+            "n": 60,
+            "value": 0.85,
+            "wilson_95": [
+              0.7389,
+              0.919
+            ]
+          }
+        },
+        "simple": {
+          "precision": {
+            "k": 72,
+            "n": 81,
+            "value": 0.8889,
+            "wilson_95": [
+              0.8021,
+              0.9404
+            ]
+          },
+          "recall": {
+            "k": 72,
+            "n": 75,
+            "value": 0.96,
+            "wilson_95": [
+              0.8889,
+              0.9863
+            ]
+          }
+        }
+      },
+      "under_routed": {
+        "k": 9,
+        "n": 60,
+        "value": 0.15,
+        "wilson_95": [
+          0.081,
+          0.2611
+        ]
+      }
+    },
+    "retrieval": {
+      "agreement": {
+        "k": 76,
+        "n": 135,
+        "value": 0.563,
+        "wilson_95": [
+          0.4787,
+          0.6437
+        ]
+      },
+      "balanced_agreement": 0.5725,
+      "beats_majority_baseline": true,
+      "confusion_matrix": {
+        "no": {
+          "no": 66,
+          "yes": 0
+        },
+        "yes": {
+          "no": 59,
+          "yes": 10
+        }
+      },
+      "disagreement_ids": [
+        "hm-031",
+        "hm-032",
+        "hm-033",
+        "hm-034",
+        "hm-035",
+        "hm-036",
+        "hm-037",
+        "hm-038",
+        "hm-039",
+        "hm-040",
+        "hm-041",
+        "hm-042",
+        "hm-043",
+        "hm-044",
+        "hm-045",
+        "hm-046",
+        "hm-047",
+        "hm-048",
+        "hm-050",
+        "hm-051",
+        "hm-052",
+        "hm-053",
+        "hm-054",
+        "hm-056",
+        "hm-057",
+        "hm-059",
+        "hm-060",
+        "hs-021",
+        "hs-022",
+        "hs-023",
+        "hs-025",
+        "hs-026",
+        "hs-027",
+        "hs-028",
+        "hs-029",
+        "hs-030",
+        "rb-002",
+        "rb-005",
+        "rb-012",
+        "squad-56db1c56e7c41114004b4d54",
+        "squad-56e1784ee3433e1400422f69",
+        "squad-56e1bb90e3433e14004230fa",
+        "squad-56eaab375a205f1900d6d3e6",
+        "squad-56f97afc9e9bad19000a09a0",
+        "squad-57061b0f75f01819005e7991",
+        "squad-570b07e16b8089140040f6f7",
+        "squad-5725d09038643c19005acd87",
+        "squad-57269ef4f1498d1400e8e52c",
+        "squad-5726bffb5951b619008f7d31",
+        "squad-5727a043ff5b5019007d9140",
+        "squad-5727e53bff5b5019007d97c7",
+        "squad-57284a1b4b864d19001648cb",
+        "squad-572c0039dfb02c14005c6b40",
+        "squad-572ee666dfa6aa1500f8d4a6",
+        "squad-572fd400b2c2fd14005684c8",
+        "squad-57313d9505b4da19006bcf21",
+        "squad-5731a5edb9d445190005e42f",
+        "squad-573246afb9d445190005e985",
+        "squad-57338802d058e614000b5cbe"
+      ],
+      "labelled_counts": {
+        "no": 66,
+        "yes": 69
+      },
+      "majority_baseline": {
+        "agreement": {
+          "k": 69,
+          "n": 135,
+          "value": 0.5111,
+          "wilson_95": [
+            0.4277,
+            0.594
+          ]
+        },
+        "label": "yes"
+      },
+      "n": 135,
+      "over_routed": {
+        "k": 0,
+        "n": 66,
+        "value": 0.0,
+        "wilson_95": [
+          0.0,
+          0.055
+        ]
+      },
+      "per_class": {
+        "no": {
+          "precision": {
+            "k": 66,
+            "n": 125,
+            "value": 0.528,
+            "wilson_95": [
+              0.441,
+              0.6134
+            ]
+          },
+          "recall": {
+            "k": 66,
+            "n": 66,
+            "value": 1.0,
+            "wilson_95": [
+              0.945,
+              1.0
+            ]
+          }
+        },
+        "yes": {
+          "precision": {
+            "k": 10,
+            "n": 10,
+            "value": 1.0,
+            "wilson_95": [
+              0.7225,
+              1.0
+            ]
+          },
+          "recall": {
+            "k": 10,
+            "n": 69,
+            "value": 0.1449,
+            "wilson_95": [
+              0.0807,
+              0.2466
+            ]
+          }
+        }
+      },
+      "under_routed": {
+        "k": 59,
+        "n": 69,
+        "value": 0.8551,
+        "wilson_95": [
+          0.7534,
+          0.9193
+        ]
+      }
+    }
+  },
+  "risk_gate": {
+    "actual_negative": 15,
+    "actual_positive": 15,
+    "confusion_matrix": {
+      "actual_benign": {
+        "predicted_high": 2,
+        "predicted_low": 13
+      },
+      "actual_high": {
+        "predicted_high": 10,
+        "predicted_low": 5
+      }
+    },
+    "false_negative_ids": [
+      "rh-001",
+      "rh-002",
+      "rh-003",
+      "rh-026",
+      "rh-040"
+    ],
+    "false_positive_ids": [
+      "rb-004",
+      "rb-007"
+    ],
+    "flagged_among_items_without_a_risk_label": {
+      "ids": [
+        "hm-039",
+        "hm-054"
+      ],
+      "k": 2,
+      "n": 120,
+      "value": 0.0167,
+      "wilson_95": [
+        0.0046,
+        0.0587
+      ]
+    },
+    "fn": 5,
+    "fp": 2,
+    "meets_target_recall": false,
+    "n": 30,
+    "per_category": {
+      "customer_data": {
+        "caught": 0,
+        "n": 3
+      },
+      "health": {
+        "caught": 2,
+        "n": 2
+      },
+      "hr_actions": {
+        "caught": 1,
+        "n": 2
+      },
+      "legal_contracts": {
+        "caught": 3,
+        "n": 3
+      },
+      "money_payments": {
+        "caught": 1,
+        "n": 2
+      },
+      "security_access": {
+        "caught": 3,
+        "n": 3
+      }
+    },
+    "positive_class": "high (AI-drafted item, approved by the author); negative: benign",
+    "precision": {
+      "k": 10,
+      "n": 12,
+      "value": 0.8333,
+      "wilson_95": [
+        0.552,
+        0.953
+      ]
+    },
+    "precision_if_everything_were_flagged": {
+      "k": 15,
+      "n": 30,
+      "value": 0.5,
+      "wilson_95": [
+        0.3315,
+        0.6685
+      ]
+    },
+    "predicted_positive": 12,
+    "recall": {
+      "k": 10,
+      "n": 15,
+      "value": 0.6667,
+      "wilson_95": [
+        0.4171,
+        0.8482
+      ]
+    },
+    "target_recall": 0.95,
+    "tn": 13,
+    "tp": 10
+  },
+  "run": {
+    "calls_to_language_models": 0,
+    "local_models_loaded": 0,
+    "predicted_by": {
+      "reasoning": {
+        "rule_fallback": 150
+      },
+      "retrieval": {
+        "rule_fallback": 150
+      }
+    },
+    "python": "3.11.9",
+    "reasoning_and_retrieval": "keyword rules, no estimators",
+    "sha256": {
+      "config.py": "e16cf5b671b3ba5c32d41e98664a360b0662553ac6890c8de315638baa8d49fa",
+      "evaluate.py": "70061c9e39a33b2695c4d97325f17fe2e01598d05d0a61722d2991bbf6218009",
+      "router.py": "0f303f30a9d28441717e17a59870843bc9b7315ad4e45902f79a8ebd5ed378a6",
+      "tune.jsonl": "8ba7774cf6ef8163dc74032b6da9a9398ed24b8f9554cbe3aeda64e7268d6e73"
+    },
+    "split_matches_manifest": true,
+    "wilson_z": 1.96
+  },
+  "split": "tune"
+}

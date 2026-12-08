@@ -975,17 +975,16 @@ def _item_problems(it: Item, split: str) -> list[str]:
         bad.append(f"{tag}: item.split is {it.split}, in {split}")
     if not it.text or not it.text.strip():
         bad.append(f"{tag}: empty text")
-    if it.source in config.PUBLIC_SOURCES:
-        wanted = "approved" if split == "calib" else "public_dataset"
+    wanted = config.required_review_status(it.source, split)
+    if wanted is None:
+        bad.append(f"{tag}: unknown source {it.source}")
+    elif it.source in config.PUBLIC_SOURCES:
         if it.review_status != wanted:
             bad.append(f"{tag}: unexpected review_status")
         if it.answer_key is None:
             bad.append(f"{tag}: missing answer_key")
-    elif it.source in config.AUTHORED_SOURCES:
-        if it.review_status != "approved":
-            bad.append(f"{tag}: not approved by the author")
-    else:
-        bad.append(f"{tag}: unknown source {it.source}")
+    elif it.review_status != wanted:
+        bad.append(f"{tag}: not approved by the author")
     if it.source == "arc_easy" and not it.options:
         bad.append(f"{tag}: ARC item without options")
     if it.source == "squad" and not it.kb_title:

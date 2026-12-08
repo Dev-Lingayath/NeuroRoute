@@ -6,6 +6,7 @@ any unapproved draft bank or a real model, and no similarity cutoff here is
 a recommendation: they are arbitrary numbers that exercise the wiring."""
 from __future__ import annotations
 
+import inspect
 import json
 import math
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 
 import app
 import config
+import evaluate
 import executor
 import router
 from test_app import this_computer_only  # noqa: F401
@@ -400,10 +402,14 @@ def test_every_live_route_call_uses_the_floor():
         text = (ROOT / name).read_text(encoding="utf-8")
         assert text.count("components.similarity") == expected, name
         assert text.count("rules_floor=True") == expected, name
-    # the development evaluation's own routing call passes no scorer at all
+    # the two offline evaluations call routing with no scorer at all
     dev = (ROOT / "evaluate.py").read_text(encoding="utf-8")
-    assert dev.count("route_with_explanation(") == 2
+    assert dev.count("route_with_explanation(") == 3
     assert dev.count("similarity") >= 1
+    for offline in (evaluate.dev_metrics, evaluate.routing_report):
+        source = inspect.getsource(offline)
+        assert source.count("route_with_explanation(") == 1
+        assert "similarity=" not in source
 
 
 def test_a_real_run_with_a_benign_close_scorer_still_goes_to_safe(

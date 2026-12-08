@@ -1741,14 +1741,15 @@ def complexity_rows(trace: config.Trace) -> Optional[dict]:
 
 def estimator_status_rows() -> list:
     """(what, status, note) for the Evaluation page. Nothing here is a
-    measurement: there are no approved splits, so no estimator is trained."""
+    measurement, and no estimator is trained."""
     blockers = router.training_blockers()
     return [
         ("Complexity estimator", "Heuristic rules, not validated",
          "Cue lists in config.py, written without labelled data."),
         ("Trained classifier", "Not trained",
          "; ".join(blockers[:3]) if blockers else
-         "approved splits exist; training still needs a person's go-ahead"),
+         "the splits pass the review-status gate; training has not been "
+         "done and needs the author's go-ahead"),
         ("Classification accuracy", NOT_MEASURED,
          "needs approved independent labels"),
         ("Calibrated confidence", NOT_MEASURED,

@@ -6,6 +6,7 @@ set, so none of this measures accuracy or confidence. The estimator is
 heuristic and unvalidated."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -351,21 +352,127 @@ def test_draft_or_empty_splits_are_still_refused(tmp_path):
     assert any("cannot be read" in b for b in router.training_blockers(files))
 
 
-def test_only_fully_approved_splits_clear_the_blockers(tmp_path):
+def split_files(tmp_path, rows_for):
     files = {}
     for name in ("train", "tune", "calib"):
         path = tmp_path / f"{name}.jsonl"
-        path.write_text(json.dumps({"text": "x",
-                                    "review_status": "approved"}) + "\n",
-                        encoding="utf-8")
+        path.write_text("".join(json.dumps(r) + "\n"
+                                for r in rows_for(name)), encoding="utf-8")
         files[name] = path
+    return files
+
+
+def row(source, split, status=None):
+    return {"source": source, "split": split, "review_status":
+            status or config.required_review_status(source, split)}
+
+
+def governed(split):
+    sources = config.PUBLIC_SOURCES + config.AUTHORED_SOURCES
+    return [row(s, split) for s in sources]
+
+
+def test_splits_that_follow_the_review_rules_clear_the_gate(tmp_path):
+    files = split_files(tmp_path, governed)
     assert router.training_blockers(files) == []
     router.require_training_data(files)       # does not raise; a person
-                                              # still checks provenance
+                                              # still checks the labels
+
+
+def test_the_status_each_source_needs():
+    need = config.required_review_status
+    for source in config.PUBLIC_SOURCES:
+        assert need(source, "train") == need(source, "tune") \
+            == "public_dataset"
+        assert need(source, "calib") == "approved"
+    for source in config.AUTHORED_SOURCES:
+        assert need(source, "train") == need(source, "calib") == "approved"
+    assert need("unheard", "train") is None
+
+
+@pytest.mark.parametrize("bad", [
+    row("cross", "train", "public_dataset"),     # ours, not approved
+    row("high_risk", "train", "draft"),
+    row("squad", "train", "draft"),
+    row("unheard", "train", "approved"),
+    row("unheard", "train", "public_dataset"),
+    {"split": "train", "review_status": "approved"},          # no source
+    {"split": "train", "source": ["squad"],
+     "review_status": "public_dataset"},
+    "not a record"])
+def test_one_bad_row_blocks_training(tmp_path, bad):
+    files = split_files(
+        tmp_path,
+        lambda n: governed(n) + ([bad] if n == "train" else []))
+    assert [b.split()[1] for b in router.training_blockers(files)] \
+        == ["train"]
+
+
+def test_calibration_public_rows_must_be_approved(tmp_path):
+    files = split_files(
+        tmp_path, lambda n: [row("squad", n, "public_dataset")])
+    assert [b.split()[1] for b in router.training_blockers(files)] \
+        == ["calib"]
+
+
+def test_rows_from_another_split_block_training(tmp_path):
+    files = split_files(tmp_path, lambda n: [row("cross", "calib")])
+    assert router.training_blockers(files) == [
+        f"the {n} split has items that belong to another split"
+        for n in ("train", "tune")]
+
+
+def manifest_for(tmp_path, files, name="manifest.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps({"files": {
+        n: {"sha256": hashlib.sha256(
+            p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()}
+        for n, p in files.items()}}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("how", ["by default", "passed in",
+                                 "with another manifest"])
+def test_the_projects_own_splits_are_always_checked(
+        tmp_path, configure, how):
+    files = split_files(tmp_path, governed)
+    configure(SPLIT_FILES=files,
+              SPLITS_MANIFEST_PATH=manifest_for(tmp_path, files))
+
+    def blockers():
+        if how == "by default":
+            return router.training_blockers()
+        if how == "passed in":
+            return router.training_blockers(dict(files))
+        # a manifest made to match the changed file must not help
+        return router.training_blockers(
+            files, manifest_for(tmp_path, files, "other.json"))
+
+    assert blockers() == []
+    with files["tune"].open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row("squad", "tune")) + "\n")
+    assert blockers() == [
+        "the tune split does not match splits_manifest.json"]
+    with pytest.raises(router.TrainingRefused):
+        router.require_training_data(files)
+
+
+def test_a_changed_split_does_not_match_the_manifest(tmp_path):
+    files = split_files(tmp_path, governed)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"files": {
+        n: {"sha256": hashlib.sha256(
+            p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()}
+        for n, p in files.items()}}), encoding="utf-8")
+    assert router.training_blockers(files, manifest) == []
+    with files["tune"].open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row("squad", "tune")) + "\n")
+    assert router.training_blockers(files, manifest) == [
+        "the tune split does not match splits_manifest.json"]
+    assert len(router.training_blockers(files, tmp_path / "none")) == 3
 
 
 def test_nothing_in_this_repository_trains_a_model_now():
-    assert router.training_blockers()        # the real splits do not exist
     source = (ROOT / "router.py").read_text(encoding="utf-8")
     assert ".fit(" not in source and "LogisticRegression" not in source
 

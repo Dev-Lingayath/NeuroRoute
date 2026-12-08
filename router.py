@@ -15,6 +15,7 @@ Source of truth: docs/NeuroRoute_Specification.pdf, sections 4 and 5.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -398,19 +399,50 @@ def estimate_complexity(
 
 
 # ------------------------------------------------------------------
-# 3c. Training is REFUSED until approved data exists. There are no
-#     approved train, tune or calibration splits today, so nothing is
-#     trained, tuned or calibrated, and no accuracy is reported.
+# 3c. Training is REFUSED unless the splits pass the review-status gate.
+#     Nothing here trains, tunes or calibrates a model.
 # ------------------------------------------------------------------
 class TrainingRefused(RoutingError):
     """Training was asked for without what it needs."""
 
 
-def training_blockers(files: Optional[Mapping] = None) -> list:
+def _gate_problem(row: Any, split: str) -> Optional[str]:
+    if not isinstance(row, dict):
+        return "has rows that are not records"
+    source = row.get("source")
+    wanted = config.required_review_status(source, split) \
+        if isinstance(source, str) else None
+    if wanted is None or row.get("review_status") != wanted:
+        return ("has items that are not approved (public dataset rows "
+                "excepted)")
+    if row.get("split") != split:
+        return "has items that belong to another split"
+    return None
+
+
+def _matches_manifest(path: Path, split: str, manifest: Any) -> bool:
+    try:
+        wanted = json.loads(Path(manifest).read_text(encoding="utf-8"))
+        wanted = wanted["files"][split]["sha256"]
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return hashlib.sha256(data).hexdigest() == wanted
+
+
+def training_blockers(files: Optional[Mapping] = None,
+                      manifest: Any = None) -> list:
     """Why a complexity estimator cannot be trained now. An empty list
-    means the files exist and every item is approved; it does not mean
-    they have been checked for provenance, which still needs a person."""
+    means every item has the review status its source requires
+    (config.required_review_status) and, for the project's own splits,
+    that the files are unchanged since data_prep built them. It does not
+    mean the labels are right: most are guesses from the source.
+
+    The project's split files are always checked against the project's
+    manifest, however they are passed in. The manifest argument applies
+    to other files only."""
     files = config.SPLIT_FILES if files is None else files
+    own = {Path(p).resolve() for p in config.SPLIT_FILES.values()}
     blockers = []
     for name in ("train", "tune", "calib"):
         path = Path(files.get(name, ""))
@@ -427,14 +459,22 @@ def training_blockers(files: Optional[Mapping] = None) -> list:
             continue
         if not rows:
             blockers.append(f"the {name} split is empty")
-        elif any(r.get("review_status") != "approved" for r in rows):
-            blockers.append(f"the {name} split has items that are not "
-                            "approved")
+            continue
+        found = sorted({p for p in (_gate_problem(r, name) for r in rows)
+                        if p})
+        blockers += [f"the {name} split {p}" for p in found]
+        wanted = (config.SPLITS_MANIFEST_PATH if path.resolve() in own
+                  else manifest)
+        if wanted is not None and \
+                not _matches_manifest(path, name, wanted):
+            blockers.append(f"the {name} split does not match "
+                            "splits_manifest.json")
     return blockers
 
 
-def require_training_data(files: Optional[Mapping] = None) -> None:
-    blockers = training_blockers(files)
+def require_training_data(files: Optional[Mapping] = None,
+                          manifest: Any = None) -> None:
+    blockers = training_blockers(files, manifest)
     if blockers:
         raise TrainingRefused("; ".join(blockers))
 

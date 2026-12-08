@@ -476,6 +476,18 @@ SOURCE_PRIORS = {
     "handbook_simple": ("simple", "yes"),
     "handbook_multi": ("multi", "yes"),
 }
+
+
+def required_review_status(source: str, split: str) -> Optional[str]:
+    """The only review_status a split item may carry. Public dataset rows
+    are "public_dataset" in train and tune; in calib the author approved
+    them. Everything written for this project must be approved. None
+    means the source is unknown and nothing is acceptable."""
+    if source in PUBLIC_SOURCES:
+        return "approved" if split == "calib" else "public_dataset"
+    return "approved" if source in AUTHORED_SOURCES else None
+
+
 LABEL_REASONING = ("simple", "multi")
 LABEL_RETRIEVAL = ("no", "yes")
 LABEL_SOURCE_PREFIXES = ("source_prior", "claude_draft_approved",
