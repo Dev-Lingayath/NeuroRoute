@@ -11,7 +11,11 @@ export const DISPOSITION_LABEL: Record<Disposition, string> = {
   not_measured: 'NOT MEASURED', human_review: 'HUMAN REVIEW REQUIRED', info: 'RECORDED',
 }
 
-export interface SafetyRow { id: string; label: string; disposition: Disposition; value: string; detail: string | null }
+// `badge` replaces the disposition's word on screen; the disposition stays.
+export interface SafetyRow { id: string; label: string; disposition: Disposition; value: string; detail: string | null; badge?: string }
+
+export const NO_EVIDENCE_MODEL = 'Unavailable — no evidence model connected.'
+const NOT_IN_ROUTE = 'Not part of this route.'
 
 const runsOf = (r: QueryResult): NodeRunRecord[] => r.composition?.runs ?? []
 const lastOf = (r: QueryResult, kind: string): NodeRunRecord | null =>
@@ -80,7 +84,7 @@ export function safetyRows(r: QueryResult): SafetyRow[] {
   } else if (nli?.status === 'fail') {
     const gone = NLI_UNAVAILABLE.test(nli.reason ?? '')
     rows.push({ id: 'nli', label: 'Evidence check (NLI)', disposition: gone ? 'unavailable' : 'failed',
-      value: gone ? 'Unavailable: no evidence model is connected' : 'Failed', detail: nli.reason })
+      value: gone ? NO_EVIDENCE_MODEL : 'Failed', detail: nli.reason })
   } else {
     rows.push({ id: 'nli', label: 'Evidence check (NLI)', disposition: 'skipped',
       value: 'Not applicable', detail: nli?.reason ?? nliRun?.reason ?? null })
@@ -90,9 +94,15 @@ export function safetyRows(r: QueryResult): SafetyRow[] {
   // run from it is not verification.
   const verifier = check(r, 'verifier')
   const verify = lastOf(r, 'verify')
-  if (!verifier && !verify) {
+  // A route that never had a verifier step did not "skip" it.
+  const neverPlanned = !!r.composition && !verify && !inGraph(r, 'verify') &&
+    (!verifier || verifier.status === 'n/a')
+  if (neverPlanned) {
+    rows.push({ id: 'verify', label: 'Verification', disposition: 'skipped', value: NOT_IN_ROUTE,
+      detail: null, badge: 'NOT IN ROUTE' })
+  } else if (!verifier && !verify) {
     rows.push({ id: 'verify', label: 'Verification', disposition: 'skipped',
-      value: inGraph(r, 'verify') ? 'Not reached' : 'Not part of this route', detail: null })
+      value: inGraph(r, 'verify') ? 'Not reached' : 'Not recorded', detail: null })
   } else if (verify && verify.status === 'succeeded' && verify.source !== 'real') {
     rows.push({ id: 'verify', label: 'Verification', disposition: 'not_measured',
       value: `Ran, but the verifier is ${verify.source ?? 'unlabelled'}: this is not verification`, detail: null })
@@ -144,6 +154,7 @@ export interface TimelineEvent {
   durationMs: number | null
   timeNote: string
   source: string | null
+  statusText?: string      // shown instead of `status`, which stays as recorded
 }
 
 const NO_TIME = 'no time recorded for this event'
@@ -179,9 +190,11 @@ export function timeline(r: QueryResult): TimelineEvent[] {
       e += 1
     }
   }
+  const noModel = /no evidence model/i.test(check(r, 'nli')?.reason ?? '')
   for (const run of runs) {
     flush(run.attempt ?? first)
-    events.push({ key: `run-${run.node}-${run.attempt}-${run.started_ms}-${events.length}`, kind: 'node',
+    events.push({
+      statusText: noModel && run.kind === 'nli_check' && run.status === 'failed' ? NO_EVIDENCE_MODEL : undefined, key: `run-${run.node}-${run.attempt}-${run.started_ms}-${events.length}`, kind: 'node',
       title: run.label ?? run.node, status: run.status, source: run.source ?? null,
       detail: [typeof run.attempt === 'number' ? `attempt ${run.attempt}` : null, run.error, run.reason].filter(Boolean).join(' · ') || null,
       startMs: run.started_ms ?? null, durationMs: run.ms ?? null,

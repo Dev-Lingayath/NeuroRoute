@@ -2,7 +2,7 @@
 // the latest request (ExecutionView, from result.composition). Below it, the
 // five configurations from GET /api/graphs stay as a REFERENCE catalogue: a
 // description of what each configuration can do, never a trace of a request.
-// Nothing here decides, simulates or animates execution.
+// Nothing here decides or simulates execution.
 import { useCallback, useEffect, useState } from 'react'
 import { cn } from 'cn'
 import { RefreshCw } from 'lucide-react'
@@ -12,6 +12,7 @@ import {
   getGraphs, type Availability, type GraphCatalogue, type GraphDefinition,
   type GraphEdge, type GraphNode, type Highlight, type Mark, type QueryResult,
 } from '@/lib/api'
+import { Artwork } from '@/components/Brand'
 import { ExecutionView } from '@/components/ExecutionView'
 import { LifecycleTimeline, SafetyPanel } from '@/components/Safety'
 
@@ -51,7 +52,7 @@ const MARK_STYLE: Record<Mark, string> = {
   passed: 'stroke-primary fill-primary/15',
   failed: 'stroke-destructive fill-destructive/15',
   blocked: 'stroke-destructive fill-destructive/15',
-  completed: 'stroke-emerald-500 fill-emerald-500/15',
+  completed: 'stroke-success fill-success/15',
   caution: 'stroke-warning fill-warning/15',
   noted: 'stroke-muted-foreground fill-muted',
 }
@@ -146,7 +147,7 @@ function Diagram({ graph, marks, selected, onSelect }: DiagramProps) {
               className={cn('transition-colors motion-reduce:transition-none',
                 chosen && kind !== 'taken' ? 'stroke-foreground' : LINE[kind].style)} />
             {dormant && (
-              <text x={route.at[0]} y={route.at[1]} textAnchor="middle" fontSize="10" className="fill-violet-300">dormant</text>
+              <text x={route.at[0]} y={route.at[1]} textAnchor="middle" fontSize="12" className="fill-violet-300">dormant</text>
             )}
           </g>
         ))}
@@ -171,7 +172,7 @@ function Diagram({ graph, marks, selected, onSelect }: DiagramProps) {
                 {mark ? `${SYMBOL[mark.mark]} ` : ''}{node.label}
               </text>
               {tag && (
-                <text x={x + W / 2 - 4} y={y - H / 2 + 9} textAnchor="end" fontSize="8" className="fill-foreground font-semibold">{tag}</text>
+                <text x={x + W / 2 - 4} y={y - H / 2 + 9} textAnchor="end" fontSize="11" className="fill-foreground font-semibold">{tag}</text>
               )}
             </g>
           )
@@ -200,25 +201,27 @@ function Key() {
 export function Journey({ result }: { result: QueryResult | null }) {
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold">Graph Explorer</h2>
-        <p className="text-sm text-muted-foreground">
-          The graph below is the one the backend composed and ran for your latest request. Every colour, time and
-          label is read from that response.
-        </p>
+      <div className={cn('flex items-center gap-4', !result && 'flex-col py-6 text-center')}>
+        <Artwork art="cube" className={result ? 'w-24' : 'w-64'} />
+        <div>
+          <h2 className="sr-only">Graph Explorer</h2>
+          <p className="max-w-3xl text-[0.9375rem] text-muted-foreground">
+            The graph the backend composed and ran for this request. Every colour, time and label is read from that response.
+          </p>
+        </div>
       </div>
       <ExecutionView result={result} />
-      {result && <>
-      <section className="space-y-2 rounded-lg border bg-card p-3">
-        <h3 className="text-sm font-semibold">Execution lifecycle</h3>
+      {result && <div className="grid items-start gap-4 lg:grid-cols-2">
+      <section className="surface space-y-3 p-5">
+        <h3 className="text-base font-semibold">Execution lifecycle</h3>
         <p className="text-xs text-muted-foreground">Events the backend recorded, in order. Only node runs carry a time (an offset from the start of the request); the other events are shown without one.</p>
         <LifecycleTimeline result={result} />
       </section>
-      <section className="space-y-2 rounded-lg border bg-card p-3">
-        <h3 className="text-sm font-semibold">Safety and verification</h3>
+      <section className="surface space-y-3 p-5">
+        <h3 className="text-base font-semibold">Safety and verification</h3>
         <SafetyPanel result={result} />
       </section>
-      </>}
+      </div>}
       <details className="rounded-lg border bg-card p-3">
         <summary className="cursor-pointer text-sm font-semibold">
           Reference: the five preset configurations
@@ -250,7 +253,7 @@ function Reference() {
         <AlertDescription>
           <p>{error}</p>
           <p>If the API was started before this feature was added, restart it.</p>
-          <Button size="sm" variant="outline" onClick={load}><RefreshCw /> Retry</Button>
+          <Button size="sm" variant="outline" onClick={load}><RefreshCw aria-hidden /> Retry</Button>
         </AlertDescription>
       </Alert>
     )

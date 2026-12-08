@@ -7,7 +7,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { QueryResult, ServerStatus } from '@/lib/api'
 import {
-  complexityView, fmtMs, fmtScore, passageViews, retrievalRun, SOURCE_LABEL, SOURCE_SHORT, spanMs, usageRows,
+  complexityView, evidenceUnavailable, fmtMs, fmtScore, NO_EVIDENCE_MODEL, passageViews, retrievalRun, SOURCE_LABEL, SOURCE_SHORT, spanMs, usageRows,
   type NeedView,
 } from '@/lib/execution'
 
@@ -15,7 +15,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   return (
     <Card className="gap-3 py-4">
       <CardHeader className="px-4">
-        <CardTitle className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+        <CardTitle className="flex items-center gap-1.5 text-sm font-semibold">
           {title}
           {hint && (
             <Tooltip>
@@ -54,7 +54,7 @@ function Fold({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Collapsible>
       <CollapsibleTrigger className="group flex w-full items-center gap-1 rounded text-left text-xs text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+        <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         {title}
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-2 space-y-2">{children}</CollapsibleContent>
@@ -77,7 +77,15 @@ export function ComplexityPanel({ result }: { result: QueryResult }) {
   const cues = [...view.reasoning.cues, ...view.retrieval.cues]
   return (
     <div className="space-y-2.5">
-      <Row name="Complexity" value={view.levelText} />
+      {result.route?.risk?.label.toLowerCase().startsWith('high') && result.graph?.id === 'safe' ? (
+        <>
+          <p className="rounded-md border border-destructive/50 bg-destructive/10 p-2 text-destructive">
+            Safety gate override: rated high risk, so the safety path was taken instead of the path its complexity would suggest.
+            {retrievalRun(result) && ' The safety path runs its configured handbook search whatever the Documents label says.'}
+          </p>
+          <Row name="Complexity (overridden by the safety gate)" value={view.levelText} />
+        </>
+      ) : <Row name="Complexity" value={view.levelText} />}
       <Row name="Reasoning" value={needText(view.reasoning)} />
       <Row name="Documents" value={needText(view.retrieval)} />
       <Row name="Calculator tool" value={view.tool === null ? 'not recorded' : view.tool ? 'needed' : 'not needed'} />
@@ -114,7 +122,7 @@ export function UsagePanel({ result }: { result: QueryResult }) {
         <div key={`${row.node}#${index}`} className="rounded-md border bg-muted p-2 text-xs">
           <p className="font-medium">
             {row.label}{row.attempt !== null && rows.some((o) => o.node === row.node && o !== row) ? ` (attempt ${row.attempt})` : ''}
-            <span className={row.source === 'real' ? 'text-emerald-400' : 'text-warning'}> · {SOURCE_SHORT[row.source]}</span>
+            <span className={row.source === 'real' ? 'text-success' : 'text-warning'}> · {SOURCE_SHORT[row.source]}</span>
           </p>
           <p className="text-muted-foreground">{SOURCE_LABEL[row.source]}</p>
           {row.category !== 'tool' && <p>Model: {row.model ?? 'not recorded'}{row.source !== 'real' && row.model ? ' (a label, no model ran)' : ''}</p>}
@@ -169,7 +177,7 @@ export function Intelligence({ result, status, checking, onRetry }: Props) {
         <Row name="Configuration" value={!status ? 'Unavailable'
           : status.mode === 'live' ? status.model : 'none (scripted)'} />
         {!status && !checking && (
-          <Button size="sm" variant="outline" onClick={onRetry}><RefreshCw /> Retry connection</Button>
+          <Button size="sm" variant="outline" onClick={onRetry}><RefreshCw aria-hidden /> Retry connection</Button>
         )}
         {status?.limits && (
           <Row name="Attempts today" value={`${status.limits.attempts_today ?? 'unknown'} of ${status.limits.daily_cap}`} />
@@ -186,14 +194,20 @@ export function Intelligence({ result, status, checking, onRetry }: Props) {
 
       <Section title="Checks">
         {result?.checks.length ? (
-          result.checks.map((check) => (
-            <div key={check.name}>
-              <Row name={check.name} value={<span className={check.status === 'fail' ? 'text-destructive' : check.status === 'pass' ? '' : 'text-warning'}>
-                {check.status === 'pass' ? 'passed' : check.status === 'fail' ? 'FAILED' : check.status}
-              </span>} />
-              {check.reason && <Explain title="Reason" text={check.reason} />}
-            </div>
-          ))
+          result.checks.map((check) => {
+            const noModel = check.name === 'nli' && evidenceUnavailable(result)
+            const noStep = check.name === 'verifier' && check.status === 'n/a' && !!result.composition &&
+              !(result.composition.final_nodes ?? result.composition.nodes).some((n) => n.kind === 'verify')
+            return (
+              <div key={check.name}>
+                <Row name={check.name} value={<span className={!noModel && check.status === 'fail' ? 'text-destructive' : check.status === 'pass' ? '' : 'text-warning'}>
+                  {noModel ? NO_EVIDENCE_MODEL : noStep ? 'Not part of this route.'
+                    : check.status === 'pass' ? 'passed' : check.status === 'fail' ? 'FAILED' : check.status}
+                </span>} />
+                {check.reason && !noStep && <Explain title="Reason" text={check.reason} />}
+              </div>
+            )
+          })
         ) : result ? <Empty>No checks ran.</Empty> : none}
         {result?.reliability_text && <Explain title="Reliability data" text={result.reliability_text} />}
       </Section>

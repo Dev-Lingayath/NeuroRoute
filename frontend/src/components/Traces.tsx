@@ -1,13 +1,13 @@
 // Execution Traces: requests this API server ran and rows read from the
 // trace database. Nothing is invented: if no trace exists the view says so.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cn } from 'cn'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ExecutionView } from '@/components/ExecutionView'
 import { LifecycleTimeline, SafetyPanel } from '@/components/Safety'
 import { ComplexityPanel } from '@/components/Intelligence'
-import { Chip, DataTable, LoadError, Loading, PageHeader, Panel, useLoad } from '@/components/Shared'
+import { Chip, DataTable, Fold, StatusPill, LoadError, Loading, PageHeader, Panel, useLoad } from '@/components/Shared'
 import { getTrace, getTraces, type TraceDetail, type TraceItem } from '@/lib/api'
 import { fmtInt, fmtWall, fmtWhen, NOT_RECORDED, traceAsResult, traceOrigin } from '@/lib/dashboard'
 
@@ -71,12 +71,14 @@ function DetailBody({ detail }: { detail: TraceDetail }) {
         <ExecutionView result={result} />
       </Panel>
 
-      <Panel title="Safety and verification"><SafetyPanel result={result} /></Panel>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <Panel title="Safety and verification"><SafetyPanel result={result} /></Panel>
 
-      <Panel title="Execution lifecycle">
-        {detail.has_node_runs ? <LifecycleTimeline result={result} />
-          : <p className="text-xs text-muted-foreground">Unavailable: this trace has no per-node records, so no lifecycle can be shown.</p>}
-      </Panel>
+        <Panel title="Execution lifecycle">
+          {detail.has_node_runs ? <LifecycleTimeline result={result} />
+            : <p className="text-xs text-muted-foreground">Unavailable: this trace has no per-node records, so no lifecycle can be shown.</p>}
+        </Panel>
+      </div>
 
       <Panel title="Answer attempts">
         {detail.answer_attempts?.recorded ? (
@@ -96,7 +98,7 @@ function DetailBody({ detail }: { detail: TraceDetail }) {
         )}
       </Panel>
 
-      <Panel title="Stored events">
+      <Fold title="Stored events">
         {detail.events?.recorded ? (
           <details>
             <summary className="cursor-pointer text-sm">{detail.events.items.length} events</summary>
@@ -106,13 +108,13 @@ function DetailBody({ detail }: { detail: TraceDetail }) {
               }))} />
           </details>
         ) : <p className="text-xs text-muted-foreground">Events: {NOT_RECORDED}.</p>}
-      </Panel>
+      </Fold>
 
-      <Panel title="Diagnostics">
+      <Fold title="Diagnostics">
         {detail.diagnostics
           ? <pre className="overflow-x-auto text-xs">{JSON.stringify(detail.diagnostics, null, 2)}</pre>
           : <p className="text-xs text-muted-foreground">Diagnostics: {NOT_RECORDED}.</p>}
-      </Panel>
+      </Fold>
 
       <Panel title="Escalations">
         {detail.escalation_list.length ? (
@@ -136,7 +138,7 @@ function DetailBody({ detail }: { detail: TraceDetail }) {
           None recorded: the first path was kept, or this trace predates them.</p>}
       </Panel>
 
-      <Panel title="Budget used">
+      <Fold title="Budget used">
         <ul className="space-y-1.5 text-sm">
           {detail.budget.map((b) => (
             <li key={b.limit}>
@@ -156,9 +158,9 @@ function DetailBody({ detail }: { detail: TraceDetail }) {
             </li>
           ))}
         </ul>
-      </Panel>
+      </Fold>
 
-      <Panel title="Resources: estimate and measurement">
+      <Fold title="Resources: estimate and measurement">
         {detail.resources.counts.length
           ? <DataTable caption="Planned counts against measured counts" rows={detail.resources.counts} />
           : <p className="text-xs text-muted-foreground">Planned counts: {NOT_RECORDED} (this trace has no estimate).</p>}
@@ -178,7 +180,7 @@ function DetailBody({ detail }: { detail: TraceDetail }) {
           <DataTable caption="Estimated and measured time per node" rows={detail.resources.latency_rows} />
         )}
         <p className="text-xs text-muted-foreground">An estimate is not a measurement and does not change routing.</p>
-      </Panel>
+      </Fold>
     </div>
   )
 }
@@ -186,12 +188,12 @@ function DetailBody({ detail }: { detail: TraceDetail }) {
 function Row({ item, selected, onPick }: { item: TraceItem; selected: boolean; onPick: () => void }) {
   const origin = traceOrigin(item)
   return (
-    <tr tabIndex={0} aria-selected={selected} onClick={onPick} data-trace={item.id}
+    <tr tabIndex={0} aria-current={selected ? 'true' : undefined} onClick={onPick} data-trace={item.id}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick() } }}
-      className={cn('cursor-pointer border-t align-top hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring', selected && 'bg-muted')}>
-      <td className="py-1.5 pr-3 whitespace-nowrap">{fmtWhen(item.at)}</td>
-      <td className={cn('pr-3', !origin.real && 'text-warning')}>{item.source === 'stored' ? 'stored' : item.mode ?? 'session'}</td>
-      <td className="pr-3">{item.status.replaceAll('_', ' ')}</td>
+      className={cn('cursor-pointer border-t align-middle outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', selected && 'bg-primary/10')}>
+      <td className="py-2.5 pr-3 pl-2 whitespace-nowrap">{fmtWhen(item.at)}</td>
+      <td className={cn('pr-3', !origin.real && 'text-scripted')}>{item.source === 'stored' ? 'stored' : item.mode ?? 'session'}</td>
+      <td className="pr-3"><StatusPill status={item.status} /></td>
       <td className="pr-3">{item.final_graph ?? item.graph ?? '—'}</td>
       <td className="pr-3">{item.level ?? '—'}</td>
       <td className="pr-3">{item.escalations}</td>
@@ -201,14 +203,17 @@ function Row({ item, selected, onPick }: { item: TraceItem; selected: boolean; o
   )
 }
 
-export function Traces() {
+export function Traces({ requestId }: { requestId?: string }) {
+  const detail = useRef<HTMLDivElement>(null)
   const [before, setBefore] = useState<number | null>(null)
   const list = useLoad(() => getTraces(before), [before])
   const [picked, setPicked] = useState<string | null>(null)
+  const asked = requestId ? list.data?.records.find((r) => r.request_id === requestId) : undefined
+  useEffect(() => { if (asked) detail.current?.scrollIntoView({ block: 'start' }) }, [asked?.id])
   if (list.error) return <LoadError title="Traces could not be loaded" message={list.error} onRetry={list.reload} />
   if (list.loading || !list.data) return <Loading what="traces" />
   const { persistence, stats, records, page, unreadable = [] } = list.data
-  const chosen = records.find((r) => r.id === picked) ?? records[0]
+  const chosen = records.find((r) => r.id === picked) ?? asked ?? records[0]
   return (
     <div className="space-y-4">
       <PageHeader title="Execution Traces">
@@ -217,7 +222,7 @@ export function Traces() {
       </PageHeader>
 
       <Panel title="What is stored">
-        <p className="text-sm">
+        <p className="text-sm tabular-nums">
           {persistence.session_records} from this API session · {persistence.stored_records} read from the trace database
         </p>
         <p className="text-xs text-muted-foreground">{persistence.session_note}</p>
@@ -243,6 +248,12 @@ export function Traces() {
         )}
       </Panel>
 
+      {requestId && !asked && (
+        <p className="rounded-lg border border-warning/40 px-3 py-2 text-sm text-warning">
+          The trace for that request is not in this list (traces held in memory are lost when the API restarts).
+        </p>
+      )}
+
       {unreadable.length > 0 && (
         <Panel title="Unreadable records">
           <p className="text-sm text-warning">
@@ -258,7 +269,7 @@ export function Traces() {
             {persistence.read_failed
               ? 'The trace database could not be read. Press Refresh to try again.'
               : before === null && unreadable.length === 0
-              ? 'No trace is available. Nothing has run through this API server since it started, and the trace database holds no rows. Ask a question in Conversation, then refresh.'
+              ? 'No trace is available. Nothing has run through this API server since it started, and the trace database holds no rows. Ask a question in the Inference Workspace, then refresh.'
               : 'No readable trace on this page.'}
           </p>
         </Panel>
@@ -266,11 +277,11 @@ export function Traces() {
         <>
           <Panel title="Requests">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-[0.8125rem]">
                 <caption className="sr-only">Recorded requests. Select one to inspect it.</caption>
                 <thead className="text-muted-foreground">
                   <tr>{['When', 'Origin', 'Status', 'Graph', 'Complexity', 'Escalations', 'Node records', 'Wall time']
-                    .map((h) => <th key={h} scope="col" className="pr-3 pb-1 font-medium">{h}</th>)}</tr>
+                    .map((h) => <th key={h} scope="col" className="pr-3 pb-2 font-medium first:pl-2">{h}</th>)}</tr>
                 </thead>
                 <tbody>
                   {records.map((r) => <Row key={r.id} item={r} selected={r.id === chosen.id} onPick={() => setPicked(r.id)} />)}
@@ -278,7 +289,7 @@ export function Traces() {
               </table>
             </div>
           </Panel>
-          <Detail id={chosen.id} />
+          <div ref={detail}><Detail id={chosen.id} /></div>
         </>
       )}
     </div>

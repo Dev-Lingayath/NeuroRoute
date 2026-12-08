@@ -5,7 +5,7 @@
 import { cn } from 'cn'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Chip, DataTable, LoadError, Loading, PageHeader, Panel, useLoad } from '@/components/Shared'
+import { Chip, DataTable, Fold, LoadError, Loading, PageHeader, Panel, useLoad } from '@/components/Shared'
 import {
   getComponents, getConfiguration, getEvaluation, type ComponentRow, type EvaluationReport,
 } from '@/lib/api'
@@ -16,35 +16,46 @@ import {
 
 // ------------------------------------------------------------ components
 const SOURCE_TONE: Record<string, string> = {
-  real: 'border-emerald-500/50 text-emerald-400',
-  scripted: 'border-warning/60 text-warning', fake: 'border-warning/60 text-warning',
+  real: 'border-success/50 text-success',
+  scripted: 'border-scripted/60 text-scripted', fake: 'border-scripted/60 text-scripted',
   untested: 'border-warning/60 text-warning',
   off: 'text-muted-foreground', unavailable: 'border-destructive/50 text-destructive',
   not_built: 'text-muted-foreground', unknown: 'text-muted-foreground',
 }
 
-function ComponentCard({ row }: { row: ComponentRow }) {
+function ComponentRowView({ row }: { row: ComponentRow }) {
   const source = componentSource(row.source)
   const active = isActive(row)
   return (
-    <li className="space-y-1.5 rounded-lg border bg-card p-3 text-sm" data-component={row.component} data-source={source}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold">{row.component}</span>
-        <Badge variant="outline" className={SOURCE_TONE[source]} title={COMPONENT_NOTE[source]}>{COMPONENT_LABEL[source]}</Badge>
-        <Chip tone={active ? 'border-emerald-500/50 text-emerald-400' : 'text-muted-foreground'}>
-          {active ? 'active' : 'inactive'}
-        </Chip>
+    <li className="grid gap-x-6 gap-y-1 py-3.5 text-sm md:grid-cols-[17rem_minmax(0,1fr)]" data-component={row.component} data-source={source}>
+      <div className="space-y-1.5">
+        <p className="font-semibold">{row.component}</p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant="outline" className={SOURCE_TONE[source]} title={COMPONENT_NOTE[source]}>{COMPONENT_LABEL[source]}</Badge>
+          <Chip tone={active ? 'border-success/50 text-success' : 'text-muted-foreground'}>{active ? 'active' : 'inactive'}</Chip>
+        </div>
       </div>
-      <p className="text-xs text-muted-foreground">{row.role}</p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
-        <dt className="text-muted-foreground">Local / offline</dt><dd>{row['local / offline'] ?? NOT_RECORDED}</dd>
-        <dt className="text-muted-foreground">Available</dt><dd>{row.available ?? NOT_RECORDED}</dd>
-        <dt className="text-muted-foreground">Load status</dt><dd>{row['load status'] ?? NOT_RECORDED}</dd>
-      </dl>
-      <p className="text-xs">{row.notes}</p>
+      <div className="min-w-0 space-y-1">
+        <p>{row.role}</p>
+        {row.notes && <p className="text-xs text-muted-foreground">{row.notes}</p>}
+        <dl className="flex flex-wrap gap-x-5 text-xs">
+          {([['Local / offline', row['local / offline']], ['Available', row.available], ['Load status', row['load status']]] as const)
+            .map(([name, value]) => (
+              <div key={name} className="flex gap-1.5">
+                <dt className="text-muted-foreground">{name}:</dt><dd>{value ?? NOT_RECORDED}</dd>
+              </div>
+            ))}
+        </dl>
+      </div>
     </li>
   )
 }
+
+const GROUPS: { title: string; sources: string[] }[] = [
+  { title: 'Running for real', sources: ['real'] },
+  { title: 'Standing in: scripted, fake or untested', sources: ['scripted', 'fake', 'untested'] },
+  { title: 'Not in use: off, unavailable, not built or unknown', sources: ['off', 'unavailable', 'not_built', 'unknown'] },
+]
 
 export function ComponentsView() {
   const { data, error, loading, reload } = useLoad(getComponents)
@@ -68,7 +79,15 @@ export function ComponentsView() {
       </div>
       {data.rows.length === 0
         ? <Panel><p className="text-sm text-muted-foreground">The backend reported no components.</p></Panel>
-        : <ul className="grid gap-3 md:grid-cols-2">{data.rows.map((r) => <ComponentCard key={r.component} row={r} />)}</ul>}
+        : GROUPS.map((group) => {
+          const rows = data.rows.filter((r) => group.sources.includes(componentSource(r.source)))
+          if (!rows.length) return null
+          return (
+            <Panel key={group.title} title={group.title}>
+              <ul className="divide-y">{rows.map((r) => <ComponentRowView key={r.component} row={r} />)}</ul>
+            </Panel>
+          )
+        })}
     </div>
   )
 }
@@ -76,9 +95,18 @@ export function ComponentsView() {
 // ------------------------------------------------------------ evaluation
 function Rate({ label, value }: { label: string; value: unknown }) {
   return (
-    <div className="rounded-md border bg-muted p-2 text-xs">
-      <p className="text-muted-foreground">{label}</p>
-      <p className="mt-0.5 font-medium">{fmtRate(value)}</p>
+    <div className="rounded-lg bg-muted p-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-0.5 text-lg font-semibold tabular-nums">{fmtRate(value)}</p>
+    </div>
+  )
+}
+
+function Evidence({ title, state, good }: { title: string; state: string; good: boolean }) {
+  return (
+    <div className="px-5 py-3">
+      <p className="text-sm font-semibold">{title}</p>
+      <p className={cn('text-sm', good ? 'text-foreground' : 'text-warning')}>{state}</p>
     </div>
   )
 }
@@ -128,17 +156,22 @@ export function EvaluationView() {
         shows that NeuroRoute beats a fixed pipeline.
       </PageHeader>
 
-      <Panel title="Available reports">
-        <DataTable caption="Evaluation report files"
-          rows={data.files.map((f) => ({ file: f.file, present: f.present ? 'yes' : 'NO',
-            modified: f.present ? fmtWhen(f.modified) : '—' }))} />
-      </Panel>
+      <div className="surface grid divide-y md:grid-cols-3 md:divide-x md:divide-y-0" aria-label="Strength of evidence">
+        <Evidence title="Final evaluation" good={data.final_present}
+          state={data.final_present ? 'A final results file exists.' : `${NOT_MEASURED}. It has not been run.`} />
+        <Evidence title="Development measurements" good={!!data.development}
+          state={data.development ? 'Small development sets. Not production performance.' : 'None recorded.'} />
+        <Evidence title="Paired comparison" good={!!paired}
+          state={paired ? 'Structure only. Says nothing about answer quality.' : 'No paired run recorded.'} />
+      </div>
+
+      <Development report={data} />
 
       <Panel title="Not measured" tone="warning">
         <ul className="space-y-1.5 text-sm">
           {data.gaps.map((g) => (
             <li key={g.measurement}>
-              <span className={cn('mr-2 rounded border px-1.5 py-0.5 text-xs', measured(g.status) ? 'text-emerald-400' : 'border-warning/60 text-warning')}>
+              <span className={cn('mr-2 rounded border px-1.5 py-0.5 text-xs', measured(g.status) ? 'text-success' : 'border-warning/60 text-warning')}>
                 {g.status}
               </span>
               {g.measurement}
@@ -148,12 +181,12 @@ export function EvaluationView() {
         </ul>
       </Panel>
 
-      <Panel title="Complexity estimator">
+      <Fold title="Complexity estimator">
         <DataTable caption="Complexity estimator status" rows={data.estimator} />
         <p className="text-xs text-muted-foreground">
           Heuristic routing behaviour is not accuracy, and an uncertainty flag is not a calibrated confidence.
         </p>
-      </Panel>
+      </Fold>
 
       <Panel title="Paired structural comparison">
         {!paired ? (
@@ -198,8 +231,6 @@ export function EvaluationView() {
         )}
       </Panel>
 
-      <Development report={data} />
-
       <Panel title="Diagnostics">
         {nli ? (
           <div className="space-y-2">
@@ -220,13 +251,19 @@ export function EvaluationView() {
         <details className="text-xs">
           <summary className="cursor-pointer text-primary">Why the risk gate missed items</summary>
           {data.risk_diagnostic
-            ? <pre className="mt-1 max-h-96 overflow-auto rounded bg-muted p-2 text-[11px] whitespace-pre-wrap">{screenSafe(data.risk_diagnostic)}</pre>
+            ? <pre className="mt-1 max-h-96 overflow-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">{screenSafe(data.risk_diagnostic)}</pre>
             : <p className="mt-1 text-muted-foreground">{data.risk_problem ?? 'No diagnostic exists.'}</p>}
         </details>
         <p className="text-xs text-muted-foreground">
           Final evaluation: {data.final_present ? 'a results/final/metrics.json exists' : `${NOT_MEASURED}. It has not been run.`}
         </p>
       </Panel>
+
+      <Fold title="Report files">
+        <DataTable caption="Evaluation report files"
+          rows={data.files.map((f) => ({ file: f.file, present: f.present ? 'yes' : 'NO',
+            modified: f.present ? fmtWhen(f.modified) : '—' }))} />
+      </Fold>
     </div>
   )
 }
@@ -245,17 +282,19 @@ export function ConfigurationView() {
         Nothing here can be edited from the browser, and no key or secret is read or shown.
       </PageHeader>
       <div className="flex flex-wrap gap-2 text-xs">
-        <Chip tone="border-emerald-500/50 text-emerald-400">read only</Chip>
+        <Chip tone="border-success/50 text-success">read only</Chip>
         <Button size="sm" variant="outline" onClick={reload}>Refresh</Button>
       </div>
       {data.sections.length === 0 && <Panel><p className="text-sm text-muted-foreground">The backend reported no settings.</p></Panel>}
+      <div className="gap-4 xl:columns-2">
       {data.sections.map((section) => (
-        <Panel key={section.title} title={section.title}>
+        <div key={section.title} className="mb-4 break-inside-avoid">
+        <Panel title={section.title}>
           <dl className="divide-y text-sm">
             {section.rows.map((row) => (
-              <div key={row.setting} className="grid gap-x-4 py-1.5 sm:grid-cols-[14rem_1fr]">
+              <div key={row.setting} className="grid gap-x-4 py-2 sm:grid-cols-[12rem_minmax(0,1fr)]">
                 <dt className="text-muted-foreground">{row.setting}</dt>
-                <dd>
+                <dd className="min-w-0 break-words">
                   <span className="font-medium">{screenSafe(configText(row.value))}</span>
                   {row.note && <span className="block text-xs text-muted-foreground">{screenSafe(row.note)}</span>}
                 </dd>
@@ -263,7 +302,9 @@ export function ConfigurationView() {
             ))}
           </dl>
         </Panel>
+        </div>
       ))}
+      </div>
     </div>
   )
 }

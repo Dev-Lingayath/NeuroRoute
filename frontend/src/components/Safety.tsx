@@ -7,7 +7,7 @@ import { fmtMs, SOURCE_SHORT } from '@/lib/execution'
 import type { QueryResult } from '@/lib/api'
 
 const TONE: Record<Disposition, string> = {
-  passed: 'border-emerald-500/50 text-emerald-400',
+  passed: 'border-success/50 text-success',
   failed: 'border-destructive/60 text-destructive',
   skipped: 'text-muted-foreground',
   unavailable: 'border-warning/60 text-warning',
@@ -24,8 +24,8 @@ export function SafetyPanel({ result }: { result: QueryResult }) {
         <li key={row.id} className="space-y-0.5 text-sm" data-row={row.id} data-disposition={row.disposition}>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground">{row.label}</span>
-            <span className={cn('rounded-full border px-2 py-0.5 text-[11px] font-medium', TONE[row.disposition])}>
-              {DISPOSITION_LABEL[row.disposition]}
+            <span className={cn('rounded-full border px-2 py-0.5 text-xs font-medium', TONE[row.disposition])}>
+              {row.badge ?? DISPOSITION_LABEL[row.disposition]}
             </span>
           </div>
           <p className="break-words">{row.value}</p>
@@ -54,11 +54,11 @@ export function LifecycleTimeline({ result }: { result: QueryResult }) {
           <div>
             <p>
               <span className="font-medium">{ev.title}</span>
-              {ev.status && <span className={cn('ml-2 text-xs', ev.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>{ev.status}</span>}
+              {ev.status && <span className={cn('ml-2 text-xs', ev.statusText ? 'text-warning' : ev.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>{ev.statusText ?? ev.status}</span>}
               {ev.source && <span className="ml-2 text-xs text-muted-foreground">{SOURCE_SHORT[ev.source as keyof typeof SOURCE_SHORT] ?? ev.source}</span>}
             </p>
             {ev.detail && <p className="text-xs break-words text-muted-foreground">{ev.detail}</p>}
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {ev.startMs !== null ? `+${fmtMs(ev.startMs)}${ev.durationMs !== null ? `, took ${fmtMs(ev.durationMs)}` : ''} (${ev.timeNote})` : ev.timeNote}
             </p>
           </div>

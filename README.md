@@ -1,5 +1,7 @@
 # NeuroRoute
 
+![NeuroRoute, adaptive inference engine](frontend/public/brand/neuroroute_primary_logo.png)
+
 **An adaptive inference-routing controller for enterprise knowledge assistants.**
 
 SNH'26 · AI Track · Problem SNH-AI-02 · Individual submission
@@ -63,7 +65,7 @@ The current implementation is an **offline prototype**. Its routing, graph execu
 - Wilson confidence-interval calculation.
 - SQLite call and trace logging code.
 
-The full local test suite last reported **2581 passed** on 8 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+The full local test suite last reported **2598 passed** on 8 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
 
 Every node record now says what did the work (real, scripted, fake or not labelled). Latency estimates use real timings only and show NOT MEASURED otherwise; estimates are stored apart from measurements and never affect routing (Phase 4, workstream D). No real model latency has been measured.
 
@@ -477,7 +479,7 @@ Run the complete test suite:
 
 A clone needs no exclusions: no committed test uses the uncommitted drafts or the private review sheets. The author's working copy also holds an uncommitted draft test, which has to be excluded there with pytest's `--ignore` option. The React logic tests need Node.js (version 23.6.1 was used).
 
-Last result: **2581 passed** (8 December 2026), in the author's working copy with the uncommitted draft test excluded. A fresh clone on another machine has not been tested.
+Last result: **2598 passed** (8 December 2026), in the author's working copy with the uncommitted draft test excluded. A fresh clone on another machine has not been tested.
 
 Tests use fake model components and synthetic test data. A passing test suite establishes tested software behaviour under those test conditions; it does not establish answer accuracy, safety performance on real users, model quality, or cost/latency performance.
 
@@ -753,6 +755,12 @@ In particular:
 - On 8 December 2026, after a self-review, Claude Code made GSM8K grading stricter, counted missing replies, added the AI-drafting disclosure and a manifest warning to routing results, made the training gate always check the project's splits, regenerated the two routing result files and added regression tests. Changes to `evaluate.py`, `router.py`, `tests/test_grading.py`, `tests/test_evaluate.py`, `tests/test_complexity.py`, this file and `docs/SUBMISSION_READINESS.md`.
 - On 8 December 2026, Claude Code added estimator fitting, the `evaluate.py model-study` command and its result file. Changes to `router.py`, `evaluate.py`, `app.py` (one status message), this file, the compliance matrix and the readiness note; tests in the new `tests/test_model_study.py` and in `tests/test_complexity.py` and `tests/test_similarity_wiring.py`. No routing behaviour or setting was changed.
 - On 8 December 2026, Claude Code rewrote the status banner of this file and `docs/FINAL_DEMO_SCRIPT.md`, and corrected two Playground messages in `app.py` (the classifier caption and a safety-override note). No routing, safety or settings change.
+- On 8 December 2026, Claude Code redesigned the React front end: a new theme and navigation, the Command Center heading and figures, and the Decision Summary (`frontend/src/`, `frontend/index.html`, `tests/test_react_decision.py`, `tests/test_react_dashboard.py`). Display only: no backend or API change.
+- Later on 8 December 2026, Claude Code did a second visual design pass, using Anthropic's Frontend Design skill and Vercel's Web Design Guidelines skill: a pathway map (`components/PathwayMap.tsx`), a compact Decision Summary, a Graph Explorer replay of the recorded node order, and restyled report screens (`frontend/src/`, `frontend/index.html`). Display only.
+- The NeuroRoute logo and supporting brand illustrations were generated with OpenAI ChatGPT image generation and supplied by the author: the logo, routing illustration and route cube in `frontend/public/brand/`, and the brand reference sheet in `docs/brand/`.
+- Claude Code placed three of those images in the interface and the logo in this README (`components/Brand.tsx`), cropping them on screen without editing the files, and moved the reference sheet to `docs/brand/`.
+- On 8 December 2026, Claude Code rewrote `docs/FINAL_DEMO_SCRIPT.md` for the React interface.
+- Later on 8 December 2026, Claude Code turned the React front end into a conversation-first workspace (`App.tsx`, `components/AnswerCard.tsx`, `DecisionSummary.tsx`, `ModeBadge.tsx`, `Traces.tsx`, `index.css`), and updated the demo script and one test for the new navigation. It then added pause, step and restart controls to the pathway replay (`components/ExecutionView.tsx`) and polished the answer and details views. No backend, routing or safety code was changed.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
 

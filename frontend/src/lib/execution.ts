@@ -33,6 +33,38 @@ export const SOURCE_NOTE: Record<SourceKind, string> = {
   unknown: 'The backend did not say what ran, so none is claimed.',
 }
 
+// --------------------------------------------------- "ran" or "passed"
+// Only a check can pass. A search or a model reply that finished merely ran,
+// and a scripted reply was never checked by finishing.
+export const isCheckKind = (kind: string): boolean =>
+  kind === 'format_check' || kind === 'calc_check' || kind === 'nli_check' || kind === 'verify'
+
+export const stateLabel = (state: NodeState, kind: string): string =>
+  state === 'succeeded' && !isCheckKind(kind) ? 'Ran' : STATE_LABEL[state]
+
+// ------------------------------------------------------- evidence model
+// The backend records the evidence check as FAILED when no model is
+// connected. That record is kept; screens say what it means.
+export const NO_EVIDENCE_MODEL = 'Unavailable — no evidence model connected.'
+
+export function evidenceUnavailable(result: QueryResult | null | undefined): boolean {
+  const nli = (result?.checks ?? []).find((c) => c.name === 'nli')
+  return nli?.status === 'fail' && /no evidence model/i.test(nli.reason ?? '')
+}
+
+// The backend's warnings, with a missing evidence model not worded as a
+// check the answer failed.
+export function displayWarnings(result: QueryResult): string[] {
+  if (!evidenceUnavailable(result)) return result.warnings
+  return result.warnings.flatMap((warning) => {
+    const match = /^Checks not passed: (.*?)\.?$/.exec(warning)
+    if (!match) return [warning]
+    const others = match[1].split(',').map((s) => s.trim()).filter((s) => s && s !== 'nli')
+    return [...(others.length ? [`Checks not passed: ${others.join(', ')}`] : []),
+      `Evidence check: ${NO_EVIDENCE_MODEL}`]
+  })
+}
+
 // ---------------------------------------------------------------- kinds
 export type Category = 'generator' | 'tool' | 'context' | 'check' | 'other'
 
@@ -77,6 +109,7 @@ export interface ExecNode {
   state: NodeState         // the status of the LATEST record
   earlierFailed: number    // failed records before the latest one
   source: SourceKind | null
+  unavailable: boolean     // recorded as failed only because no model is connected
   layer: number
   row: number
 }
@@ -166,6 +199,7 @@ export function buildExecutionGraph(result: QueryResult | null): ExecGraph | nul
       state: latest ? stateOf(latest.status) : 'no_record',
       earlierFailed: runs.slice(0, -1).filter((r) => r.status === 'failed').length,
       source: latest ? sourceOf(latest.source) : null,
+      unavailable: String(spec.kind ?? id) === 'nli_check' && latest?.status === 'failed' && evidenceUnavailable(result),
       layer: 0, row: 0,
     }
   })

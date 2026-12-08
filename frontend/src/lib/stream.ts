@@ -156,7 +156,7 @@ export function describeEvent(e: Record<string, unknown>): string {
   switch (e.type) {
     case 'graph_composed': return `graph ${str(e.graph) ?? '?'} composed (${num(e.node_count) ?? '?'} nodes, ${str(e.mode) ?? 'mode not recorded'})`
     case 'node_started': return `${node} started (attempt ${num(e.attempt) ?? '?'})`
-    case 'node_completed': return `${node} passed${e.duration_ms != null ? ` in ${num(e.duration_ms)} ms` : ''}`
+    case 'node_completed': return `${node} ${/_check$|^verify$/.test(str(e.kind) ?? node) ? 'passed' : 'ran'}${e.duration_ms != null ? ` in ${num(e.duration_ms)} ms` : ''}`
     case 'node_failed': return `${node} FAILED${str(e.error) ? ` (${str(e.error)})` : ''}`
     case 'node_skipped': return `${node} skipped${str(e.reason) ? ` (${str(e.reason)})` : ''}`
     case 'escalation_requested': return `escalation ${num(e.n) ?? '?'}: ${str(e.reason) ?? 'reason not recorded'} → ${str(e.action) ?? 'action not recorded'}`

@@ -489,8 +489,8 @@ def read(name):
 
 def test_navigation_has_all_six_views():
     text = read("App.tsx")
-    for label in ("Overview", "Conversation", "Graph Explorer", "Traces", "Components",
-                  "Evaluation", "Configuration"):
+    for label in ("Chat", "System overview", "Graph Explorer", "Execution Traces",
+                  "Evaluation", "Components", "Configuration"):
         assert f"label: '{label}'" in text, label
     for view in ("<Traces />", "<ComponentsView />", "<EvaluationView />",
                  "<ConfigurationView />", "<Journey", "<OverviewView />"):

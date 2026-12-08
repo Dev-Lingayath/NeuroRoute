@@ -1,20 +1,24 @@
 // The graph the backend composed and ran for the latest request, drawn from
 // result.composition only. A node's colour is the status of a record the
-// backend wrote. Nothing is inferred, animated or simulated here.
-import { useState, type ReactNode } from 'react'
+// backend wrote. Nothing is inferred or simulated. The only motion is the
+// finished paths drawing once, and a replay the user starts: a reconstruction
+// that steps through the recorded runs in order and says that it is not live.
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Pause, Play, RotateCcw, SkipBack, SkipForward, X } from 'lucide-react'
 import { cn } from 'cn'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import type { QueryResult } from '@/lib/api'
 import {
-  buildExecutionGraph, CATEGORY_LABEL, fmtMs, SOURCE_LABEL, SOURCE_NOTE, SOURCE_SHORT,
-  sourceOf, spanMs, stateOf, STATE_LABEL, STATE_SYMBOL, stateCounts, summaryPairs, timeline,
+  buildExecutionGraph, CATEGORY_LABEL, fmtMs, NO_EVIDENCE_MODEL, SOURCE_LABEL, SOURCE_NOTE, SOURCE_SHORT,
+  isCheckKind, sourceOf, spanMs, stateLabel, stateOf, STATE_LABEL, STATE_SYMBOL, stateCounts, summaryPairs, timeline,
   type ExecGraph, type ExecNode, type NodeState, type SourceKind,
 } from '@/lib/execution'
 
-const W = 156, H = 62, GAP_X = 52, GAP_Y = 22, PAD = 14
+const W = 184, H = 78, GAP_X = 48, GAP_Y = 20, PAD = 14
 
 const STATE_STYLE: Record<NodeState, string> = {
-  succeeded: 'stroke-emerald-500 fill-emerald-500/10',
+  succeeded: 'stroke-success fill-success/10',
   failed: 'stroke-destructive fill-destructive/15',
   skipped: 'stroke-muted-foreground fill-muted',
   not_reached: 'stroke-muted-foreground/50 fill-card opacity-70',
@@ -22,30 +26,38 @@ const STATE_STYLE: Record<NodeState, string> = {
   unrecognised: 'stroke-warning fill-warning/10',
 }
 const STATE_TEXT: Record<NodeState, string> = {
-  succeeded: 'text-emerald-400', failed: 'text-destructive', skipped: 'text-muted-foreground',
+  succeeded: 'text-success', failed: 'text-destructive', skipped: 'text-muted-foreground',
   not_reached: 'text-muted-foreground', no_record: 'text-warning', unrecognised: 'text-warning',
 }
 const DASH: Partial<Record<NodeState, string>> = { skipped: '6 3', not_reached: '2 4', no_record: '5 3' }
 const BAR: Record<NodeState, string> = {
-  succeeded: 'bg-emerald-500', failed: 'bg-destructive', skipped: 'bg-muted-foreground/60',
+  succeeded: 'bg-success', failed: 'bg-destructive', skipped: 'bg-muted-foreground/60',
   not_reached: 'bg-muted-foreground/30', no_record: 'bg-warning/60', unrecognised: 'bg-warning',
 }
 const SOURCE_TEXT: Record<SourceKind, string> = {
-  real: 'fill-emerald-400', scripted: 'fill-warning', fake: 'fill-warning', unknown: 'fill-muted-foreground',
+  real: 'fill-success', scripted: 'fill-scripted', fake: 'fill-scripted', unknown: 'fill-muted-foreground',
 }
+
+const stateText = (node: ExecNode) =>
+  node.unavailable ? NO_EVIDENCE_MODEL : `${STATE_SYMBOL[node.state]} ${stateLabel(node.state, node.kind)}`
 
 const at = (node: ExecNode) => ({
   x: PAD + node.layer * (W + GAP_X),
   y: PAD + node.row * (H + GAP_Y),
 })
 
-function Diagram({ graph, selected, onSelect }: { graph: ExecGraph; selected: string | null; onSelect: (id: string) => void }) {
+// `states` holds each node's latest status AS OF the replay step.
+interface Replay { states: Map<string, NodeState>; current: string }
+
+function Diagram({ graph, selected, onSelect, replay }: {
+  graph: ExecGraph; selected: string | null; onSelect: (id: string) => void; replay: Replay | null
+}) {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]))
   const width = PAD * 2 + graph.layers * W + (graph.layers - 1) * GAP_X
   const height = PAD * 2 + graph.rows * H + (graph.rows - 1) * GAP_Y
   return (
     <div className="overflow-x-auto rounded-lg border bg-sidebar p-2">
-      <svg viewBox={`0 0 ${width} ${height}`} style={{ minWidth: Math.min(width, 720) }} className="mx-auto h-auto w-full"
+      <svg viewBox={`0 0 ${width} ${height}`} style={{ minWidth: Math.min(width, 720), maxWidth: width * 1.15 }} className="mx-auto h-auto w-full"
         role="group" aria-label="Execution graph. The node list below says the same in text.">
         <defs>
           <marker id="exec-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7"
@@ -61,39 +73,52 @@ function Diagram({ graph, selected, onSelect }: { graph: ExecGraph; selected: st
           const mid = (x1 + x2) / 2
           // A dependency that skips layers still ends at the left edge of its node.
           const live = a.state === 'succeeded' && b.state !== 'not_reached' && b.state !== 'no_record'
-          const chosen = selected === from || selected === to
+          const chosen = selected === from || selected === to || (replay?.current === to && replay.states.has(from))
+          const passed = replay ? replay.states.has(from) && replay.states.has(to) : true
           return (
             <path key={`${from}>${to}`} d={`M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2 - 2} ${y2}`} fill="none"
-              markerEnd="url(#exec-arrow)" data-edge={`${from}>${to}`}
-              strokeWidth={chosen ? 2.5 : live ? 2 : 1}
-              className={chosen ? 'stroke-foreground' : live ? 'stroke-primary' : 'stroke-muted-foreground/50'} />
+              markerEnd="url(#exec-arrow)" data-edge={`${from}>${to}`} opacity={passed ? 1 : 0.2}
+              pathLength={live ? 1 : undefined} style={live ? { animationDelay: `${a.layer * 0.18}s` } : undefined}
+              strokeWidth={chosen ? 3 : live ? 2.5 : 1.25}
+              className={cn(live && 'route-draw',
+                chosen ? 'stroke-foreground' : live ? 'stroke-primary' : 'stroke-muted-foreground/50')} />
           )
         })}
-        {graph.nodes.map((node) => {
+        {graph.nodes.map((recorded) => {
+          // While replaying, a node reads as it did at that step, never ahead of it.
+          const then = replay?.states.get(recorded.id)
+          const node = !replay ? recorded
+            : { ...recorded, state: then ?? 'not_reached' as NodeState, earlierFailed: 0, unavailable: recorded.unavailable && !!then }
           const { x, y } = at(node)
-          const source = node.source
+          const source = replay && !then ? null : node.source
           return (
             <g key={node.id} role="button" tabIndex={0} aria-pressed={selected === node.id} data-node={node.id}
-              data-state={node.state}
-              aria-label={`${node.label}. ${STATE_LABEL[node.state]}.${source ? ` ${SOURCE_LABEL[source]}.` : ''}${node.runs.at(-1)?.ms != null ? ` ${fmtMs(node.runs.at(-1)?.ms)}.` : ''}`}
+              data-state={node.state} opacity={replay && !then ? 0.3 : 1}
+              aria-label={`${node.label}. ${node.unavailable ? NO_EVIDENCE_MODEL : `${stateLabel(node.state, node.kind)}.`}${source && !node.unavailable ? ` ${SOURCE_LABEL[source]}.` : ''}${node.runs.at(-1)?.ms != null ? ` ${fmtMs(node.runs.at(-1)?.ms)}.` : ''}`}
               onClick={() => onSelect(node.id)}
               onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(node.id) } }}
-              className="cursor-pointer outline-none [&:focus-visible>rect]:stroke-foreground">
-              <rect x={x} y={y} width={W} height={H} rx={8} className="fill-card stroke-none" />
-              <rect x={x} y={y} width={W} height={H} rx={8} strokeWidth={selected === node.id ? 2.5 : 1.5}
-                strokeDasharray={DASH[node.state]} className={cn('transition-colors motion-reduce:transition-none', STATE_STYLE[node.state])} />
-              <text x={x + 10} y={y + 20} fontSize="12" fontWeight="600" className="fill-foreground">
-                {node.label.length > 19 ? `${node.label.slice(0, 18)}…` : node.label}
+              className="cursor-pointer outline-none transition-opacity [&:focus-visible>rect]:stroke-foreground">
+              {replay?.current === node.id && (
+                <rect x={x - 5} y={y - 5} width={W + 10} height={H + 10} rx={14} fill="none" strokeWidth="2.5" className="stroke-foreground" />
+              )}
+              <rect x={x} y={y} width={W} height={H} rx={10} className="fill-card stroke-none" />
+              <rect x={x} y={y} width={W} height={H} rx={10} strokeWidth={selected === node.id ? 2.5 : 1.5}
+                strokeDasharray={node.unavailable ? DASH.no_record : DASH[node.state]}
+                className={cn('transition-colors motion-reduce:transition-none', STATE_STYLE[node.unavailable ? 'no_record' : node.state])} />
+              <text x={x + 12} y={y + 24} fontSize="14" fontWeight="600" className="fill-foreground">
+                {node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label}
               </text>
-              <text x={x + 10} y={y + 37} fontSize="11" className={cn('fill-current', STATE_TEXT[node.state])}>
-                {STATE_SYMBOL[node.state]} {STATE_LABEL[node.state]}
-                {node.earlierFailed > 0 ? ` (+${node.earlierFailed} earlier failed)` : ''}
+              <text x={x + 12} y={y + 45} fontSize="12.5" className={cn('fill-current', STATE_TEXT[node.unavailable ? 'no_record' : node.state])}>
+                {node.unavailable ? 'Unavailable' : `${STATE_SYMBOL[node.state]} ${stateLabel(node.state, node.kind)}`}
+                {node.earlierFailed > 0 && !node.unavailable ? ` (+${node.earlierFailed} earlier failed)` : ''}
               </text>
-              <text x={x + 10} y={y + 53} fontSize="9.5" className={source ? SOURCE_TEXT[source] : 'fill-muted-foreground'}>
-                {source ? SOURCE_SHORT[source] : 'NO RECORD'} · {fmtMs(node.runs.at(-1)?.ms)}
+              <text x={x + 12} y={y + 64} fontSize="12" className={source && !node.unavailable ? SOURCE_TEXT[source] : 'fill-muted-foreground'}>
+                {node.unavailable ? 'no evidence model connected'
+                  : replay ? (source ? SOURCE_SHORT[source] : '')
+                    : `${source ? SOURCE_SHORT[source] : 'NO RECORD'} · ${fmtMs(node.runs.at(-1)?.ms)}`}
               </text>
               {!node.planned && (
-                <text x={x + W - 8} y={y + 14} textAnchor="end" fontSize="8.5" className="fill-warning">ESCALATION</text>
+                <text x={x + W - 10} y={y + 64} textAnchor="end" fontSize="12" className="fill-warning">escalation</text>
               )}
             </g>
           )
@@ -103,27 +128,10 @@ function Diagram({ graph, selected, onSelect }: { graph: ExecGraph; selected: st
   )
 }
 
-function Legend() {
-  const items: NodeState[] = ['succeeded', 'failed', 'skipped', 'not_reached', 'no_record']
-  return (
-    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      {items.map((s) => (
-        <li key={s} className="flex items-center gap-1.5">
-          <svg width="16" height="12" aria-hidden="true">
-            <rect x="1" y="1" width="14" height="10" rx="3" strokeWidth="1.5" strokeDasharray={DASH[s]} className={STATE_STYLE[s]} />
-          </svg>
-          <span className={STATE_TEXT[s]}>{STATE_SYMBOL[s]}</span> {STATE_LABEL[s]}
-        </li>
-      ))}
-      <li>Thick line: the predecessor passed and this node was reached</li>
-    </ul>
-  )
-}
-
 function SourceBadge({ source }: { source: SourceKind }) {
   return (
     <Badge variant="outline" title={SOURCE_NOTE[source]}
-      className={source === 'real' ? 'border-emerald-500/50 text-emerald-400' : source === 'unknown' ? 'text-muted-foreground' : 'border-warning/60 text-warning'}>
+      className={source === 'real' ? 'border-success/50 text-success' : source === 'unknown' ? 'text-muted-foreground' : 'border-scripted/60 text-scripted'}>
       {SOURCE_LABEL[source]}
     </Badge>
   )
@@ -163,6 +171,9 @@ function Inspector({ node }: { node: ExecNode | undefined }) {
         {' · '}{node.planned ? 'part of the composed plan' : 'added by an escalation'}
         {' · '}{node.inFinalPath ? 'in the final path' : 'not in the final path'}
       </p>
+      {node.unavailable && (
+        <p className="text-warning">{NO_EVIDENCE_MODEL} The backend record below says "failed"; it is not a pass and not a verdict on the answer.</p>
+      )}
       {node.runs.length === 0 && (
         <p className="text-warning">No execution record exists for this node. It was composed but the backend recorded nothing for it.</p>
       )}
@@ -171,8 +182,8 @@ function Inspector({ node }: { node: ExecNode | undefined }) {
         return (
           <div key={index} className="space-y-2 rounded-md border bg-muted p-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className={STATE_TEXT[stateOf(run.status)]}>
-                {run.status}
+              <Badge variant="outline" className={STATE_TEXT[node.unavailable ? 'no_record' : stateOf(run.status)]}>
+                {node.unavailable ? `recorded: ${run.status}` : run.status}
               </Badge>
               <SourceBadge source={source} />
               <span className="text-xs text-muted-foreground">
@@ -191,7 +202,7 @@ function Inspector({ node }: { node: ExecNode | undefined }) {
   )
 }
 
-function Timeline({ result }: { result: QueryResult }) {
+function Timeline({ result, unavailable }: { result: QueryResult; unavailable: string[] }) {
   const { bars, totalMs } = timeline(result)
   if (!bars.length) return null
   return (
@@ -206,7 +217,8 @@ function Timeline({ result }: { result: QueryResult }) {
           <li key={bar.id} className="grid grid-cols-[9rem_1fr_6rem] items-center gap-2 text-xs">
             <span className="truncate">{bar.label}</span>
             <span className="relative block h-3 rounded bg-muted">
-              <span className={cn('absolute top-0 block h-3 min-w-[2px] rounded', BAR[bar.state])}
+              <span className={cn('absolute top-0 block h-3 min-w-[2px] rounded',
+                BAR[unavailable.includes(bar.id.split('#')[0]) ? 'no_record' : bar.state])}
                 style={{
                   left: `${totalMs ? (bar.startMs / totalMs) * 100 : 0}%`,
                   width: `${totalMs ? Math.max((bar.ms / totalMs) * 100, 0.5) : 100}%`,
@@ -226,10 +238,29 @@ function Chip({ children, tone }: { children: ReactNode; tone?: string }) {
 
 export function ExecutionView({ result }: { result: QueryResult | null }) {
   const [selected, setSelected] = useState<string | null>(null)
+  const [step, setStep] = useState<number | null>(null)   // replay position
+  const [playing, setPlaying] = useState(false)
+  const panel = useRef<HTMLElement>(null)
+  // With reduced motion nothing advances by itself: the user steps through.
+  const [still] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const graph = buildExecutionGraph(result)
+  const runs = result?.composition?.runs ?? []
+  useEffect(() => { setStep(null); setPlaying(false); setSelected(null) }, [result?.request_id])
+  useEffect(() => {
+    if (step === null || !playing) return
+    // The last step stays on screen; the replay stops there.
+    if (step + 1 >= runs.length) { setPlaying(false); return }
+    const timer = window.setTimeout(() => setStep(step + 1), 1100)
+    return () => window.clearTimeout(timer)
+  }, [step, playing, runs.length])
+  const start = () => {
+    setSelected(null); setStep(0); setPlaying(!still)
+    panel.current?.scrollIntoView({ block: 'start' })   // controls and graph in view together
+  }
+  const move = (to: number) => { setPlaying(false); setStep(Math.min(runs.length - 1, Math.max(0, to))) }
 
   if (!result)
-    return <p className="text-sm text-muted-foreground">No request yet. Ask one in Conversation. The graph that the backend composes and runs for it appears here.</p>
+    return <p className="text-sm text-muted-foreground">No request yet. Ask one in Chat. The graph that the backend composes and runs for it appears here.</p>
   if (!graph)
     return (
       <p className="text-sm text-muted-foreground">
@@ -240,10 +271,18 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
     )
 
   const counts = stateCounts(graph)
+  const unavailable = graph.nodes.filter((n) => n.unavailable)
+  counts.failed -= unavailable.length      // shown separately, not as a failure
+  const ran = graph.nodes.filter((n) => n.state === 'succeeded' && !isCheckKind(n.kind)).length
+  counts.succeeded -= ran                  // what is left are checks that passed
   const node = graph.nodes.find((n) => n.id === selected)
+  const now = step === null ? undefined : runs[step]
+  const replay = now
+    ? { states: new Map(runs.slice(0, step! + 1).map((r) => [r.node, stateOf(r.status)])), current: now.node }
+    : null
   const sourcesSeen = [...new Set(graph.nodes.map((n) => n.source).filter((s): s is SourceKind => s !== null))]
   return (
-    <div className="space-y-4" data-testid="execution-view">
+    <div className="space-y-3" data-testid="execution-view">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Badge variant="outline">{result.status.replaceAll('_', ' ')}</Badge>
         <span className="font-semibold">{result.graph?.final_name ?? 'Graph'}</span>
@@ -255,13 +294,67 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
       </div>
 
       <ul className="flex flex-wrap gap-2 text-xs" aria-label="Node state counts">
+        {ran > 0 && <li><Chip tone={STATE_TEXT.succeeded}>{STATE_SYMBOL.succeeded} {ran} ran</Chip></li>}
         {(['succeeded', 'failed', 'skipped', 'not_reached', 'no_record'] as NodeState[]).map((s) => counts[s] > 0 && (
           <li key={s}><Chip tone={STATE_TEXT[s]}>{STATE_SYMBOL[s]} {counts[s]} {STATE_LABEL[s].toLowerCase()}</Chip></li>
         ))}
+        {unavailable.map((n) => (
+          <li key={n.id}><Chip tone="border-warning/60 text-warning">{n.label}: {NO_EVIDENCE_MODEL}</Chip></li>
+        ))}
       </ul>
 
-      <Legend />
-      <Diagram graph={graph} selected={selected} onSelect={(id) => setSelected(id === selected ? null : id)} />
+      {runs.length > 1 && (
+        <section ref={panel} aria-label="Pathway replay" className="surface scroll-mt-2 space-y-2 p-3" data-testid="replay">
+          <div className="flex flex-wrap items-center gap-2">
+            {step === null ? (
+              <Button size="sm" onClick={start}><Play aria-hidden /> Replay recorded order</Button>
+            ) : (
+              <>
+                {!still && (
+                  <Button size="sm" onClick={() => { if (!playing && step + 1 >= runs.length) setStep(0); setPlaying(!playing) }}>
+                    {playing ? <><Pause aria-hidden /> Pause</> : <><Play aria-hidden /> Play</>}
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" disabled={step === 0} onClick={() => move(step - 1)}><SkipBack aria-hidden /> Previous</Button>
+                <Button size="sm" variant="outline" disabled={step + 1 >= runs.length} onClick={() => move(step + 1)}><SkipForward aria-hidden /> Next</Button>
+                <Button size="sm" variant="outline" onClick={start}><RotateCcw aria-hidden /> Restart</Button>
+                <Button size="sm" variant="ghost" onClick={() => { setStep(null); setPlaying(false) }}><X aria-hidden /> Close replay</Button>
+              </>
+            )}
+            <p className="text-xs text-muted-foreground">A reconstruction of the recorded execution: not live and not real time.</p>
+          </div>
+          <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5" aria-label="Recorded runs in order">
+            {runs.map((run, i) => {
+              const state = stateOf(run.status)
+              const off = unavailable.some((n) => n.id === run.node)
+              const ahead = step !== null && i > step
+              const retry = i > 0 && (run.attempt ?? 1) !== (runs[i - 1].attempt ?? 1)
+              return (
+                <li key={i} className="flex items-center gap-1.5">
+                  {retry && <span className="text-xs font-semibold text-warning">↻ retry, attempt {run.attempt}</span>}
+                  <button type="button" onClick={() => move(i)} aria-current={step === i ? 'step' : undefined}
+                    className={cn('rounded-full border px-2.5 py-0.5 text-xs outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none',
+                      step === i && 'ring-2 ring-primary', ahead && 'opacity-35',
+                      !ahead && (off ? 'border-warning/60 text-warning' : STATE_TEXT[state]))}>
+                    {i + 1}. {run.label || run.kind}
+                    {!ahead && ` ${off ? 'unavailable' : stateLabel(state, String(run.kind)).toLowerCase()}`}
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
+          <p className="text-xs" aria-live="polite">
+            {now
+              ? `Step ${step! + 1} of ${runs.length}, attempt ${now.attempt ?? '?'}: ${now.label || now.kind}, ${unavailable.some((n) => n.id === now.node) ? 'unavailable' : stateLabel(stateOf(now.status), String(now.kind)).toLowerCase()}.${now.reason ? ` Recorded reason: ${now.reason}` : ''}`
+              : <span className="text-muted-foreground">Press replay, or pick a step.</span>}
+          </p>
+        </section>
+      )}
+
+      <Diagram key={result.request_id} graph={graph} selected={selected} replay={replay}
+        onSelect={(id) => setSelected(id === selected ? null : id)} />
+
+      <p className="text-xs text-muted-foreground">Select a node for its record. A thick line means the step before it succeeded and this one was reached.</p>
 
       {sourcesSeen.some((s) => s !== 'real') && (
         <p className="rounded-lg border border-warning/40 p-2 text-xs">
@@ -276,9 +369,9 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
         <Inspector node={node} />
       </section>
 
-      <section className="rounded-lg border bg-card p-3">
-        <h3 className="mb-2 text-sm font-semibold">Nodes in canonical order</h3>
-        <div className="overflow-x-auto">
+      <details className="fold rounded-lg border bg-card p-3">
+        <summary className="text-sm font-semibold">Nodes in canonical order</summary>
+        <div className="mt-2 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="text-muted-foreground">
               <tr><th className="pr-3 pb-1">#</th><th className="pr-3">Node</th><th className="pr-3">State</th><th className="pr-3">Source</th><th className="pr-3">Duration</th><th>Needs</th></tr>
@@ -287,9 +380,14 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
               {graph.nodes.map((n, i) => (
                 <tr key={n.id} className="cursor-pointer border-t hover:bg-muted" onClick={() => setSelected(n.id === selected ? null : n.id)}>
                   <td className="py-1 pr-3 text-muted-foreground">{i + 1}</td>
-                  <td className="pr-3">{n.label} <span className="text-muted-foreground">({n.kind})</span></td>
-                  <td className={cn('pr-3', STATE_TEXT[n.state])}>{STATE_SYMBOL[n.state]} {STATE_LABEL[n.state]}</td>
-                  <td className="pr-3">{n.source ? SOURCE_SHORT[n.source] : '—'}</td>
+                  <td className="pr-3">
+                    <button type="button" aria-pressed={n.id === selected}
+                      className="rounded text-left underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={(event) => { event.stopPropagation(); setSelected(n.id === selected ? null : n.id) }}>{n.label}</button>{' '}
+                    <span className="text-muted-foreground">({n.kind})</span>
+                  </td>
+                  <td className={cn('pr-3', STATE_TEXT[n.unavailable ? 'no_record' : n.state])}>{stateText(n)}</td>
+                  <td className="pr-3">{n.source && !n.unavailable ? SOURCE_SHORT[n.source] : '—'}</td>
                   <td className="pr-3">{fmtMs(n.runs.at(-1)?.ms)}</td>
                   <td className="text-muted-foreground">{n.needs.join(', ') || '—'}</td>
                 </tr>
@@ -297,9 +395,9 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
             </tbody>
           </table>
         </div>
-      </section>
+      </details>
 
-      <Timeline result={result} />
+      <Timeline result={result} unavailable={unavailable.map((n) => n.id)} />
     </div>
   )
 }

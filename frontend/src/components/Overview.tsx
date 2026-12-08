@@ -1,18 +1,42 @@
-// Overview: what is ready and what has actually run. Every figure comes
+// Command Center figures: what is ready and what has actually run. Every figure comes
 // from /api/overview, which reuses the Streamlit Overview's functions. A
 // zero is a count; a figure with nothing behind it reads "not measured".
 import { Button } from '@/components/ui/button'
-import { Chip, DataTable, LoadError, Loading, PageHeader, Panel, useLoad } from '@/components/Shared'
-import { getOverview, type OriginCounts } from '@/lib/api'
+import { Chip, DataTable, Fold, LoadError, Loading, Panel, StatusPill, useLoad } from '@/components/Shared'
+import { getOverview, getTraces, type OriginCounts } from '@/lib/api'
 import { componentSource, COMPONENT_LABEL, fmtWall, fmtWhen, NOT_MEASURED } from '@/lib/dashboard'
 
 function Metric({ label, value, note }: { label: string; value: string | number; note?: string }) {
   return (
-    <div className="rounded-lg border bg-card p-3" data-metric={label}>
+    <div className="min-w-0 px-4 py-3" data-metric={label}>
       <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="text-2xl font-semibold tabular-nums">{value}</p>
-      {note && <p className="text-[11px] text-muted-foreground">{note}</p>}
+      <p className="text-[1.75rem] leading-tight font-semibold tabular-nums">{value}</p>
+      {note && <p className="text-xs text-muted-foreground">{note}</p>}
     </div>
+  )
+}
+
+// The newest traces the backend holds. Nothing is shown that it did not send.
+function Recent() {
+  const { data, error } = useLoad(() => getTraces(null))
+  const rows = data?.records.slice(0, 5) ?? []
+  if (error || !rows.length) return null
+  return (
+    <Panel title="Recent requests">
+      <ul className="divide-y">
+        {rows.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-sm">
+            <span className="w-40 text-muted-foreground tabular-nums">{fmtWhen(r.at)}</span>
+            <span className="min-w-40 font-medium">{r.final_graph ?? r.graph ?? 'Graph not recorded'}</span>
+            <StatusPill status={r.status} />
+            <span className="ml-auto text-xs text-muted-foreground">
+              {r.source === 'stored' ? 'stored' : r.mode ?? 'this session'}, {fmtWall(r.ms)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-muted-foreground">Open Traces for the full record of each one.</p>
+    </Panel>
   )
 }
 
@@ -75,28 +99,41 @@ export function OverviewView() {
   const timing = Object.entries(data.latency.by_origin)
   return (
     <div className="space-y-4">
-      <PageHeader title="Overview">
-        What is ready, and what has actually run. {data.mode === 'live' ? 'Live mode.' : 'Offline demonstration: model replies are scripted.'}{' '}
-        Nothing here is an estimate.
-      </PageHeader>
-      <div className="flex flex-wrap gap-2 text-xs"><Button size="sm" variant="outline" onClick={reload}>Refresh</Button></div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold">What has actually run</h2>
+          <p className="text-sm text-muted-foreground">
+            {data.mode === 'live' ? 'Live mode.' : 'Offline demonstration: model replies are scripted.'} Nothing here is an estimate.
+          </p>
+        </div>
+        <Button size="sm" variant="outline" onClick={reload}>Refresh</Button>
+      </div>
 
-      <Panel title="System readiness">
-        <p className="text-sm">{readiness.real} of {readiness.total} components are real and available.</p>
+      <div className="surface grid divide-y sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0" data-section="headline">
+        <Metric label="Components real and available" value={`${readiness.real} of ${readiness.total}`} />
+        <Metric label="Requests recorded" value={requests.total} note="this session and stored, together" />
+        <Metric label="Escalated to a stronger step" value={data.combined.escalated} note="both sources" />
+        <Metric label="Flagged for a person" value={data.combined.outcomes.HUMAN_REVIEW ?? 0} note="both sources" />
+      </div>
+
+      <Recent />
+
+      <Fold title={`Component readiness: ${readiness.real} of ${readiness.total} real and available`}>
         <p className="text-xs text-muted-foreground">The rest are scripted, mocked, off, unavailable or not built. See Components for the detail.</p>
         <ul className="grid gap-1 sm:grid-cols-2">
           {readiness.rows.map((r) => {
             const s = componentSource(r.source)
             return (
               <li key={r.component} className="flex flex-wrap items-center gap-2 text-xs" data-readiness={s}>
-                <Chip tone={s === 'real' ? 'border-emerald-500/50 text-emerald-400' : s === 'unavailable' ? 'border-destructive/50 text-destructive' : 'text-muted-foreground'}>{COMPONENT_LABEL[s]}</Chip>
+                <Chip tone={s === 'real' ? 'border-success/50 text-success' : s === 'unavailable' ? 'border-destructive/50 text-destructive' : 'text-muted-foreground'}>{COMPONENT_LABEL[s]}</Chip>
                 <span className="font-medium">{r.component}</span>
               </li>
             )
           })}
         </ul>
-      </Panel>
+      </Fold>
 
+      <Fold title="Detailed figures: sources, outcomes, routing and timing">
       <Panel title="Requests">
         <div className="grid gap-2 sm:grid-cols-3">
           <Metric label="This API session" value={origins['this session'].requests} note="in memory, lost on restart" />
@@ -112,7 +149,7 @@ export function OverviewView() {
       </Panel>
 
       {requests.total === 0 ? (
-        <Panel><p className="text-sm text-muted-foreground">No request has run in this session and no trace is stored, so there are no outcomes, routing or latency to show. Ask a question in Conversation, then refresh.</p></Panel>
+        <Panel><p className="text-sm text-muted-foreground">No request has run in this session and no trace is stored, so there are no outcomes, routing or latency to show. Ask a question in the Inference Workspace, then refresh.</p></Panel>
       ) : (
         <>
           <div className="grid gap-4 md:grid-cols-2">
@@ -146,6 +183,8 @@ export function OverviewView() {
           </Panel>
         </>
       )}
+
+      </Fold>
 
       <Panel title="Measured and not measured">
         <DataTable caption="Which measurements exist" rows={data.measured} />

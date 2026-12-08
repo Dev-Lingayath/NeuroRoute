@@ -1,16 +1,19 @@
 import { LoaderCircle } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { sourceOf, SOURCE_SHORT } from '@/lib/execution'
+import { isCheckKind, NO_EVIDENCE_MODEL, sourceOf, SOURCE_SHORT } from '@/lib/execution'
 import { chips, historyProblems, type ChipState, type Progress } from '@/lib/stream'
 
 const SYMBOL: Record<ChipState, string> = { waiting: '·', running: '…', succeeded: '✓', failed: '✕', skipped: '↷' }
 const LABEL: Record<ChipState, string> = {
   waiting: 'No event yet', running: 'Running', succeeded: 'Passed', failed: 'Failed', skipped: 'Skipped',
 }
+// Only a check can pass; anything else that finished ran.
+const labelOf = (state: ChipState, kind: string) =>
+  state === 'succeeded' && !isCheckKind(kind) ? 'Ran' : LABEL[state]
 const TONE: Record<ChipState, string> = {
   waiting: 'border-dashed text-muted-foreground',
   running: 'border-primary text-primary',
-  succeeded: 'border-emerald-500/50 text-emerald-400',
+  succeeded: 'border-success/50 text-success',
   failed: 'border-destructive text-destructive',
   skipped: 'text-warning',
 }
@@ -18,7 +21,9 @@ const TONE: Record<ChipState, string> = {
 // The events of ONE request as they arrived over the stream. Drawn only
 // from what the server sent; the answer is NOT here (it comes from the
 // final result), and nothing is drawn for an event that did not arrive.
-export function LiveProgress({ progress, running }: { progress: Progress; running: boolean }) {
+export function LiveProgress({ progress, running, noEvidenceModel = false }: {
+  progress: Progress; running: boolean; noEvidenceModel?: boolean
+}) {
   const items = chips(progress)
   const problems = running
     ? [...(progress.missing ? [`${progress.missing} event(s) never arrived so far`] : []),
@@ -26,7 +31,7 @@ export function LiveProgress({ progress, running }: { progress: Progress; runnin
     : historyProblems(progress)
   return (
     <section aria-label="Execution events" className="space-y-2 rounded-lg border bg-card p-3 text-xs">
-      <p className="flex flex-wrap items-center gap-2 font-semibold tracking-wider text-muted-foreground uppercase">
+      <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
         {running && <LoaderCircle className="size-3.5 animate-spin" aria-hidden />}
         {running ? 'Live execution: events as the server sent them' : 'Execution events received'}
       </p>
@@ -35,13 +40,17 @@ export function LiveProgress({ progress, running }: { progress: Progress; runnin
         : <p className="text-muted-foreground">{running ? 'Waiting for the first event.' : 'No graph was announced.'}</p>}
       {items.length > 0 && (
         <ul className="flex flex-wrap gap-1.5">
-          {items.map((chip) => (
+          {items.map((chip) => noEvidenceModel && chip.id === 'nli_check' && chip.state === 'failed' ? (
+            <li key={chip.id} className="rounded-md border border-warning/60 px-2 py-1 text-warning">
+              {chip.id}: {NO_EVIDENCE_MODEL}
+            </li>
+          ) : (
             <li key={chip.id} className={`rounded-md border px-2 py-1 ${TONE[chip.state]}`}
-              title={`${chip.id}: ${LABEL[chip.state]}${chip.added ? ' (added after the plan)' : ''}`}>
+              title={`${chip.id}: ${labelOf(chip.state, chip.kind)}${chip.added ? ' (added after the plan)' : ''}`}>
               <span aria-hidden>{SYMBOL[chip.state]}</span> {chip.id}
-              <span className="sr-only"> {LABEL[chip.state]}</span>
+              <span className="sr-only"> {labelOf(chip.state, chip.kind)}</span>
               {chip.attempts > 1 && <span> ×{chip.attempts}</span>}
-              {chip.earlier && <span> · earlier attempt: {LABEL[chip.earlier].toLowerCase()}</span>}
+              {chip.earlier && <span> · earlier attempt: {labelOf(chip.earlier, chip.kind).toLowerCase()}</span>}
               {chip.added && <span> · added</span>}
               {chip.durationMs !== null && <span className="text-muted-foreground"> · {chip.durationMs} ms</span>}
               {chip.source && <span className="text-muted-foreground"> · {SOURCE_SHORT[sourceOf(chip.source)]}</span>}
