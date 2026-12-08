@@ -4,11 +4,17 @@
 
 SNH'26 · AI Track · Problem SNH-AI-02 · Individual submission
 
-> **Project status — 4 December 2026: Incomplete**
+> **Status, 8 December 2026: a working prototype, not a finished system.**
 >
-> NeuroRoute currently has a tested routing and execution core, local semantic retrieval over a fictional enterprise handbook, and a scripted offline demonstration. The application uses scripted replies by default. An opt-in live mode (`--live`) now exists. On 4 December 2026 the author ran it in the browser: **one real Gemini answer was generated through the application**, and a high-risk request was blocked before any model call. **No answer is independently verified.** Otherwise live mode has been tested with mocked replies. Separately, on 4 December 2026, one live end-to-end test passed: a single `gemini-3.1-flash-lite` request about the fictional handbook went through the actual executor, using a temporary script that is not part of this repository. It ended as `RETURNED_UNVERIFIED` because no evidence check is connected. A React browser front end now exists alongside the Streamlit app; it has been tested in offline mode only. Calibration and final evaluation have not been run. There are no measured answer-accuracy, latency, cost, or reliability results. Three small offline [development measurements](#development-measurements) exist.
+> **What runs:** keyword-rule routing, a rule-based risk gate that overrides it, an execution graph composed for each request, calculator and format checks, retries aimed at the specific failure, local handbook search (MiniLM and ChromaDB), execution traces, a Streamlit app and a React front end.
 >
-> **Warning: in those measurements the risk gate missed 15 of 30 high-risk requests. Do not rely on it for high-risk protection.**
+> **Read this before judging it:**
+> - **Model replies in the default demonstration are scripted.** Live mode (`--live`) is opt-in. On 4 December 2026 one real Gemini answer was generated through the application, and a separate one-off live test passed. No answer is independently verified.
+> - **Not measured:** answer accuracy, cost, latency, reliability, and any comparison with fixed pipelines. There is no frozen test set and no final evaluation.
+> - **Routing is weak at spotting when documents are needed:** the rules agreed with [76 of 135 development labels](results/dev/routing_tune/metrics.json).
+> - **Trained classifiers are experimental and not used.** In an [offline study](#model-study-estimators-retrieval-risk-similarity) their retrieval gain came largely from recognising each dataset's writing style.
+> - **The risk gate misses many high-risk requests:** 5 of 15 in one development set and 15 of 30 in an [earlier one](#development-measurements). Do not rely on it for protection.
+> - Much of the code, tests, documents and synthetic data was [AI-assisted](#ai-assistance-and-data-provenance).
 
 The project specification describes the intended complete system; this repository does not yet implement every specified component. See [the specification](docs/NeuroRoute_Specification.pdf) and [submission readiness report](docs/SUBMISSION_READINESS.md).
 
@@ -746,6 +752,7 @@ In particular:
 - On 8 December 2026, Claude Code added offline answer grading, the `evaluate.py routing` command and its two result files, and changed the training gate to follow the split review rules. Changes to `evaluate.py`, `router.py`, `config.py`, `data_prep.py`, `app.py`, this file and the compliance matrix; tests in the new `tests/test_grading.py` and `tests/test_stats.py`, and in `tests/test_evaluate.py`, `tests/test_complexity.py` and `tests/test_similarity_wiring.py`. No routing behaviour was changed.
 - On 8 December 2026, after a self-review, Claude Code made GSM8K grading stricter, counted missing replies, added the AI-drafting disclosure and a manifest warning to routing results, made the training gate always check the project's splits, regenerated the two routing result files and added regression tests. Changes to `evaluate.py`, `router.py`, `tests/test_grading.py`, `tests/test_evaluate.py`, `tests/test_complexity.py`, this file and `docs/SUBMISSION_READINESS.md`.
 - On 8 December 2026, Claude Code added estimator fitting, the `evaluate.py model-study` command and its result file. Changes to `router.py`, `evaluate.py`, `app.py` (one status message), this file, the compliance matrix and the readiness note; tests in the new `tests/test_model_study.py` and in `tests/test_complexity.py` and `tests/test_similarity_wiring.py`. No routing behaviour or setting was changed.
+- On 8 December 2026, Claude Code rewrote the status banner of this file and `docs/FINAL_DEMO_SCRIPT.md`, and corrected two Playground messages in `app.py` (the classifier caption and a safety-override note). No routing, safety or settings change.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
 

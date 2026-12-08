@@ -657,8 +657,9 @@ def show_result(st, trace: config.Trace, passages: list,
             f"Model calls (scripted): {trace.totals.get('model_calls', 0)}")
         st.caption(
             f"Final graph: {config.display_name(final)}. {calls}. Reasoning "
-            "and retrieval come from keyword fallback rules; no trained "
-            "classifier exists yet. The risk gate uses rules only here.")
+            "and retrieval come from keyword fallback rules. An experimental "
+            "trained classifier is fitted only in an offline study and is "
+            "not used for routing. The risk gate uses rules only here.")
         if (final == "safe" and decision.retrieval == "no"
                 and any(s.node == "retrieve" for s in trace.steps)):
             st.caption(
@@ -791,7 +792,19 @@ def show_result(st, trace: config.Trace, passages: list,
                 st.caption("No complexity estimate was recorded for this "
                            "trace.")
             else:
-                st.markdown(f"**Complexity:** {estimate['level_text']} "
+                overridden = (trace.decision is not None
+                              and trace.decision.risk == "high"
+                              and trace.graph.name == "safe")
+                if overridden:
+                    st.warning(
+                        "Safety gate override: this request was rated high "
+                        "risk, so it took the safety path, "
+                        f"{config.display_name('safe')}, instead of the path "
+                        "its complexity would suggest.",
+                        icon=":material/shield:")
+                heading = ("Complexity (overridden by the safety gate)"
+                           if overridden else "Complexity")
+                st.markdown(f"**{heading}:** {estimate['level_text']} "
                             f"(`{estimate['level']}`). Heuristic rules, "
                             "not validated. Confidence and accuracy: "
                             f"{NOT_MEASURED}.")
