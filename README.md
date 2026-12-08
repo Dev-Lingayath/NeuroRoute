@@ -5,8 +5,6 @@
 **An adaptive inference-routing controller for enterprise knowledge assistants.**
 
 SNH'26 · AI Track · Problem SNH-AI-02 · Individual submission
-
-> **Status, 8 December 2026: a working prototype, not a finished system.**
 >
 > **What runs:** keyword-rule routing, a rule-based risk gate that overrides it, an execution graph composed for each request, calculator and format checks, retries aimed at the specific failure, local handbook search (MiniLM and ChromaDB), execution traces, a Streamlit app and a React front end.
 >
