@@ -38,12 +38,12 @@ cut by an approved decision).
 |---|---|---|---|---|---|---|---|
 | 1 | 10.1 | Seven Python modules | Must | root `*.py` | Real | COMPLETE | |
 | 2 | 10.1 | Prompt files answer, verifier, vision, rewrite, label | Must | `prompts/` | Code | PARTIAL | `vision.txt`, `label.txt` absent |
-| 3 | 10.4 | Named test files | Must | `tests/` | Real | PARTIAL | `test_stats`, `test_grading`, `test_integration` absent |
+| 3 | 10.4 | Named test files | Must | `tests/` | Real | PARTIAL | `test_stats` and `test_grading` added (no bootstrap test, as no bootstrap exists); `test_integration` absent |
 | 4 | 5.1 | Modality gate: text, image, audio | Must | `router.detect_modality` | Mock | PARTIAL | Text works; images and audio refused; no image upload in the app |
 | 5 | 5.2 | Vision extraction and Vision graph | Stretch | none | None | MISSING | Stretch by approved decision |
-| 6 | 5.3 | Two logistic-regression estimators | Must | `router.features`, estimator protocol | Code | MISSING | Keyword rules used; no training data or model |
-| 7 | 5.4 | Independent risk gate, rule layer | Must | `router.rule_hits`, `risk_gate` | Real | PARTIAL | Wired; recall 15/30 on development items |
-| 8 | 5.4 | Risk similarity layer and tuned cutoffs | Must | `router.SimilarityScorer` | Mock | PARTIAL | **Not wired**; no cutoffs; positive bank draft |
+| 6 | 5.3 | Two logistic-regression estimators | Must | `router.features`, estimator protocol | Code | MISSING | Keyword rules used; no model trained. The splits now pass the training gate, and `evaluate.py routing` reports confusion matrices for the rules |
+| 7 | 5.4 | Independent risk gate, rule layer | Must | `router.rule_hits`, `risk_gate` | Real | PARTIAL | Wired; recall 15/30 on calibration items and 10/15 on tune (development figures) |
+| 8 | 5.4 | Risk similarity layer and tuned cutoffs | Must | `router.SimilarityScorer` | Mock | PARTIAL | Wired but off by default; no cutoffs; positive bank draft |
 | 9 | 4.1 | Composer; high risk always Sentinel | Must | `router.compose` | Real | COMPLETE | |
 | 10 | 4.2 | Fast graph | Must | `executor` | Real flow, scripted model; one live answer | PARTIAL | Live use beyond one answer |
 | 11 | 4.2 | Grounded graph | Must | `executor` | Real search, scripted model | PARTIAL | Never run with a live model |
@@ -66,12 +66,12 @@ cut by an approved decision).
 | 28 | 4.4 | Trace as one object per request, in SQLite | Must | `executor.save_trace` | Mock; live mode | PARTIAL | Offline demo saves none; no export |
 | 29 | 9.1, 12.2 | Tokens, shadow cost, latency per call and request | Must | `shadow_cost`, `Step`, trace totals | Mock; one live | PARTIAL | No per-graph or pipeline measurements |
 | 30 | 8.2 | Hardware, memory, load and timing figures | Must | none | Two NLI diagnostics only | PARTIAL | [TO MEASURE] |
-| 31 | 7.1-7.2 | Splits train 450, tune 150, calib 150 | Must | `data_prep.build_splits`, `dedupe` | Mock | MISSING | Split files do not exist; only authored handbook and risk items |
+| 31 | 7.1-7.2 | Splits train 450, tune 150, calib 150 | Must | `data_prep.build_splits`, `dedupe` | Real files | PARTIAL | 450/150/150 built and matching `splits_manifest.json`; near-duplicate and test-overlap checks not run |
 | 32 | 7.3 | Test set (170) written by the author | Must | `data/test/` (not inspected) | None | BLOCKED | Author must write it; the AI draft does not qualify |
 | 33 | 7.4 | 60-item label audit | Must | `data_prep.audit_sample`, `apply_audit`, `reviewed_view` | Mock | BLOCKED | Tool built and tested on synthetic data; not run on real splits; author labels not given; `data/audit/` empty |
 | 34 | 7.5 | Freeze, `final-eval` tag | Must | none | None | MISSING | |
 | 35 | 12.1 | Three fixed baselines | Must | `executor.run_baseline` (gated off) | Mock | MISSING | No pipeline runner, no runs |
-| 36 | 12.2 | Grading and metrics | Must | `evaluate.py` (grading sheet, records) | Mock | PARTIAL | No key-based grading or pipeline metrics; blind grading is the author's |
+| 36 | 12.2 | Grading and metrics | Must | `evaluate.py` (grading sheet, records) | Mock | PARTIAL | Key grading for ARC, SQuAD, GSM8K and offline routing metrics exist; no pipeline runner or pipeline metrics; blind grading is the author's |
 | 37 | 12.1 | `evaluate.py --final` | Must | none | None | MISSING | |
 | 38 | 12.2 | Paired bootstrap intervals | Stretch | none | None | MISSING | |
 | 39 | 6.7 | Offline routing optimisation | Stretch | none | None | MISSING | Deferred by approval |
@@ -84,13 +84,18 @@ cut by an approved decision).
 | 46 | 13, 14 | Results and reporting | Must | `results/dev/metrics.json` | Real, development only | PARTIAL | No final results |
 | 47 | 15 | Submission form | Must | none | None | BLOCKED | Author fills it |
 
+**Update, 8 December 2026 (uncommitted):** offline answer grading, the
+`evaluate.py routing` command and a source-aware training gate were added.
+Rows 3, 6, 7, 8, 31 and 36 and the counts were updated; other rows still
+describe earlier dates.
+
 ## Count
 
 | Status | Rows |
 |---|---|
 | COMPLETE | 7 (1, 9, 15, 16, 23, 25, 27) |
-| PARTIAL | 22 |
-| MISSING | 12 (5, 6, 20, 31, 34, 35, 37, 38, 39, 40, 42, 44), of which 4 are stretch |
+| PARTIAL | 23 |
+| MISSING | 11 (5, 6, 20, 34, 35, 37, 38, 39, 40, 42, 44), of which 4 are stretch |
 | BLOCKED | 6 (19, 21, 32, 33, 43, 47) |
 
 ## Deviations

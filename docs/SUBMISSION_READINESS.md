@@ -292,9 +292,11 @@ no language model was called. 95% Wilson intervals.
 
 - Earlier, 6 December 2026: 1742 automated tests passed, 0 failed, 0 skipped.
   Models and search were faked.
-- Not present from the specification's list: `test_stats.py`,
-  `test_grading.py`, `test_integration.py` (some of their subjects are covered
-  elsewhere; not checked item by item).
+- Not present from the specification's list: `test_integration.py` (some of
+  its subjects are covered elsewhere; not checked item by item).
+  `test_stats.py` and `test_grading.py` were added on 8 December 2026. They
+  cover grading rules, Wilson values and confusion matrices; there is no
+  bootstrap test, because there is no bootstrap.
 - Setup from a fresh clone on a clean machine: **never tried**.
 
 Requirements: Windows, Python 3.11 (used: 3.11.9), `requirements.txt`; Node
