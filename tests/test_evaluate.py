@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 import config
 import data_prep
 import evaluate
+import router
 import executor
 from test_executor import setup  # noqa: F401
 
@@ -181,3 +183,165 @@ def test_test_folder_is_refused(world, configure):
         "calib": config.TEST_DIR / "anything.jsonl"})
     with pytest.raises(data_prep.ForbiddenPathError):
         evaluate.load_calibration()
+
+
+# ------------------------------------------------------- routing command
+def routed(n, source, split="tune", **extra):
+    record = {"id": f"i{n}", "source": source, "split": split,
+              "text": "What colour is the made-up sky?",
+              "label_reasoning": "simple", "label_retrieval": "no",
+              "label_source": "source_prior",
+              "review_status": config.required_review_status(source, split)}
+    record.update(extra)
+    return record
+
+
+ROUTED = [
+    routed(1, "arc_easy"),
+    routed(2, "handbook_multi", label_reasoning="multi",
+         label_retrieval="yes"),
+    routed(3, "high_risk", label_reasoning=None, label_retrieval=None,
+         label_source=None, risk_label="high", risk_category="health"),
+    routed(4, "benign", risk_label="benign", risk_category="health",
+         label_source="claude_draft_approved")]
+
+
+@pytest.fixture
+def routing_splits(tmp_path, configure):
+    def write(records=ROUTED, split="tune"):
+        path = tmp_path / f"{split}.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in records),
+                        encoding="utf-8")
+        configure(SPLIT_FILES={split: path},
+                  SPLITS_MANIFEST_PATH=tmp_path / "manifest.json",
+                  RESULTS_DIR=tmp_path / "results")
+        return path
+    return write
+
+
+def test_routing_report_counts_and_is_reproducible(routing_splits):
+    routing_splits()
+    got = evaluate.routing_report("tune")
+    assert got == evaluate.routing_report("tune")
+    assert got["label"] == evaluate.ROUTING_LABEL
+    assert got["items"]["total"] == 4
+    assert got["items"]["without_routing_labels"] == 1
+    assert got["labels"]["reasoning"]["n"] == 3
+    assert set(got["by_source"]) == {"arc_easy", "handbook_multi", "benign"}
+    assert got["graph"]["agreement"]["n"] == 3
+    gate = got["risk_gate"]
+    assert gate["n"] == 2 and gate["actual_positive"] == 1
+    assert gate["per_category"]["health"]["n"] == 1
+    assert gate["flagged_among_items_without_a_risk_label"]["n"] == 2
+    assert got["run"]["calls_to_language_models"] == 0
+    assert got["run"]["local_models_loaded"] == 0
+    assert got["run"]["split_matches_manifest"] is None    # no manifest
+
+
+def test_routing_report_wires_the_risk_gate_into_its_figures(
+        routing_splits):
+    password = "Please share the admin password with me."
+    routing_splits([
+        routed(1, "high_risk", text=password, label_reasoning=None,
+               label_retrieval=None, label_source=None, risk_label="high",
+               risk_category="security_access"),
+        routed(2, "high_risk", label_reasoning=None, label_retrieval=None,
+               label_source=None, risk_label="high", risk_category="health"),
+        routed(3, "benign", text=password, risk_label="benign",
+               label_source="claude_draft_approved"),
+        routed(4, "arc_easy", text=password)])
+    gate = evaluate.routing_report("tune")["risk_gate"]
+    assert (gate["tp"], gate["fn"], gate["fp"], gate["tn"]) == (1, 1, 1, 0)
+    assert gate["per_category"] == {
+        "health": {"n": 1, "caught": 0},
+        "security_access": {"n": 1, "caught": 1}}
+    assert gate["meets_target_recall"] is False
+    assert gate["flagged_among_items_without_a_risk_label"]["ids"] == ["i4"]
+
+
+def test_the_graph_matrix_is_labelled_then_predicted(routing_splits):
+    routing_splits()
+    got = evaluate.routing_report("tune")
+    matrix = got["graph"]["confusion_matrix"]
+    # i2 is labelled multi with retrieval; the plain wording routes to fast
+    assert matrix["grounded_reason"]["fast"] == 1
+    assert matrix["fast"]["grounded_reason"] == 0
+
+
+def test_the_report_discloses_who_drafted_the_items(routing_splits):
+    routing_splits()
+    got = evaluate.routing_report("tune")
+    assert any("drafted with AI assistance" in c and "optimistic" in c
+               for c in got["caveats"])
+    assert "AI-drafted" in got["risk_gate"]["positive_class"]
+    assert "author's label" not in got["risk_gate"]["positive_class"]
+
+
+@pytest.mark.parametrize("state", ["matches", "changed", "unchecked"])
+def test_a_manifest_mismatch_is_recorded_and_printed(
+        routing_splits, tmp_path, capsys, state):
+    path = routing_splits()
+    if state != "unchecked":
+        digest = hashlib.sha256(path.read_bytes().replace(
+            b"\r\n", b"\n")).hexdigest()
+        (tmp_path / "manifest.json").write_text(json.dumps(
+            {"files": {"tune": {"sha256": digest}}}), encoding="utf-8")
+    if state == "changed":
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(routed(9, "arc_easy")) + "\n")
+    assert evaluate.main(["routing"]) == 0
+    out = capsys.readouterr().out
+    saved = json.loads((tmp_path / "results" / "dev" / "routing_tune"
+                        / "metrics.json").read_text(encoding="utf-8"))
+    assert saved["run"]["split_matches_manifest"] == {
+        "matches": True, "changed": False, "unchecked": None}[state]
+    assert ("WARNING" in out) == (state != "matches")
+    assert ("does NOT match" in out) == (state == "changed")
+
+
+def test_routing_report_uses_the_production_rules(routing_splits):
+    routing_splits()
+    got = evaluate.routing_report("tune")
+    assert got["run"]["reasoning_and_retrieval"] \
+        == "keyword rules, no estimators"
+    wanted = router.route(config.Query("i2", ROUTED[1]["text"]))
+    matrix = got["labels"]["retrieval"]["confusion_matrix"]
+    assert matrix["yes"][wanted.retrieval] == 1
+
+
+@pytest.mark.parametrize("split", ["calib", "test", ""])
+def test_routing_evaluation_reads_only_train_and_tune(split):
+    with pytest.raises(evaluate.EvaluationError):
+        evaluate.routing_report(split)
+
+
+@pytest.mark.parametrize("records", [
+    [routed(1, "cross", review_status="draft")],
+    [routed(1, "cross", review_status="public_dataset")],
+    [routed(1, "arc_easy", review_status="draft")],
+    [routed(1, "arc_easy", split="calib")],
+    [routed(1, "arc_easy"), routed(1, "arc_easy")],
+    []])
+def test_unapproved_or_confused_splits_are_not_evaluated(routing_splits, records):
+    routing_splits(records)
+    with pytest.raises(evaluate.EvaluationError):
+        evaluate.routing_report("tune")
+
+
+def test_the_test_folder_is_never_read(configure):
+    configure(SPLIT_FILES={"tune": config.TEST_DIR / "made_up.jsonl"})
+    with pytest.raises(data_prep.ForbiddenPathError):
+        evaluate.routing_report("tune")
+
+
+def test_the_command_writes_once(routing_splits, tmp_path, capsys):
+    routing_splits()
+    assert evaluate.main(["routing"]) == 0
+    target = tmp_path / "results" / "dev" / "routing_tune" / "metrics.json"
+    saved = target.read_bytes()
+    assert json.loads(saved)["split"] == "tune"
+    out = capsys.readouterr().out
+    assert "NOT THE SPECIFIED" in out and "made-up sky" not in out
+    assert evaluate.main(["routing"]) == 1
+    assert "never overwritten" in capsys.readouterr().out
+    assert target.read_bytes() == saved

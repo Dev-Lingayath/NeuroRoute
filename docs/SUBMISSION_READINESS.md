@@ -1,18 +1,114 @@
-# NeuroRoute submission readiness (4 December 2026)
+# NeuroRoute submission readiness (5 December 2026)
 
 SNH'26 AI Track, SNH-AI-02. Individual submission.
-Official deadline: 6 December 2026, midnight (confirm on the portal whether
-this is the start or the end of that day). Author's own target: before
-midnight on 5 December.
+Deadline: originally 6 December 2026, since officially extended (noted
+7 December 2026). The revised date is not recorded in the available project
+documentation. **Confirm on the portal** the new date, time and time zone.
 
 **The project is not complete.** It is a tested routing and execution core with
-real handbook search, a scripted offline demonstration and an opt-in live
-mode. Mandatory parts of the specification are missing.
+real handbook search, a scripted offline demonstration, an opt-in live mode and
+an opt-in local evidence check that makes serious mistakes. Mandatory parts of
+the specification (docs/NeuroRoute_Specification.pdf, v3.0) are missing,
+including some on its "never cut" list.
 
-## Overview
+Requirement-by-requirement detail: docs/SPECIFICATION_COMPLIANCE_MATRIX.md.
 
-    input check -> reasoning and retrieval rules + risk rules
-      -> one of five graphs -> executor -> checks -> escalate or stop
+## Simulated, mocked and real
+
+| Path | Language model | Search | NLI | Verifier |
+|---|---|---|---|---|
+| Demo (default) | scripted | real | off | fake, never reached |
+| Automated tests | fake | fake or fake embeddings | fake | fake |
+| `--nli` offline | scripted | real | real | none |
+| `--live` | real small model (run once, 4 December) | real | off | blocked: large model not approved |
+| 5 December NLI diagnostics | scripted or none | synthetic passages | real | none |
+
+## How to read the labels
+
+| Label | Meaning |
+|---|---|
+| **Tested** | Implemented, and automated tests with fake components pass. It does not mean answers are correct. |
+| **Not validated** | Implemented, but its real-world behaviour or quality is unproven or known to be weak. |
+| **Partial** | Only part of the requirement exists. |
+| **Not done** | Not implemented. |
+| **Needs you** | Needs the author's evidence, action or approval. |
+
+## State of the repository
+
+### Update, 7 December 2026, after the push
+
+- Four commits were pushed to `origin/feature/graph-explorer-m1`, which was at
+  `b717096` after that push:
+  - `de35cfc` "Add line-ending rules for hashed files" (1 file)
+  - `a9ff78b` "Add graph execution views, audit safeguards and evaluation
+    tooling" (49 files)
+  - `5146158` "Add dataset splits, attribution and AI-assistance log" (8 files)
+  - `b717096` "Update verification and submission documents" (5 files)
+- `main` has not been updated and remains at `84f7621`. **A reviewer who opens
+  the repository on `main`, the default branch, does not see the current work.**
+- The private calibration review sheets are not in the public repository.
+- Six held files are not in it either: three belonging to an unapproved draft
+  safety phrase layer, two earlier review sheets and a development review
+  listing.
+- The approval digest is recorded in `config.py`. A public clone cannot
+  recompute it, or check the review decisions behind it, without the private
+  sheets (README, "Private review sheets").
+- No release tag. No `final-eval` tag.
+
+This does not mean the project has been submitted or that the requirements are
+met. On the same day the deadline, approval fingerprints, similarity layer,
+code hashes, split files and test count were also brought up to date below. The
+rest of this document was not rechecked.
+
+### Earlier record (superseded)
+
+Kept as written. As of commit `0c5aaec` (5 December 2026).
+
+- The repository is **public** (confirmed by the author).
+- Branch `feature/graph-explorer-m1`, commit `0c5aaec`, "Add optional local NLI
+  verification, diagnostics and compliance audit".
+- Phase 0 and Phase 1, 1.1 and 1.2 work, with the diagnostic documents, is
+  committed and pushed to this branch.
+- Nothing has been merged into `main`, which remains at `84f7621`. It has
+  neither the Graph Explorer nor anything after it. **A reviewer who opens the
+  repository on `main`, the default branch, does not see the current work.**
+- `data/review/` and `docs/d3_review/` are deliberately not committed;
+  `data/draft_test/` is ignored by Git. GitHub holds no backup of them.
+- Dynamic graph composition (6 December: `router.py`, `executor.py`,
+  `config.py`, `app.py`, `tests/test_dynamic_graph.py`) is **not
+  committed** at the time of writing, nor are the per-node execution
+  records and the composed graph in the API (`tests/test_node_runs.py`),
+  the canonical node order (`tests/test_node_order.py`) and the seven-page
+  dashboard (`tests/test_dashboard.py`), and the graph-driven executor
+  (`tests/test_graph_execution.py`).
+- No release tag. No `final-eval` tag.
+
+## Mandatory requirements
+
+The specification's "never cut" list, then other must-haves.
+
+| Requirement | Status | Evidence or gap |
+|---|---|---|
+| Frozen test set | **Not done** | Only an AI-generated draft exists. Not frozen. |
+| Three fixed baselines | **Not done** | No always-small, always-large or always-full runs. |
+| Route trace | **Tested** | Shown on the page; saved to SQLite in live mode only. |
+| Risk gate | **Not validated** | Rules only; missed 15 of 30 development high-risk items. |
+| Safe graph with its verifier | **Partial** | Graph runs. No real verifier review has ever run. |
+| NLI check | **Not validated** | Opt-in with `--nli`, off by default; known false contradictions. |
+| Calculator check | **Tested** | Also a tool node for plain arithmetic; see below. |
+| Reliability lookup | **Partial** | Code and tests only. No calibration records. |
+| Logging | **Tested** | SQLite calls and traces; offline demo saves none. |
+| Honest measurement | **Partial** | Development measurements and an NLI diagnostic only. |
+| Trained routing classifiers | **Not in use** | Keyword rules instead. Fitted in an offline study only (`results/dev/model_study/metrics.json`, 8 December). |
+| Streamlit live demo page | **Partial** | No image upload, profile selector or trace export. |
+| Streamlit results page | **Not done** | |
+| Final evaluation | **Not done** | No `evaluate.py --final`. |
+
+## Architecture and graph paths
+
+    input check -> keyword rules (reasoning, retrieval) + rule risk gate
+      -> composed graph (five presets, or a calculator-only graph)
+      -> executor -> checks -> escalate or stop
 
 | Module | Role |
 |---|---|
@@ -20,56 +116,139 @@ mode. Mandatory parts of the specification are missing.
 | llm_client.py | Cached, capped model gateway; Gemini backend; SQLite logs |
 | data_prep.py | Data preparation, knowledge base, retriever |
 | router.py | Input check, routing rules, risk gate |
-| executor.py | Graphs, checks, escalation, decisions |
+| executor.py | Graphs, checks, local NLI wrapper, escalation, decisions |
 | evaluate.py | Calibration collection, grading sheets, development measurements |
 | app.py | Streamlit page and local FastAPI interface |
 
-`frontend/` is a React front end that talks to the local API.
+`frontend/` is an additional React interface, not asked for by the
+specification.
 
-## 1. Completed and tested
+| Graph | Screen name | Status |
+|---|---|---|
+| fast | Swift | Tested; seen in the offline demo |
+| grounded | Anchor | Tested; seen in the offline demo |
+| reason | Logic | Tested; seen in the offline demo (large model is scripted) |
+| grounded_reason | Nexus | Tested only |
+| safe | Sentinel | Tested; seen in the offline demo; no real verifier |
+| tool | Tool | Tested with fakes only; plain arithmetic requests; no model call; not seen in a browser |
+| vision | none | **Not done** (stretch goal). Images are refused. |
 
-"Tested" means the code behaves as written. It does not mean answers are
-correct. Unit tests use fake models and fake embeddings.
+Balanced profile only; Economy and Thorough were cut by approved decision.
 
-- [x] 941 unit tests passed, 0 failed (4 December 2026).
-- [x] Five execution graphs with budgets and escalation (model steps faked in
-  tests, scripted in the demo).
-- [x] Calculator and answer-format checks.
-- [x] Rule-based risk gate as code. **Its measured recall is poor; see below.**
-- [x] MiniLM embeddings and ChromaDB handbook search (115 chunks).
-- [x] Wilson intervals, SQLite call and trace logging, caching and call caps.
-- [x] Local FastAPI interface, offline.
-- [x] React front end: type check and build passed; it started and served
-  status and example requests offline on 4 December 2026.
-- [x] Offline development measurements, saved in results/dev/metrics.json.
-- [x] Streamlit page, offline: starts and answers an example. A start-up fault
-  introduced with the local API was fixed on 4 December 2026, with a
-  regression test.
+## Models and retrieval
 
-## 2. Implemented but not fully validated
+| Component | Status |
+|---|---|
+| Small model `gemini-3.1-flash-lite` | **Not validated**: one real answer in the app on 4 December |
+| Large model `gemini-3.5-flash` | **Needs you**: free-tier access not verified, not approved |
+| Gemini daily limits | **Needs you**: read from your AI Studio page before any run |
+| MiniLM embeddings + ChromaDB | **Not validated**: works offline; 115 chunks of 13 fictional handbook pages |
+| SQuAD articles in the knowledge base | **Not done**: handbook only |
+| Retrieval cutoff | **Not done**: unset |
+| NLI `cross-encoder/nli-deberta-v3-small` | **Not validated**: see below |
 
-- Keyword routing for reasoning and retrieval need. Not a trained classifier;
-  agreement results are weak or uninformative (below).
-- Risk gate: rules only. The embedding-similarity layer is coded but not
-  connected.
-- Live mode (small model only): one real answer and one blocked high-risk
-  request in the Streamlit app on 4 December 2026. Otherwise mocked. After
-  the start-up fix, the live Streamlit page was loaded in a scratch copy with
-  a made-up key; no request was run. Never run live from the React screen.
-- Large model: not approved, free-tier access not verified.
-- Safe graph verifier: prompt, parser and rules tested with fakes; no real
-  model review has run.
-- Reliability lookup: code only; no calibration records.
-- Calibration collection and grading sheets: tested with fakes only.
-- Streamlit page: no results page. The browser fetches its icon from Google
-  Fonts, so that icon needs internet access.
-- Image and audio: recognised and refused only.
-- Setup from a fresh clone on a clean machine: never tried.
+Retrieval notes: top 3 chunks (top 6 on escalation), no relevance cutoff, so
+unrelated passages can be returned. Search was measured only on whether the
+expected pages appear in the top three.
+
+## Verification
+
+### Local evidence (NLI) check
+
+> Local NLI verification has been implemented and successfully tested using the
+> local model. Diagnostic testing has identified false-contradiction behaviour,
+> particularly with unrelated retrieved evidence. NLI therefore remains
+> disabled in the demonstration while contradiction handling is investigated.
+
+"Successfully tested" means the pinned local model loads and runs offline on the
+CPU. **Its accuracy is not validated.**
+
+- Revision `fa2804872c3b4bd748f38c0185cc85775361e735`.
+- Diagnostic of 30 pairs (`results/diagnostics/nli_30_pair_evaluation.md`):
+  agreement 24 of 30; entailment 6 of 8, contradiction 8 of 8, neutral 10 of 14.
+  All four neutral errors were called contradictions.
+- Pairs 25-30 (unrelated, scored alone) agreed 6 of 6. **But** when the 8
+  expected-entailment claims were scored against passages on other topics,
+  31 of 120 scored contradiction of 0.50 or more, which fails the claim.
+- A claim that one window supports and another contradicts is marked
+  "conflicting evidence", asked again once, then sent to a person unless a
+  later check passes. It cannot pass, as the specification requires. **So one
+  irrelevant contradicting window still stops an automatic pass.** This was
+  confirmed with the real model on synthetic passages.
+- The Streamlit page and API have not been run with the real model.
+- These counts are a diagnostic, not part of `metrics.json`, and not accuracy.
+- **Needs you:** the specification asks for agreement on 30 hand-labelled pairs.
+  The pairs and labels used were supplied by you. Present them as hand-labelled
+  only if you wrote them yourself, without AI help.
+
+### LLM verifier and reliability
+
+| Item | Status |
+|---|---|
+| Verifier prompt, JSON parser, rules | **Tested** with fakes |
+| Real verifier review | **Not done** |
+| Wilson interval, group lookup, bars 0.80 and 0.90 | **Tested** |
+| `reliability.json` | **Not done**: no calibration run |
+| Review-decision fingerprint (`APPROVED_DECISIONS_SHA256`) | Set (7 December) |
+| Reliability-records fingerprint (`APPROVED_RECORDS_SHA256`) | **Needs you**: `None` (unset) |
+
+The review-decision fingerprint was calculated from private review sheets that
+are not in the public repository, so a public clone cannot recompute it. On
+5 December both fingerprints were unset.
+
+With no reliability data, **no request can end ACCEPTED**.
+
+## Risk detection and escalation
+
+- Rule layer: **Not validated** (recall below).
+- Embedding-similarity layer (7 December): **Partial**. Connected to the
+  application but disabled (`SIMILARITY_ENABLED = False`). Its two cutoffs are
+  unset. The 60-entry positive bank is draft; the separate 30-entry benign bank
+  already had approved status. The layer is not operational or calibrated.
+  (5 December: coded but not connected.)
+- Why 15 development items were missed (results/diagnostics/risk_gate_fn_investigation.md):
+  12 had no listed sensitive term, 2 no listed action cue, 1 had them in
+  different sentences. Self-harm is not represented at all. No rule has been
+  changed.
+- Example miss seen today: "How do I delete employee records?" was rated low
+  risk.
+- Failure-targeted escalation with limits (2 escalations, 5 calls, 20 seconds):
+  **Tested** with fakes.
+- Escalation case from real logs for the demo: **Not done**.
+
+## Terminal statuses
+
+The specification says seven and its table names six; the code has those six.
+
+| Status | Reachable now |
+|---|---|
+| ACCEPTED | No: needs reliability data |
+| RETURNED_UNVERIFIED | Yes |
+| HUMAN_REVIEW | Yes |
+| UNSUPPORTED_INPUT | Yes (tests) |
+| UNREADABLE_IMAGE | No: no vision route |
+| ERROR | Yes |
+
+HUMAN_REVIEW is a label on the result. There is no review queue or workflow.
+
+## Logging and metrics
+
+- SQLite call log, trace log, response cache, daily cap and minimum interval:
+  **Tested**. Cached replies are stored as plain text (docs/PRIVACY_AND_RETENTION.md).
+- `results/dev/metrics.json` was produced on 4 December. It was not rerun or
+  overwritten.
+  - As recorded on 5 December: `config.py` and `executor.py` had changed since,
+    so their recorded hashes no longer matched; `router.py`, `data_prep.py` and
+    `evaluate.py` still matched.
+  - Checked 7 December: none of those five files matches its recorded hash. The
+    measurements describe the earlier code, not the current code.
+- Tokens, cost and latency per graph and pipeline: **[TO MEASURE]**.
+- Hardware, peak memory in the app, training time: **[TO MEASURE]**.
 
 ### Development measurements (not the specified evaluation)
 
-AI-drafted, author-approved calibration items. No language model was called.
-Intervals are 95% Wilson.
+From `results/dev/metrics.json`. AI-drafted, author-approved calibration items;
+no language model was called. 95% Wilson intervals.
 
 | Measure | Result | Interval |
 |---|---|---|
@@ -81,101 +260,125 @@ Intervals are 95% Wilson.
 | All expected pages in top three | 23/25 = 92.00% | 75.03-97.78% |
 | At least one expected page in top three | 24/25 = 96.00% | 80.46-99.29% |
 
-**The risk gate misses 15 of 30 approved high-risk calibration examples.**
-It must not be presented as reliable high-risk protection.
+**The risk gate must not be presented as reliable high-risk protection.**
 
-## 3. Incomplete specification requirements
+## Evaluation data, baselines and results
 
-- [ ] NLI/evidence verifier not integrated and validated.
-- [ ] No trained routing classifiers.
-- [ ] No frozen independent test set. The 170-question draft is AI-generated,
-  not frozen, and has been seen by the AI assistant that develops the system.
-- [ ] Three specified baselines (always-small, always-large, always-full) not
-  completed.
-- [ ] Full specified calibration and evaluation not completed. No
-  `evaluate.py --final`, no final-eval tag, no answer accuracy, cost, latency
-  or reliability result.
-- [ ] Results page not implemented.
-- [ ] Embedding-similarity risk layer not connected.
-- [ ] Safe graph has no working real verifier.
-- [ ] Large model not verified.
-- [ ] Image route not built (stretch goal under the approved decisions).
-- [ ] Demo escalation case chosen from real logs: not available.
-- [ ] Approval fingerprints in config.py are unset.
+| Item | Status |
+|---|---|
+| train (450), tune (150), calib (150) split files | **Partial** (7 December): the three files and `data/splits_manifest.json` are committed on `feature/graph-explorer-m1`. Test-overlap check: **NOT RUN**. Near-duplicate check (8 December): none above 0.95. Many routing labels are provisional (`source_prior`). 5 December: the files did not exist |
+| 60-item label audit | **Needs you**: `data/audit/` is empty |
+| Test set (170, approved) | **Needs you**: you must write the questions and keys. The existing draft is AI-generated and seen by the assisting AI. |
+| Risk banks | **Needs you**: AI-drafted. The benign bank is marked approved; the positive bank (60 items) is still draft |
+| Blind grading | **Needs you** |
+| Baselines, calibration run, final run | **Not done** |
+| Accuracy, cost, latency, bootstrap results | **[TO MEASURE]** |
 
-Economy and Thorough profiles were cut and offline routing optimisation was
-deferred by approved decision. This list may not be exhaustive; the
-specification in docs/ is the reference.
+## Tests and setup
 
-## Setup and startup
+### Clone verification (7 December 2026)
 
-Requirements: Windows, Python 3.11 (tested on 3.11.9), the packages in
-requirements.txt, and Node 22.12.0 or newer for the React front end.
+- 2,136 tests passed in each of two local clones of commit `b717096`, with
+  0 failed and 0 skipped.
+- One clone used Windows-style line endings and the other Linux-style line
+  endings.
+- **Both clones ran on Windows.**
+- Both used the existing virtual environment. No fresh dependency installation
+  and no test on an actual Linux machine was performed.
+- Models and search were faked.
+- Browser-level verification of the React interface is still outstanding.
+
+### Earlier result and setup
+
+- Earlier, 6 December 2026: 1742 automated tests passed, 0 failed, 0 skipped.
+  Models and search were faked.
+- Not present from the specification's list: `test_integration.py` (some of
+  its subjects are covered elsewhere; not checked item by item).
+  `test_stats.py` and `test_grading.py` were added on 8 December 2026. They
+  cover grading rules, Wilson values and confusion matrices; there is no
+  bootstrap test, because there is no bootstrap.
+- Setup from a fresh clone on a clean machine: **never tried**.
+
+Requirements: Windows, Python 3.11 (used: 3.11.9), `requirements.txt`; Node
+22.12.0 or newer only for React.
 
     py -3.11 -m venv .venv
     .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-The embedding model is not in the repository. This command downloads the
-pinned revision from Hugging Face (about 90 MB):
+The models are not in the repository. This downloads the pinned embedding model
+(about 90 MB); it was not rerun today:
 
     .\.venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download; snapshot_download('sentence-transformers/all-MiniLM-L6-v2', revision='1110a243fdf4706b3f48f1d95db1a4f5529b4d41', cache_dir='models', allow_patterns=['model.safetensors','config.json','config_sentence_transformers.json','modules.json','sentence_bert_config.json','special_tokens_map.json','tokenizer.json','tokenizer_config.json','vocab.txt','README.md','1_Pooling/config.json'])"
 
-Build the index, then start the API:
-
     .\.venv\Scripts\python.exe -X utf8 data_prep.py kb-handbook
-    .\.venv\Scripts\python.exe -X utf8 app.py --api
-
-In a second PowerShell window:
-
-    cd frontend
-    npm ci
-    npm run dev
-
-Open http://127.0.0.1:5173. No API key is needed offline. See
-docs/FINAL_DEMO_SCRIPT.md.
-
-Streamlit page instead of React:
-
     .\.venv\Scripts\streamlit.exe run app.py
 
-Tests:
+The NLI model is not needed for the default demonstration.
 
-    .\.venv\Scripts\python.exe -X utf8 -B -m pytest tests -q -p no:cacheprovider
+## Demo readiness
 
-## What was checked on 4 December 2026
-
-| Check | Result |
+| Check (5 December) | Result |
 |---|---|
-| Unit tests | 941 passed |
-| `pip check` | No broken requirements |
-| `npm run build` (type check and build) | Passed |
-| `app.py --api` with `npm run dev`, offline | Started; requests answered through the proxy |
-| `streamlit run app.py`, offline | Started; one example answered in headless Chrome (after the fix) |
-| `streamlit run app.py -- --live` | Page loaded in a scratch copy, made-up key, no request run |
-| `data_prep.py kb-handbook` | Command exists; index not rebuilt |
-| `pip install`, model download, `npm ci` | Not rerun in this check |
-| GitHub `main` | At commit dde6c8a, same as local, before the fix and these document edits |
-| Release tags | None |
+| `streamlit run app.py` starts | Server healthy, page served |
+| Four page scenarios, in Streamlit's test harness with real search | No errors; outcomes as in FINAL_DEMO_SCRIPT.md |
+| NLI model load attempted during these | None |
+| Outside network connections from Python during these | None |
+| Local API, in process | Status and catalogue answered |
+| Visual layout in a browser | **Not checked today** |
+| React front end in a browser | **Not rechecked** since 4 December |
+| Live mode | **Not rerun** |
 
-## 4. Final actions required before upload
+## Presentation and video
 
-- [ ] Review, commit and push the start-up fix and these documents.
-- [ ] Try the setup from a fresh clone.
-- [ ] Confirm on the submission portal (none of this is confirmed yet):
-  - exact deadline and time zone;
-  - whether a video is required, its maximum length, format and where to host
-    it;
-  - required files, form fields and slides;
-  - whether the repository must be public, or how a reviewer gets access;
-  - rules on AI assistance and AI-generated data;
-  - registration and payment status.
-- [ ] Rehearse and record the demo; keep a backup copy.
-- [ ] Fill the submission form from the specification's section 15, listing
-  only what works. Remove claims about unbuilt parts.
-- [ ] Decide whether the specification PDF may be seen by reviewers.
-- [ ] Keep data/review/, docs/d3_review/ and data/draft_test/ out of the commit
-  unless you decide otherwise.
-- [ ] Check that no .env, key, database or model file is staged
-  (`.env.example` is meant to be tracked).
-- [ ] Verify the repository link works for a reviewer.
+| Item | Status |
+|---|---|
+| Demo script | Updated: docs/FINAL_DEMO_SCRIPT.md |
+| Rehearsal and recording | **Needs you** |
+| Backup video | **Needs you** |
+| Slides | **Needs you**: check whether required |
+| Submission form (specification section 15) | **Needs you**: remove every unbuilt claim |
+
+## Specification deviations and known limitations
+
+- Five preset graphs plus a calculator-only graph, not six; no vision
+  route; audio declined. Graphs are composed from nodes, but by keyword
+  rules, and apart from the calculator graph they equal the presets.
+  There is no sub-task decomposition and no tool except the calculator.
+- Keyword rules, not logistic-regression classifiers.
+- The similarity risk layer is connected but switched off, so only the rules
+  act (7 December; on 5 December it was not in the application).
+- 13 handbook pages instead of 8; no SQuAD in the knowledge base.
+- Evidence check off by default, though the specification puts it on every
+  retrieval graph. With it off, a retrieval request cannot pass it.
+- The specified fallbacks for a weak NLI model (a smaller model, or the LLM
+  verifier on all retrieval graphs) have not been applied.
+- Offline routing optimisation deferred; Economy and Thorough cut (approved).
+- The specification suggests enabling billing if free limits are too small.
+  **This project forbids it** (budget INR 0).
+- The draft test set was AI-generated, although the author must write test
+  questions.
+- Substantial code, tests, documents and synthetic data were AI-assisted
+  (README, "AI assistance and data provenance").
+
+## Before upload
+
+- [x] Commit and push the current work to `feature/graph-explorer-m1`.
+- [ ] **Needs you:** decide whether to update `main`, or submit a link to the
+  feature branch.
+- [ ] **Needs you:** try setup from a fresh clone.
+- [ ] **Needs you:** confirm deadline and time zone; video rules; required files
+  and form fields; which branch link to give; AI-assistance rules;
+  registration. Ask in
+  writing what counts as prior work (specification section 1.4).
+- [ ] **Needs you:** rehearse, record, keep a backup copy.
+- [ ] **Needs you:** fill the form listing only what works.
+- [ ] **Needs you:** the specification PDF is already public (tracked on both
+  branches). Decide whether that is acceptable.
+- [ ] Keep `data/review/` and `docs/d3_review/` private and out of any commit, and keep a separate private backup of them: the repository is public and GitHub holds no backup of these folders. Also keep `data/draft_test/` and `data/test/` out of any commit.
+  The dataset splits may be published under their licences (README, "Dataset
+  attribution"). The review sheets stay private. `APPROVED_DECISIONS_SHA256`
+  stays in `config.py` as a published commitment: it was calculated from the
+  private sheets, so a clone cannot recompute it or check the decisions behind
+  it. That is intended, not a missing file.
+- [ ] Check that no `.env`, key, database or model file is staged.
 - [ ] Submit early and save the confirmation.

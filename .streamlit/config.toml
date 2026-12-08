@@ -4,3 +4,32 @@ gatherUsageStats = false
 
 [server]
 address = "localhost"
+
+# Dark AI-infrastructure look. Colours and radii only: system fonts, so the
+# browser fetches nothing from the internet (offline-first).
+[theme]
+base = "dark"
+primaryColor = "#2dd4bf"
+backgroundColor = "#0b0f14"
+secondaryBackgroundColor = "#131a22"
+textColor = "#e6edf3"
+borderColor = "#263140"
+linkColor = "#58a6ff"
+greenColor = "#3fb950"
+redColor = "#f85149"
+orangeColor = "#d29922"
+blueColor = "#58a6ff"
+violetColor = "#a371f7"
+grayColor = "#8b949e"
+font = "sans-serif"
+codeFont = "monospace"
+baseRadius = "0.5rem"
+showWidgetBorder = true
+showSidebarBorder = true
+metricValueFontSize = "1.6rem"
+paddingTop = "3rem"
+chartCategoricalColors = ["#2dd4bf", "#58a6ff", "#a371f7", "#d29922", "#f85149", "#3fb950"]
+
+[theme.sidebar]
+backgroundColor = "#070a0e"
+secondaryBackgroundColor = "#0f151c"

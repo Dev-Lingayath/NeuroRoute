@@ -486,3 +486,18 @@ def test_the_screen_shows_the_search_failure(
     assert "NOT the result of a successful request" in errors
     assert "retrieval_failed: RuntimeError" in errors
     assert "SECRET-DETAIL" not in errors and not page.success
+
+
+def test_the_screen_details_label_new_then_cached(startup, fake_backend):
+    from test_trace_view import shown
+
+    start, _ = startup
+    page = start("--live")
+    page.selectbox[0].select_index(0).run()
+    page.button[0].click().run()
+    assert not page.exception
+    first = shown(page)
+    assert "New API reply" in first and "Live (Gemini)" in first
+    page.button[0].click().run()
+    assert fake_backend.count == 1
+    assert "Cache replay (no new call)" in shown(page)

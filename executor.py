@@ -6,7 +6,8 @@ ever uses eval() or exec().
 
 All model calls go through an object with LLMClient's call() method, so
 llm_client.py's money safeguards always apply. The retriever and the
-evidence (NLI) scorer are passed in: neither is built yet.
+evidence (NLI) scorer are passed in. LocalNLI is a scorer that reads a
+model already on this computer; nothing uses it unless it is passed in.
 
 A passing check is not proof of a correct answer. In particular the
 calculator check proves the arithmetic, NOT that the right sum was
@@ -17,16 +18,26 @@ Source of truth: docs/NeuroRoute_Specification.pdf, sections 3 and 6.
 from __future__ import annotations
 
 import ast
+import contextlib
+import copy
 import dataclasses
 import hashlib
 import inspect
 import json
 import math
+import numbers
 import operator
+import os
+import queue
 import re
+import statistics
+import subprocess
+import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Protocol, Union
 
@@ -438,7 +449,8 @@ class LLM(Protocol):
 
 
 Retriever = Callable[[str, int], list]        # (query, k) -> [Passage]
-# (premise, hypothesis) -> (contradiction, entailment) probabilities
+# (premise, hypothesis) -> (contradiction, entailment) or
+# (contradiction, entailment, neutral) probabilities
 NLIScorer = Callable[[str, str], tuple]
 
 
@@ -471,6 +483,7 @@ class FakeVerifier:
 
     kind = "simulated"
     uses_model_call = False
+    timing_source = "fake"
     provenance = {"name": "FakeVerifier"}
 
     def __init__(self, *replies: str):
@@ -490,7 +503,9 @@ class Components:
     llm: LLM
     retriever: Optional[Retriever] = None
     nli: Optional[NLIScorer] = None
-    verifier: Verifier = field(default_factory=LLMVerifier)
+    # None means no verifier can be called. A graph that needs one then
+    # records it as unavailable; it is never treated as a pass.
+    verifier: Optional[Verifier] = field(default_factory=LLMVerifier)
     reasoning_estimator: Optional[router.Estimator] = None
     retrieval_estimator: Optional[router.Estimator] = None
     similarity: Optional[router.SimilarityScorer] = None
@@ -594,35 +609,186 @@ def _windows(passage: str) -> list[str]:
     return [f"{a} {b}" for a, b in zip(parts, parts[1:])]
 
 
+class NLIUnavailable(Exception):
+    """The evidence model cannot be used. The message is written here, so
+    it holds no file path or library text."""
+
+
+# The output order of the model (spec 6.2). LocalNLI refuses a model whose
+# own configuration says anything else.
+NLI_LABELS = {0: "contradiction", 1: "entailment", 2: "neutral"}
+
+
+def _check_labels(id2label: Any) -> None:
+    try:
+        found = {int(k): str(v).lower() for k, v in dict(id2label).items()}
+    except (TypeError, ValueError):
+        found = None
+    if found != NLI_LABELS:
+        raise NLIUnavailable("the model's labels are not the expected "
+                             "contradiction, entailment, neutral")
+
+
+def _load_cross_encoder(folder: Path) -> Any:
+    """Load from disk only, on the CPU. Offline mode is set first, so a
+    missing file fails instead of being downloaded."""
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+    from sentence_transformers import CrossEncoder
+    return CrossEncoder(str(folder), device="cpu", local_files_only=True,
+                        revision=config.NLI_MODEL_REVISION,
+                        trust_remote_code=False)
+
+
+class LocalNLI:
+    """The local evidence model as an NLIScorer. Nothing is loaded until
+    load() or the first score; it loads once and is then reused. A failed
+    load is remembered, not retried."""
+
+    def __init__(self, loader: Optional[Callable[[Path], Any]] = None,
+                 folder: Any = None):
+        self._loader = loader
+        self.folder = Path(folder) if folder is not None else (
+            Path(config.MODELS_DIR)
+            / ("models--" + config.NLI_MODEL_NAME.replace("/", "--"))
+            / "snapshots" / config.NLI_MODEL_REVISION)
+        self._model: Any = None
+        self._lock = threading.Lock()
+        self.load_error: Optional[str] = None
+
+    @property
+    def provenance(self) -> dict:
+        return {"name": "LocalNLI", "model": config.NLI_MODEL_NAME,
+                "revision": config.NLI_MODEL_REVISION}
+
+    @property
+    def timing_source(self) -> str:
+        """Real timings only with the real loader; an injected loader is
+        a test double."""
+        return "fake" if self._loader is not None else "real"
+
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
+
+    def load(self) -> None:
+        with self._lock:
+            if self._model is not None:
+                return
+            if self.load_error is None:
+                try:
+                    self._model = self._load()
+                    return
+                except NLIUnavailable as exc:
+                    self.load_error = str(exc)
+                except Exception as exc:  # noqa: BLE001 - type name only
+                    self.load_error = ("the model could not be loaded "
+                                       f"({type(exc).__name__})")
+            raise NLIUnavailable(self.load_error)
+
+    def _load(self) -> Any:
+        try:
+            settings = json.loads((self.folder / "config.json").read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            raise NLIUnavailable("the model is not on this computer, or its "
+                                 "configuration is unreadable") from None
+        _check_labels(settings.get("id2label"))
+        model = (self._loader or _load_cross_encoder)(self.folder)
+        _check_labels(model.model.config.id2label)   # what really loaded
+        return model
+
+    def __call__(self, premise: str, claim: str) -> tuple:
+        self.load()
+        with self._lock:
+            scores = self._model.predict(
+                [(premise, claim)], apply_softmax=True,
+                show_progress_bar=False)
+        return tuple(float(x) for x in scores[0])
+
+
+def _probabilities(output: Any) -> Optional[tuple]:
+    """(contradiction, entailment, neutral or None), or None if the output
+    is not two or three probabilities."""
+    if hasattr(output, "tolist"):
+        output = output.tolist()
+    if not isinstance(output, (tuple, list)) or len(output) not in (2, 3):
+        return None
+    for value in output:
+        if (isinstance(value, bool) or not isinstance(value, numbers.Real)
+                or not math.isfinite(value) or not 0.0 <= value <= 1.0):
+            return None
+    values = [float(v) for v in output]
+    return (values[0], values[1], values[2] if len(values) == 3 else None)
+
+
+def _claim_label(contradiction: float, entailment: float) -> str:
+    if contradiction >= config.NLI_CONTRA:
+        return "contradiction"
+    return "entailment" if entailment >= config.NLI_ENTAIL else "neutral"
+
+
 def check_nli(statement: Optional[str], passages: list,
               scorer: Optional[NLIScorer]) -> config.CheckResult:
     """Every claim must be entailed and none contradicted. A missing
     scorer, statement or passage is a FAIL, never "n/a", so an unchecked
-    answer cannot be accepted."""
+    answer cannot be accepted. A scorer that fails or returns anything but
+    probabilities makes the check "unavailable"."""
     def fail(code: str, reason: str, **detail: Any) -> config.CheckResult:
         return _result("nli", FAIL, code, reason, **detail)
 
     if scorer is None:
         return fail("unavailable", "no evidence model is available")
     claims = router.sentences(statement or "")
-    windows = [w for p in passages for w in _windows(p.text)]
+    windows = [{"passage_id": p.id, "text": w}
+               for p in passages for w in _windows(p.text)]
     if not claims or not windows:
         return fail("unsupported", "no claim or no passage to compare")
     if len(claims) > config.MAX_CLAIMS:
         return fail("unsupported", "more claims than can be checked")
     scored = []
-    for claim in claims:
-        pairs = [scorer(window, claim) for window in windows]
-        scored.append({"claim": claim,
-                       "contradiction": max(p[0] for p in pairs),
-                       "entailment": max(p[1] for p in pairs)})
-    if any(s["contradiction"] >= config.NLI_CONTRA for s in scored):
-        return fail("contradiction", "a claim is contradicted",
-                    claims=scored)
+    try:
+        for claim in claims:
+            pairs = [_probabilities(scorer(w["text"], claim))
+                     for w in windows]
+            if any(p is None for p in pairs):
+                return fail("unavailable", "the evidence model returned "
+                            "invalid output", error="invalid_output")
+            against = max(range(len(pairs)), key=lambda i: pairs[i][0])
+            support = max(range(len(pairs)), key=lambda i: pairs[i][1])
+            contradiction, entailment = pairs[against][0], pairs[support][1]
+            scored.append({
+                "claim": claim, "contradiction": contradiction,
+                "entailment": entailment,
+                # From the window that supports the claim best.
+                "neutral": pairs[support][2],
+                "label": _claim_label(contradiction, entailment),
+                # One window supports it and one contradicts it. This
+                # does not say which is right, so it still cannot pass.
+                "conflicting_evidence": (
+                    contradiction >= config.NLI_CONTRA
+                    and entailment >= config.NLI_ENTAIL),
+                "entailment_window": support,
+                "contradiction_window": against})
+    except NLIUnavailable as exc:
+        return fail("unavailable", f"evidence model unavailable: {exc}",
+                    error="NLIUnavailable")
+    except Exception as exc:  # noqa: BLE001 - type name only, fail closed
+        return fail("unavailable", "the evidence model failed",
+                    error=type(exc).__name__)
+    detail = {"claims": scored, "windows": windows}
+    against = [s for s in scored if s["contradiction"] >= config.NLI_CONTRA]
+    if against:
+        # The code stays "contradiction" (spec 6.2); only the wording and
+        # the flag tell a conflict apart from an unopposed contradiction.
+        conflict = all(s["conflicting_evidence"] for s in against)
+        return fail("contradiction",
+                    "the evidence conflicts: a claim is both supported and "
+                    "contradicted" if conflict else "a claim is contradicted",
+                    conflicting_evidence=conflict, **detail)
     if any(not s["entailment"] >= config.NLI_ENTAIL for s in scored):
-        return fail("unsupported", "a claim is not entailed",
-                    claims=scored)
-    return _result("nli", PASS, claims=scored)
+        return fail("unsupported", "a claim is not entailed", **detail)
+    return _result("nli", PASS, **detail)
 
 
 # ===================================================================
@@ -638,6 +804,16 @@ class ComponentError(Exception):
     """A needed component is missing or failed."""
 
 
+class ToolFailed(Exception):
+    """The calculator tool node could not produce a result."""
+
+
+def _format_number(value: Number) -> str:
+    if float(value).is_integer() and abs(value) < 1e15:
+        return str(int(value))
+    return format(value, ".12g")
+
+
 @dataclass
 class State:
     """What the next attempt will use."""
@@ -647,14 +823,18 @@ class State:
     top_k: int
     high_risk: bool
     search_text: str
+    use_tool: bool = False     # the calculator tool node answers
 
     @classmethod
     def from_graph(cls, graph: config.Graph, text: str) -> "State":
+        # The composed nodes are the authority; steps is the same list.
+        kinds = [n.kind for n in graph.nodes] or list(graph.steps)
         return cls(
-            use_retrieval="retrieve" in graph.steps,
-            model="large" if "llm_large" in graph.steps else "small",
-            use_verifier="verify" in graph.steps, top_k=graph.top_k,
-            high_risk=graph.name == "safe", search_text=text)
+            use_retrieval="retrieve" in kinds,
+            model="large" if "llm_large" in kinds else "small",
+            use_verifier="verify" in kinds, top_k=graph.top_k,
+            high_risk=graph.name == "safe", search_text=text,
+            use_tool="calc_tool" in kinds)
 
     @property
     def graph_name(self) -> str:
@@ -664,9 +844,62 @@ class State:
         change the group: "safe" was measured on high-risk questions."""
         if self.high_risk:
             return "safe"
+        if self.use_tool:
+            return config.TOOL_GRAPH_NAME
         if self.use_retrieval:
             return "grounded_reason" if self.model == "large" else "grounded"
         return "reason" if self.model == "large" else "fast"
+
+
+def state_steps(state: State) -> list[str]:
+    """The node kinds a state actually runs, for the node records."""
+    steps = ["retrieve"] if state.use_retrieval else []
+    steps.append("calc_tool" if state.use_tool else
+                 "llm_large" if state.model == "large" else "llm_small")
+    steps.append("format_check")
+    if state.use_retrieval:
+        steps.append("nli_check")
+    if not state.use_tool:
+        steps.append("calc_check")
+    if state.use_verifier:
+        steps.append("verify")
+    return config.canonical_steps(steps)
+
+
+def _error_code(exc: BaseException) -> str:
+    """A short code for a node record. Never the message: a message
+    can quote what a model wrote."""
+    if isinstance(exc, BudgetExceeded):
+        return exc.reason
+    if isinstance(exc, (ComponentError, ToolFailed)):
+        return str(exc)
+    if isinstance(exc, llm_client.LLMBlockedError):
+        return f"llm_blocked:{exc.reason}"
+    return type(exc).__name__
+
+
+def _failure_kind(exc: BaseException) -> str:
+    """Which of config.FAILURE_KINDS an interruption was. An exception is
+    never "check_failed": no check gave a verdict."""
+    if isinstance(exc, BudgetExceeded):
+        return config.KIND_LIMIT
+    if isinstance(exc, llm_client.LLMBlockedError):
+        return config.KIND_BLOCKED
+    return config.KIND_ERROR
+
+
+# The node kinds whose "failed" can be a verdict on the answer.
+_CHECK_NODES = ("format_check", "calc_check", "nli_check", "verify")
+
+
+def _node_failure_kind(kind: str, status: str, output: dict) -> Optional[str]:
+    """For a node that finished without an exception. A check that could
+    not run its model ("unavailable") is an error, not a verdict."""
+    if status != config.NODE_FAILED:
+        return None
+    if kind in _CHECK_NODES and output.get("code") != "unavailable":
+        return config.KIND_CHECK_FAILED
+    return config.KIND_ERROR
 
 
 def _fill(template: str, **values: str) -> str:
@@ -682,22 +915,351 @@ def _template(name: str) -> tuple[str, str]:
             llm_client.prompt_file_hash(path))
 
 
+def _shape(state: State) -> tuple:
+    """What decides which nodes a state runs."""
+    return (state.use_retrieval, state.model, state.use_verifier,
+            state.use_tool)
+
+
+@dataclass
+class NodeResult:
+    """What a node handler hands back to the graph walker. The walker
+    writes the node record from it; a handler never records itself."""
+    status: str = config.NODE_OK
+    output: dict = field(default_factory=dict)
+    reason: Optional[str] = None
+    error: Optional[str] = None
+    # Raised by the walker AFTER the failed node has been recorded.
+    abort: Optional[BaseException] = None
+    # True = this attempt ends here (an identical call was already made).
+    stop: bool = False
+
+
+# ===================================================================
+# Execution observer (R4 phase 2)
+# ===================================================================
+# A passive, optional report of what the executor actually did. It reads;
+# it never decides. Events carry codes, ids, statuses and counts only:
+# every field is on an allow-list per event type, values are plain data
+# (bool, number, short redacted string, or small lists and dicts of
+# those), and nothing from the question, answer, passages or node inputs
+# and outputs is ever passed in.
+EVENT_FIELDS: dict = {
+    "graph_composed": ("graph", "mode", "nodes", "order", "node_count"),
+    "node_started": ("node", "kind", "attempt"),
+    "node_completed": ("node", "kind", "attempt", "status", "duration_ms",
+                       "source"),
+    "node_failed": ("node", "kind", "attempt", "status", "duration_ms",
+                    "source", "error", "failure_kind"),
+    "node_skipped": ("node", "kind", "attempt", "status", "duration_ms",
+                     "source", "reason"),
+    "escalation_requested": ("n", "reason", "action", "checks_before"),
+    "graph_recomposed": ("n", "trigger", "decision", "action", "from_graph",
+                         "to_graph", "nodes", "stop_reason",
+                         "model_calls_needed"),
+    "execution_terminated": ("status", "reason", "final_graph",
+                             "model_calls", "api_calls", "escalations",
+                             "wall_ms", "events_emitted", "events_dropped",
+                             "stop_kind"),
+}
+_STOP = object()
+_TEXT_LIMIT, _ITEM_LIMIT = 80, 50
+
+
+def _plain(value: Any, depth: int = 0) -> Any:
+    """A fresh, bounded, redacted copy of plain data. Anything that is
+    not plain data becomes None, so no object can leak through."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return redact(value)[:_TEXT_LIMIT]
+    if depth >= 3:
+        return None
+    if isinstance(value, (list, tuple)):
+        return [_plain(v, depth + 1) for v in list(value)[:_ITEM_LIMIT]]
+    if isinstance(value, dict):
+        return {str(redact(str(k)))[:_TEXT_LIMIT]: _plain(v, depth + 1)
+                for k, v in list(value.items())[:_ITEM_LIMIT]}
+    return None
+
+
+class EventSink:
+    """Records events and delivers them to an observer without letting it
+    touch the run.
+
+    Events get a sequence number and t_ms (milliseconds on ONE monotonic
+    clock started when the request began) on the executor's thread. With
+    a log list, a private copy is appended there at once, so the record
+    is complete whatever the observer does. For an observer they then go
+    through a bounded FIFO queue to a daemon thread that calls it. So:
+    order is the order of emission; a slow observer cannot block the
+    executor (a full queue drops the newest event and counts it); an
+    observer that raises is ignored. Nothing is accepted after
+    execution_terminated. With no observer and no log every method does
+    nothing; with no observer no thread is started."""
+
+    def __init__(self, observer: Optional[Callable] = None,
+                 clock: Callable[[], float] = time.perf_counter,
+                 log: Optional[list] = None):
+        self.enabled = observer is not None
+        self._log = log
+        self._observer, self._clock = observer, clock
+        self._t0 = clock()
+        self._seq = 0
+        self.dropped = 0
+        self._ended = False
+        self._abandon = False
+        self._held: Optional[list] = None      # see held()
+        self._queue: Optional[queue.Queue] = None
+        self._thread: Optional[threading.Thread] = None
+
+    def _start(self) -> None:
+        self._queue = queue.Queue(maxsize=config.OBSERVER_QUEUE_MAX)
+        self._thread = threading.Thread(target=self._deliver, daemon=True)
+        self._thread.start()
+
+    def _deliver(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is _STOP or self._abandon:
+                return
+            try:
+                self._observer(item)
+            except Exception:  # noqa: BLE001 - an observer never matters
+                pass
+
+    @contextlib.contextmanager
+    def held(self):
+        """Events emitted inside are numbered and logged at once, but
+        delivered to the observer only on the way out."""
+        self._held = []
+        try:
+            yield
+        finally:
+            waiting, self._held = self._held, None
+            for event in waiting:
+                self._send(event)
+
+    def emit(self, event_type: str, /, **fields: Any) -> None:
+        """Number the event, log it, and deliver it to the observer."""
+        if self._ended or not (self.enabled or self._log is not None):
+            return
+        try:
+            allowed = EVENT_FIELDS[event_type]
+            final = event_type == "execution_terminated"
+            self._seq += 1
+            data = {k: _plain(v) for k, v in fields.items() if k in allowed}
+            if final:
+                self._ended = True
+                data["events_emitted"] = self._seq
+                data["events_dropped"] = self.dropped
+            event = {"type": event_type, "seq": self._seq,
+                     "t_ms": round((self._clock() - self._t0) * 1000.0, 3),
+                     **data}
+            if self._log is not None:
+                self._log.append(copy.deepcopy(event))
+        except Exception:  # noqa: BLE001 - reporting never breaks a run
+            return
+        if self._held is not None:
+            self._held.append(event)
+        else:
+            self._send(event)
+
+    def _send(self, event: dict) -> None:
+        if not self.enabled:
+            return
+        try:
+            if self._queue is None:
+                self._start()
+            if event["type"] == "execution_terminated":
+                self._queue.put(event, timeout=config.OBSERVER_FLUSH_SECONDS)
+            else:
+                self._queue.put_nowait(event)
+        except queue.Full:
+            self.dropped += 1
+        except Exception:  # noqa: BLE001 - reporting never breaks a run
+            pass
+
+    def close(self) -> None:
+        """Wait (bounded) for queued events to be delivered, then stop."""
+        self._ended = True
+        thread = self._thread
+        if thread is None:
+            return
+        try:
+            self._queue.put(_STOP, timeout=config.OBSERVER_FLUSH_SECONDS)
+        except queue.Full:
+            self._abandon = True
+        thread.join(timeout=config.OBSERVER_FLUSH_SECONDS)
+        if thread.is_alive():
+            self._abandon = True        # a stuck observer gets nothing more
+
+
+_NO_EVENTS = EventSink(None)
+
+
+@dataclass
+class Walk:
+    """The state of one pass over a node list."""
+    state: State
+    instruction: str
+    nodes: list
+    kinds: frozenset
+    answer: Optional[str] = None
+    checks: dict = field(default_factory=dict)
+    status: dict = field(default_factory=dict)    # node id -> status
+    blocked: set = field(default_factory=set)     # failed or skipped ids
+    published: bool = False
+
+
 class Execution:
-    """The steps, counters and limits of ONE request."""
+    """The steps, counters and limits of ONE request. attempt() walks a
+    node list: the composed graph's own nodes for the path the router
+    chose, or a list rebuilt by router.build_nodes after an escalation
+    changed the state. Each node runs through NODE_HANDLERS."""
 
     def __init__(self, components: Components, graph: config.Graph,
                  query: config.Query, trace: config.Trace,
-                 expect: AnswerExpectation):
+                 expect: AnswerExpectation,
+                 events: Optional[EventSink] = None):
+        self.events = events or _NO_EVENTS
         self.c, self.graph, self.query = components, graph, query
         self.trace, self.expect = trace, expect
         self.started = components.clock()
         self.calls = 0
         self.verifier_calls = 0
+        self.unreadable = 0          # unreadable replies in this verify node
+        self.last_nodes: list = []   # the node list walked most recently
         self.passages: list = []
         self.sent: set = set()      # prompts already sent
+        self._t0 = time.perf_counter()
+        self.attempt_no = 0
+        self._needs: dict = {}
+        self.initial_state = State.from_graph(graph, query.text)
+        self.plan(self.initial_state)
         # Set only by run_calibration (leave-one-out and recording).
         self.lookup: Optional[Callable] = None
         self.observe: Optional[Callable] = None
+
+    # ---------------------------------------------------- the node list
+    def nodes_for(self, state: State) -> list:
+        """The nodes this state runs. While the state still matches the
+        composed graph, those are the graph's own nodes (unknown kinds
+        included, so they are refused rather than ignored). After an
+        escalation changed the state, router.build_nodes composes the
+        list for the new path."""
+        if self.graph.nodes and _shape(state) == _shape(self.initial_state):
+            return list(self.graph.nodes)
+        return router.build_nodes(state_steps(state))
+
+    def plan(self, state: State) -> None:
+        """Remember which node needs which for the state about to run."""
+        try:
+            nodes = self.nodes_for(state)
+        except router.GraphError:
+            nodes = []
+        self._needs = {n.id: list(n.needs) for n in nodes}
+
+    def _ordered(self, nodes: list) -> list:
+        """Dependency order, or a refusal before any node runs: a
+        missing dependency, a cycle, no single answer node, or a kind
+        with no handler. Nothing is run and nothing is made up."""
+        try:
+            order = router.execution_order(nodes)
+        except router.GraphError:
+            raise ComponentError("invalid_graph") from None
+        generators = [n for n in order
+                      if n.kind in config.NODE_KINDS
+                      and config.NODE_KINDS[n.kind]["role"] == "generator"]
+        if len(generators) != 1:
+            raise ComponentError("invalid_graph")
+        for node in order:
+            if node.kind not in NODE_HANDLERS:
+                self._add_run(node.kind, config.NODE_FAILED, 0.0,
+                              time.perf_counter(), None, None,
+                              error="unknown_node_kind",
+                              failure_kind=config.KIND_ERROR)
+                raise ComponentError("unknown_node_kind")
+        return order
+
+    # ---------------------------------------------------- node records
+    def _add_run(self, kind: str, status: str, began: float, start: float,
+                 input: Optional[dict], output: Optional[dict],
+                 error: Optional[str] = None,
+                 reason: Optional[str] = None,
+                 failure_kind: Optional[str] = None) -> None:
+        self.trace.node_runs.append(config.NodeRun(
+            node=kind, kind=kind, status=status, attempt=self.attempt_no,
+            escalation=len(self.trace.escalations),
+            started_ms=round(began, 3),
+            ms=round((time.perf_counter() - start) * 1000.0, 3),
+            needs=list(self._needs.get(kind, [])),
+            planned=kind in self.graph.steps, input=dict(input or {}),
+            output=dict(output or {}), error=error, reason=reason,
+            source=self._source_of(kind), failure_kind=failure_kind))
+        run = self.trace.node_runs[-1]
+        name = {config.NODE_OK: "node_completed",
+                config.NODE_FAILED: "node_failed",
+                config.NODE_SKIPPED: "node_skipped"}.get(status)
+        if name:
+            self.events.emit(name, node=kind, kind=kind, attempt=run.attempt,
+                             status=status, duration_ms=run.ms,
+                             source=run.source, error=error, reason=reason,
+                             failure_kind=failure_kind)
+
+    def _source_of(self, kind: str) -> str:
+        """What did the work for this node, for timing evidence. The
+        format, calculator and calculator-tool nodes are local
+        deterministic code, so their timings are real. Every other node
+        takes the label of the component it used; a component that does
+        not say what it is counts as "unknown", never as real."""
+        if kind in ("calc_tool", "format_check", "calc_check"):
+            return "real"
+        if kind in ("llm_small", "llm_large", "rewrite"):
+            return timing_source(self.c.llm)
+        if kind == "retrieve":
+            return timing_source(self.c.retriever)
+        if kind == "nli_check":
+            return timing_source(self.c.nli)
+        if kind == "verify":
+            verifier = self.c.verifier
+            if verifier is None:
+                return "unknown"
+            if getattr(verifier, "uses_model_call", False):
+                return timing_source(self.c.llm)    # the model does it
+            return timing_source(verifier)
+        return "unknown"
+
+    @contextlib.contextmanager
+    def _node(self, kind: str, input: Optional[dict] = None):
+        """Record one node run. The body sets rec["output"], and may set
+        rec["status"], rec["reason"], rec["error"] and rec["input"]. An
+        exception records a failed node and is raised again."""
+        rec: dict = {"status": config.NODE_OK, "output": {}, "reason": None,
+                     "input": input, "error": None}
+        start = time.perf_counter()
+        began = (start - self._t0) * 1000.0
+        self.events.emit("node_started", node=kind, kind=kind,
+                         attempt=self.attempt_no)
+        try:
+            yield rec
+        except Exception as exc:
+            self._add_run(kind, config.NODE_FAILED, began, start,
+                          rec["input"], rec["output"],
+                          error=_error_code(exc),
+                          failure_kind=_failure_kind(exc))
+            raise
+        self._add_run(kind, rec["status"], began, start, rec["input"],
+                      rec["output"], error=rec["error"],
+                      reason=rec["reason"],
+                      failure_kind=_node_failure_kind(
+                          kind, rec["status"], rec["output"]))
+
+    def _skip(self, kind: str, reason: str) -> None:
+        now = time.perf_counter()
+        self._add_run(kind, config.NODE_SKIPPED,
+                      (now - self._t0) * 1000.0, now, None, None,
+                      reason=reason)
 
     # ---------------------------------------------------- budgets
     def _guard(self, model_call: bool = False) -> None:
@@ -708,6 +1270,14 @@ class Execution:
         if model_call and self.calls >= self.graph.max_calls:
             raise BudgetExceeded("budget_calls")
 
+    def remaining(self) -> dict:
+        """What the budgets still allow, for the recomposition planner."""
+        return {
+            "calls": self.graph.max_calls - self.calls,
+            "steps": config.MAX_EXECUTION_STEPS - len(self.trace.steps),
+            "seconds": self.graph.max_seconds
+            - (self.c.clock() - self.started)}
+
     def _api_retries(self) -> int:
         log = getattr(self.c.llm, "attempt_log", None)
         if log is None:
@@ -715,9 +1285,39 @@ class Execution:
         return sum(a["kind"] == "retry" for a in log()
                    if a["request_id"] == self.trace.request_id)
 
-    # ---------------------------------------------------- nodes
+    # ---------------------------------------------------- the operations
     def llm(self, model_key: str, prompt: str, template_hash: str,
-            node: str = "llm", max_key: str = "answer") -> str:
+            node: str = "llm", max_key: str = "answer",
+            rec: Optional[dict] = None) -> str:
+        """A model call. With rec (the walker's record of the graph node
+        that is running) it fills that record; without, it records its
+        own node, as the query rewrite does. The verifier records
+        itself."""
+        kind = {"llm": ("llm_large" if model_key == "large"
+                        else "llm_small"), "rewrite": "rewrite"}.get(node)
+        if kind is None:            # the verifier records itself
+            return self._llm(model_key, prompt, template_hash, node,
+                             max_key)
+        if rec is not None:
+            rec["input"] = {"prompt_chars": len(prompt)}
+            text = self._llm(model_key, prompt, template_hash, node,
+                             max_key)
+            rec["output"] = self._llm_output(text)
+            return text
+        with self._node(kind, {"prompt_chars": len(prompt)}) as own:
+            text = self._llm(model_key, prompt, template_hash, node,
+                             max_key)
+            own["output"] = self._llm_output(text)
+        return text
+
+    def _llm_output(self, text: str) -> dict:
+        step = self.trace.steps[-1]
+        return {"reply_chars": len(text), "model": step.model,
+                "cached": step.cached, "tokens_in": step.tokens_in,
+                "tokens_out": step.tokens_out}
+
+    def _llm(self, model_key: str, prompt: str, template_hash: str,
+             node: str, max_key: str) -> str:
         self._guard(model_call=True)
         self.calls += 1
         before = self._api_retries()
@@ -739,7 +1339,20 @@ class Execution:
         self.trace.steps.append(step)
         return text
 
-    def retrieve(self, text: str, k: int) -> list:
+    def retrieve(self, text: str, k: int,
+                 rec: Optional[dict] = None) -> list:
+        """A search. With rec (the walker's record) it fills that
+        record; without, it records its own node (the escalation
+        probe)."""
+        if rec is not None:
+            passages, rec["output"] = self._retrieve(text, k, rec)
+            return passages
+        with self._node("retrieve") as own:
+            passages, own["output"] = self._retrieve(text, k, own)
+        return passages
+
+    def _retrieve(self, text: str, k: int, rec: dict) -> tuple:
+        rec["input"] = {"top_k": k, "query_chars": len(text)}
         self._guard()
         if self.c.retriever is None:
             raise ComponentError("retriever_unavailable")
@@ -749,52 +1362,65 @@ class Execution:
             node="retrieve", ms=(time.perf_counter() - start) * 1000.0,
             detail={"top_k": k, "ids": [p.id for p in passages],
                     "scores": [p.score for p in passages]}))
-        return passages
+        return passages, {
+            "passages": len(passages), "ids": [p.id for p in passages],
+            "top_score": max((p.score for p in passages), default=None)}
 
     def _passage_block(self) -> str:
         if not self.passages:
             return "(none)"
         return "\n".join(f"[{p.id}] {p.text}" for p in self.passages)
 
-    def answer(self, state: State, instruction: str = "") -> Optional[str]:
-        """Retrieve if needed and ask the model. None means this exact
-        call was already made, so it is not repeated."""
-        if state.use_retrieval:
-            self.passages = self.retrieve(state.search_text, state.top_k)
-        else:
-            self.passages = []
-        template, digest = _template("answer")
-        prompt = _fill(template, instruction=instruction,
-                       passages=self._passage_block(),
-                       question=self.query.text)
-        if (state.model, prompt) in self.sent:
-            return None
-        self.sent.add((state.model, prompt))
-        return self.llm(state.model, prompt, digest)
+    def _accept_answer(self, walk: Walk, text: str) -> None:
+        """A generator node produced an answer."""
+        walk.answer = text
+        self.trace.checks = {}      # never keep an older answer's checks
+        parsed = parse_template(text)
+        self.trace.answer = parsed.answer
+        self.trace.statement = parsed.statement
 
-    # ---------------------------------------------------- checks
-    def local_checks(self, state: State, answer: str) -> dict:
-        expect = dataclasses.replace(
-            self.expect,
-            statement=self.expect.statement or state.use_retrieval)
-        checks = run_local_checks(answer, expect, self.query.text)
-        if state.use_retrieval:
-            self._guard()
-            start = time.perf_counter()
-            result = check_nli(parse_template(answer).statement,
-                               self.passages, self.c.nli)
-            self.trace.steps.append(config.Step(
-                node="nli", ms=(time.perf_counter() - start) * 1000.0,
-                detail={"result": result.status,
-                        "code": result.detail.get("code")}))
-        else:
-            result = _result("nli", NA, reason="no retrieval")
-        checks["nli"] = result
-        checks["verifier"] = _result("verifier", NA, reason="not run")
-        return checks
+    def verify(self, answer: str,
+               rec: Optional[dict] = None) -> config.CheckResult:
+        """The verifier node. With rec it fills the walker's record;
+        without, it records its own node."""
+        if rec is None:
+            with self._node("verify") as own:
+                return self._verify_node(answer, own)
+        return self._verify_node(answer, rec)
 
-    def verify(self, answer: str) -> config.CheckResult:
+    def _verify_node(self, answer: str, rec: dict) -> config.CheckResult:
+        rec["input"] = {"answer_chars": len(answer)}
+        self.unreadable = 0
+        try:
+            result = self._verify(answer)
+        except Exception as exc:
+            if self.unreadable:
+                self._mark_incomplete(exc)
+            raise
+        rec["status"] = (config.NODE_OK if result.status == PASS
+                         else config.NODE_FAILED)
+        rec["output"] = {"kind": result.detail.get("kind"),
+                         "code": result.detail.get("code"),
+                         "needs_owner": result.detail.get("needs_owner"),
+                         "reviews": self.verifier_calls}
+        return result
+
+    def _mark_incomplete(self, exc: BaseException) -> None:
+        """A review ran, its reply was unreadable and the re-ask never
+        finished. There is no verdict, so the status stays n/a, but it
+        must not read as "not run"."""
+        self.trace.checks["verifier"] = _result(
+            "verifier", NA,
+            reason="attempted, not completed: the reply was unreadable and "
+                   f"the re-ask was stopped ({_error_code(exc)})",
+            incomplete=True, reviews=self.unreadable,
+            stopped_by=_failure_kind(exc), kind=self.c.verifier.kind)
+
+    def _verify(self, answer: str) -> config.CheckResult:
         """One review, plus one re-ask if the JSON is unreadable."""
+        if self.c.verifier is None:
+            return _result("verifier", FAIL, "unavailable",
+                           "no verifier is available")
         template, digest = _template("verifier")
         ids = {p.id for p in self.passages}
         result = _result("verifier", FAIL, "unreadable", "not run")
@@ -823,24 +1449,427 @@ class Execution:
                     config.Step(node="verify", detail=record))
             if result.detail.get("code") != "unreadable":
                 break
+            self.unreadable += 1
         result.detail["kind"] = self.c.verifier.kind
         return result
 
+    # ---------------------------------------------------- the walker
+    def _publish(self, walk: Walk) -> None:
+        """Fill in the checks no node produced and hand the dict to the
+        trace. The same dict object is kept, so a later verifier result
+        appears in the trace as before."""
+        absent = "not in this graph"
+        defaults = {
+            "format": _result("format", NA, reason=absent),
+            "calculator": _result("calculator", NA, reason=absent),
+            "nli": _result("nli", NA, reason=(
+                absent if "retrieve" in walk.kinds else "no retrieval")),
+            "verifier": _result("verifier", NA, reason="not run")}
+        merged = {name: walk.checks.get(name, default)
+                  for name, default in defaults.items()}
+        walk.checks.clear()
+        walk.checks.update(merged)
+        self.trace.checks = walk.checks
+        walk.published = True
+
+    def _run_nodes(self, walk: Walk, order: list) -> bool:
+        """Run the nodes in order. A node whose prerequisite failed (or
+        was skipped for that reason) is skipped, never run. Returns False
+        when the attempt ended early because the call was a repeat."""
+        for node in order:
+            if node.kind == "verify" and not walk.published:
+                self._publish(walk)
+            if node.id in walk.status:           # never run a node twice
+                continue
+            failed = [n for n in node.needs if n in walk.blocked]
+            if failed:
+                check = config.NODE_KINDS.get(failed[0], {}).get(
+                    "role") == "check"
+                self._skip(node.kind, "an earlier check failed" if check
+                           else f"dependency failed: {failed[0]}")
+                walk.status[node.id] = config.NODE_SKIPPED
+                walk.blocked.add(node.id)
+                continue
+            handler = NODE_HANDLERS[node.kind]
+            with self._node(node.kind) as rec:
+                result = handler(self, walk, node, rec)
+                rec["status"] = result.status
+                if result.output:
+                    rec["output"] = result.output
+                rec["reason"], rec["error"] = result.reason, result.error
+            walk.status[node.id] = result.status
+            if result.status == config.NODE_FAILED:
+                walk.blocked.add(node.id)
+            if result.abort is not None:
+                raise result.abort
+            if result.stop:
+                return False
+        return True
+
     def attempt(self, state: State, instruction: str = ""
                 ) -> Optional[tuple[str, dict]]:
-        """Answer once and run the checks that apply. The verifier runs
-        only after every other check passes."""
-        answer = self.answer(state, instruction)
-        if answer is None:
+        """Walk the graph once: answer, run the checks that apply, and
+        the verifier only if every check it depends on passed. None
+        means this exact call was already made."""
+        self.attempt_no += 1
+        nodes = self.nodes_for(state)
+        self.last_nodes = nodes
+        self._needs = {n.id: list(n.needs) for n in nodes}
+        order = self._ordered(nodes)
+        walk = Walk(state, instruction, nodes,
+                    frozenset(n.kind for n in nodes))
+        self.passages = []
+        try:
+            completed = self._run_nodes(walk, order)
+        except Exception:
+            self._keep_checks(walk)
+            raise
+        if not completed:
             return None
-        self.trace.checks = {}      # never keep an older answer's checks
-        self.trace.answer = parse_template(answer).answer
-        self.trace.statement = parse_template(answer).statement
-        checks = self.local_checks(state, answer)
-        self.trace.checks = checks
-        if state.use_verifier and not failed_checks(checks):
-            checks["verifier"] = self.verify(answer)
-        return answer, checks
+        if not walk.published:
+            self._publish(walk)
+        return walk.answer, walk.checks
+
+    def _keep_checks(self, walk: Walk) -> None:
+        """The attempt is stopping part-way. Keep the checks that did run
+        and record their failures. A check that was never reached gets no
+        entry at all, so it cannot look passed or failed."""
+        if walk.checks and not walk.published:
+            self.trace.checks = walk.checks
+        _record_failures(self.trace, walk.checks, walk.state.graph_name,
+                         self.attempt_no)
+
+    def add_verifier(self, state: State, checks: Mapping,
+                     answer: str) -> dict:
+        """Escalation: the same answer, one more node. Only the verify
+        node runs; the nodes that already ran count as done."""
+        self.plan(state)
+        nodes = self.nodes_for(state)
+        self.last_nodes = nodes
+        order = self._ordered(nodes)
+        walk = Walk(state, "", nodes, frozenset(n.kind for n in nodes),
+                    answer=answer, checks=dict(checks), published=True)
+        for node in order:
+            if node.kind != "verify":
+                walk.status[node.id] = config.NODE_OK
+        self._run_nodes(walk, [n for n in order if n.kind == "verify"])
+        self.trace.checks = walk.checks
+        return walk.checks
+
+
+# ===================================================================
+# 8b. Node handlers: ONE per node kind. A handler does the node's real
+#     work and returns a NodeResult; the walker records it. No handler
+#     exists for a kind that is not built, and the walker refuses such
+#     a graph instead of pretending.
+# ===================================================================
+def _check_result(result: config.CheckResult) -> NodeResult:
+    status = {PASS: config.NODE_OK, FAIL: config.NODE_FAILED,
+              NA: config.NODE_SKIPPED}[result.status]
+    return NodeResult(
+        status, {"result": result.status,
+                 "code": result.detail.get("code")},
+        reason=result.reason if result.status == NA else None)
+
+
+def _node_retrieve(run: Execution, walk: Walk, node: config.GraphNode,
+                   rec: dict) -> NodeResult:
+    run.passages = run.retrieve(
+        walk.state.search_text, walk.state.top_k, rec=rec)
+    return NodeResult(output=rec["output"])
+
+
+def _node_calc_tool(run: Execution, walk: Walk, node: config.GraphNode,
+                    rec: dict) -> NodeResult:
+    """The calculator as a node: it takes the arithmetic expression found
+    in the request, evaluates it with safe_eval (restricted AST, no
+    other code runs) and returns a normal ANSWER: line. No model runs."""
+    rec["input"] = {"request_chars": len(run.query.text)}
+    key = ("tool", run.query.text)
+    if key in run.sent:
+        return NodeResult(config.NODE_SKIPPED,
+                          reason="identical call already made", stop=True)
+    run.sent.add(key)
+    run._guard()
+    start = time.perf_counter()
+    expression = router.extract_arithmetic(run.query.text)
+    detail: dict = {"expression": expression, "ok": False,
+                    "value": None, "error": None}
+    try:
+        if expression is None:
+            raise CalcError("no arithmetic expression found")
+        detail["value"] = safe_eval(expression)
+        detail["ok"] = True
+    except CalcError as exc:
+        detail["error"] = str(exc)
+    run.trace.steps.append(config.Step(
+        node="calc_tool", ms=(time.perf_counter() - start) * 1000.0,
+        detail=detail))
+    output = {"expression": expression, "value": detail["value"],
+              "ok": detail["ok"]}
+    if not detail["ok"]:
+        output["error"] = detail["error"]
+        return NodeResult(config.NODE_FAILED, output, error=detail["error"],
+                          abort=ToolFailed(detail["error"]))
+    run._accept_answer(walk, f"ANSWER: {_format_number(detail['value'])}")
+    return NodeResult(output=output)
+
+
+def _node_llm(run: Execution, walk: Walk, node: config.GraphNode,
+              rec: dict) -> NodeResult:
+    key = "large" if node.kind == "llm_large" else "small"
+    template, digest = _template("answer")
+    prompt = _fill(template, instruction=walk.instruction,
+                   passages=run._passage_block(),
+                   question=run.query.text)
+    if (key, prompt) in run.sent:
+        return NodeResult(config.NODE_SKIPPED,
+                          reason="identical call already made", stop=True)
+    run.sent.add((key, prompt))
+    text = run.llm(key, prompt, digest, rec=rec)
+    run._accept_answer(walk, text)
+    return NodeResult(output=rec["output"])
+
+
+def _node_format_check(run: Execution, walk: Walk, node: config.GraphNode,
+                       rec: dict) -> NodeResult:
+    # statement= is needed whenever passages were retrieved.
+    expect = dataclasses.replace(
+        run.expect,
+        statement=run.expect.statement or "retrieve" in walk.kinds)
+    result = check_format(walk.answer, expect)
+    walk.checks["format"] = result
+    return _check_result(result)
+
+
+def _node_calc_check(run: Execution, walk: Walk, node: config.GraphNode,
+                     rec: dict) -> NodeResult:
+    result = check_calc(walk.answer, run.query.text)
+    walk.checks["calculator"] = result
+    return _check_result(result)
+
+
+def _node_nli_check(run: Execution, walk: Walk, node: config.GraphNode,
+                    rec: dict) -> NodeResult:
+    rec["input"] = {"passages": len(run.passages)}
+    run._guard()
+    start = time.perf_counter()
+    result = check_nli(parse_template(walk.answer).statement,
+                       run.passages, run.c.nli)
+    record = {"result": result.status, "code": result.detail.get("code")}
+    # Kept on the step too, so an earlier attempt is not lost when its
+    # check result is replaced.
+    if result.reason:
+        record["reason"] = result.reason
+    record.update({k: result.detail[k] for k in ("claims", "windows")
+                   if k in result.detail})
+    run.trace.steps.append(config.Step(
+        node="nli", ms=(time.perf_counter() - start) * 1000.0,
+        detail=record))
+    walk.checks["nli"] = result
+    return NodeResult(
+        config.NODE_OK if result.status == PASS else config.NODE_FAILED,
+        {"result": result.status, "code": result.detail.get("code"),
+         "claims": len(result.detail.get("claims", []))})
+
+
+def _node_verify(run: Execution, walk: Walk, node: config.GraphNode,
+                 rec: dict) -> NodeResult:
+    result = run.verify(walk.answer, rec=rec)
+    walk.checks["verifier"] = result
+    return NodeResult(rec["status"], rec["output"])
+
+
+# Every node kind that can run, and the one function that runs it.
+NODE_HANDLERS: dict[str, Callable] = {
+    "retrieve": _node_retrieve,
+    "calc_tool": _node_calc_tool,
+    "llm_small": _node_llm,
+    "llm_large": _node_llm,
+    "format_check": _node_format_check,
+    "calc_check": _node_calc_check,
+    "nli_check": _node_nli_check,
+    "verify": _node_verify,
+}
+
+
+# ===================================================================
+# 8c. Resource evidence and estimates. An ESTIMATE is never a
+#     measurement and never changes a routing decision: it is only
+#     stored next to the trace and shown. Latency estimates use REAL
+#     timings only; scripted, fake and unlabelled ones are counted but
+#     never used, and a node kind without enough real timings is
+#     reported as not measured (None), never as zero.
+# ===================================================================
+def timing_source(component: Any) -> str:
+    """"real", "scripted", "fake" or "unknown" for a component. A
+    component says so with a timing_source attribute; a wrapper is
+    judged by what it wraps; otherwise the provenance name is read. A
+    component that does not say counts as "unknown" and is never used as
+    real evidence."""
+    if component is None:
+        return "unknown"
+    declared = getattr(component, "timing_source", None)
+    if declared in config.TIMING_SOURCES:
+        return declared
+    inner = getattr(component, "inner", None)
+    if inner is not None and inner is not component:
+        return timing_source(inner)
+    provenance = getattr(component, "provenance", None)
+    name = str(provenance.get("name", "") if isinstance(provenance, dict)
+               else "").lower()
+    if "scripted" in name or "simulated" in name:
+        return "scripted"
+    if "fake" in name or "mock" in name:
+        return "fake"
+    return "unknown"
+
+
+def plan_counts(graph: config.Graph) -> dict:
+    """What the composed graph PLANS to use. Counts from the node list
+    alone; the actual counts are in the trace's other totals."""
+    try:
+        nodes = list(graph.nodes) or router.build_nodes(graph.steps)
+    except router.GraphError:
+        nodes = []
+    kinds = [n.kind for n in nodes]
+    model = [k for k in kinds
+             if config.NODE_KINDS.get(k, {}).get("model_call")
+             and k != "verify"]
+    return {
+        "basis": "composed graph: an estimate, not a measurement",
+        "nodes_planned": len(kinds),
+        "model_calls_planned": len(model),
+        "retrievals_planned": kinds.count("retrieve"),
+        "tool_calls_planned": kinds.count("calc_tool"),
+        "verifier_planned": "verify" in kinds,
+        "verifier_reviews_at_most": (config.MAX_VERIFIER_CALLS
+                                     if "verify" in kinds else 0),
+        "call_limit": graph.max_calls,
+        "step_limit": config.MAX_EXECUTION_STEPS,
+        "escalations_allowed": graph.max_escalations}
+
+
+def timing_table(runs: Any) -> dict:
+    """{kind: {source: {n, median_ms, min_ms, max_ms}}} from node records.
+    Only a node that ran and succeeded counts. A replayed (cached) model
+    reply is left out: it measures a local lookup, not the model."""
+    samples: dict = {}
+    for run in runs:
+        if run.status != config.NODE_OK or run.attempt <= 0:
+            continue
+        if isinstance(run.output, dict) and run.output.get("cached"):
+            continue
+        source = (run.source if run.source in config.TIMING_SOURCES
+                  else "unknown")
+        samples.setdefault(run.kind, {}).setdefault(source, []).append(
+            float(run.ms))
+    return {kind: {source: {"n": len(values),
+                            "median_ms": statistics.median(values),
+                            "min_ms": min(values), "max_ms": max(values)}
+                   for source, values in by_source.items()}
+            for kind, by_source in samples.items()}
+
+
+def estimate_latency(kinds: Any, table: Mapping,
+                     min_samples: Optional[int] = None) -> dict:
+    """The first attempt's latency from REAL timings only: the median of
+    each node kind, summed. The total exists only when every node has
+    enough real samples; otherwise total_ms is None and "missing" says
+    which kinds. Escalation, retries and queueing are not included."""
+    needed = config.MIN_REAL_TIMINGS if min_samples is None else min_samples
+    per_node, missing = [], []
+    for kind in kinds:
+        by_source = table.get(kind, {})
+        real = by_source.get("real")
+        ignored = sum(v["n"] for s, v in by_source.items() if s != "real")
+        if real is not None and real["n"] >= needed:
+            per_node.append({"kind": kind, "ms": real["median_ms"],
+                             "real_samples": real["n"],
+                             "ignored_not_real": ignored})
+        else:
+            per_node.append({"kind": kind, "ms": None,
+                             "real_samples": real["n"] if real else 0,
+                             "ignored_not_real": ignored})
+            missing.append(kind)
+    total = None if missing or not per_node else sum(
+        n["ms"] for n in per_node)
+    return {"per_node": per_node, "total_ms": total, "missing": missing,
+            "complete": total is not None, "min_samples": needed,
+            "basis": "median of real timings, first attempt, sequential"}
+
+
+def _ram_mb() -> tuple:
+    """(total, available) in MB, or (None, None). Standard library only."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong),
+                            ("load", ctypes.c_ulong),
+                            ("total", ctypes.c_ulonglong),
+                            ("avail", ctypes.c_ulonglong),
+                            ("page_total", ctypes.c_ulonglong),
+                            ("page_avail", ctypes.c_ulonglong),
+                            ("virt_total", ctypes.c_ulonglong),
+                            ("virt_avail", ctypes.c_ulonglong),
+                            ("ext", ctypes.c_ulonglong)]
+
+            status = MemoryStatus()
+            status.length = ctypes.sizeof(MemoryStatus)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(
+                    ctypes.byref(status)):
+                return None, None
+            return status.total // 2**20, status.avail // 2**20
+        pages, size = os.sysconf("SC_PHYS_PAGES"), os.sysconf("SC_PAGE_SIZE")
+        free = os.sysconf("SC_AVPHYS_PAGES")
+        return pages * size // 2**20, free * size // 2**20
+    except Exception:  # noqa: BLE001 - unknown is reported as unknown
+        return None, None
+
+
+def machine_resources(runner: Callable = subprocess.run) -> dict:
+    """What this computer has right now, MEASURED when called. No
+    package is imported or installed. The GPU is read from nvidia-smi
+    when it exists; whether the installed torch can use it is reported
+    only if torch is already loaded in this process, never by importing
+    it."""
+    total, free = _ram_mb()
+    gpus, gpu_note = None, "nvidia-smi not found"
+    try:
+        done = runner(
+            ["nvidia-smi", "--query-gpu=name,memory.total",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5, check=False)
+        if done.returncode == 0:
+            found = []
+            for line in done.stdout.strip().splitlines():
+                name, _, memory = line.rpartition(",")
+                found.append({"name": name.strip(),
+                              "memory_mb": int(float(memory.strip()))})
+            gpus = found
+            gpu_note = None if gpus else "nvidia-smi listed no GPU"
+        else:
+            gpu_note = "nvidia-smi failed"
+    except FileNotFoundError:
+        pass
+    except Exception as exc:  # noqa: BLE001 - say what, not the message
+        gpu_note = f"nvidia-smi could not be read ({type(exc).__name__})"
+    torch = sys.modules.get("torch")
+    cuda = None
+    if torch is not None:
+        try:
+            cuda = bool(torch.cuda.is_available())
+        except Exception:  # noqa: BLE001
+            cuda = None
+    return {"cpu_threads": os.cpu_count(), "ram_total_mb": total,
+            "ram_available_mb": free, "gpus": gpus, "gpu_note": gpu_note,
+            "torch_cuda_usable": cuda,
+            "torch_cuda_note": (None if cuda is not None else
+                                "torch is not loaded in this process, so "
+                                "this was not checked")}
+
 
 
 # ===================================================================
@@ -1210,6 +2239,206 @@ def next_escalation(failure: str, state: State, checks: Mapping,
 
 
 # ===================================================================
+# 10b. Recomposition: after a failed attempt the path is RECONSIDERED,
+#      not just patched. recompose() is pure: it reads the state, the
+#      failure, the history of paths already tried and the budget that
+#      is left, and returns one decision: a validated next path, or a
+#      stop with its reason. It proposes the same steps next_escalation
+#      always did (so existing outcomes are unchanged) and then refuses
+#      any proposal that would repeat a path, weaken the check, break
+#      the node rules, or cost more than what is left. Estimated
+#      latency plays no part in the choice.
+# ===================================================================
+def path_signature(state: State, instruction: str = "",
+                   rewrite: bool = False) -> tuple:
+    """What makes one attempt different from another: the nodes it runs,
+    how many passages it retrieves, what it is told, and whether the
+    search was rewritten. Two attempts with the same signature would be
+    the same call again."""
+    return (_shape(state), state.top_k, instruction, bool(rewrite))
+
+
+def signature_text(signature: tuple) -> str:
+    """The signature as text for the trace. The instruction is shown as
+    a short hash: it can quote a calculator result."""
+    (retrieval, model, verifier, tool), top_k, instruction, rewrite = \
+        signature
+    digest = (hashlib.sha256(instruction.encode("utf-8")).hexdigest()[:8]
+              if instruction else "-")
+    return (f"retrieve={int(retrieval)} model={model} verify="
+            f"{int(verifier)} tool={int(tool)} top_k={top_k} "
+            f"instruction={digest} rewrite={int(rewrite)}")
+
+
+def weakens(old: State, new: State) -> Optional[str]:
+    """Why `new` would check LESS than `old`, or None. Falling back from
+    the calculator tool to a model is not a weaker check: the model's
+    answer is calculator-checked."""
+    if old.high_risk and not new.high_risk:
+        return "high_risk_downgrade"
+    if old.use_tool:
+        return None
+    if old.use_retrieval and not new.use_retrieval:
+        return "evidence_dropped"
+    if old.use_verifier and not new.use_verifier:
+        return "verifier_dropped"
+    if old.model == "large" and new.model == "small":
+        return "model_downgrade"
+    return None
+
+
+@dataclass(frozen=True)
+class RecomposeRequest:
+    """Everything the planner may use. Nothing here is invented: an
+    unknown value is None."""
+    state: State
+    failure: Optional[str]              # failure_key(), or None
+    wanted: Optional[str]               # a requested action (below)
+    checks: Mapping
+    used: frozenset                     # failures already dealt with
+    history: frozenset                  # signatures already attempted
+    escalations_used: int
+    max_escalations: int
+    can_retrieve: bool
+    top_score: Optional[float]          # best retrieval score, if probed
+    verifier_uses_model: bool
+    verifier_calls: int
+    calls_left: int
+    steps_left: int
+    seconds_left: float
+    text: str = ""                      # the original question
+
+
+WANTED = ("tool_failed", "add_retrieval_and_nli", "add_verifier",
+          "different_method_attempt")
+
+
+@dataclass(frozen=True)
+class Recomposition:
+    """One decision. kind is "attempt" (run a new answer), "add_check"
+    (same answer, one more node) or "stop"."""
+    kind: str
+    trigger: str
+    action: str
+    state: Optional[State]
+    instruction: str
+    rewrite_query: bool
+    stop_reason: Optional[str]
+    rationale: str
+    from_graph: str
+    to_graph: Optional[str]
+    nodes: tuple
+    signature: Optional[tuple]
+    model_calls_needed: int
+    calls_left: int
+    steps_left: int
+    seconds_left: float
+
+    @property
+    def stop(self) -> bool:
+        return self.kind == "stop"
+
+    def record(self, n: int) -> dict:
+        """For trace.totals["recomposition"]: codes, counts and a hashed
+        signature only. No question, answer or passage text."""
+        return {
+            "n": n, "trigger": self.trigger, "decision": self.kind,
+            "action": self.action, "from_graph": self.from_graph,
+            "to_graph": self.to_graph, "nodes": list(self.nodes),
+            "stop_reason": self.stop_reason, "rationale": self.rationale,
+            "signature": (signature_text(self.signature)
+                          if self.signature else None),
+            "model_calls_needed": self.model_calls_needed,
+            "left": {"calls": self.calls_left, "steps": self.steps_left,
+                     "seconds": round(self.seconds_left, 3)}}
+
+
+def recompose(req: RecomposeRequest) -> Recomposition:
+    old = req.state
+    trigger = req.wanted or req.failure or "unknown"
+    left = dict(calls_left=req.calls_left, steps_left=req.steps_left,
+                seconds_left=req.seconds_left)
+
+    def stop(reason: str, why: str, plan: Optional[Plan] = None,
+             need: int = 0) -> Recomposition:
+        sig = (path_signature(plan.state, plan.instruction,
+                              plan.rewrite_query) if plan else None)
+        # A budget stop keeps the state it would have run, so the trace
+        # still names the path that was reached for and not run.
+        return Recomposition(
+            "stop", trigger, plan.action if plan else "stop",
+            plan.state if plan and reason.startswith("budget_") else None,
+            "", False, reason, why, old.graph_name, None,
+            tuple(state_steps(plan.state)) if plan else (), sig, need,
+            **left)
+
+    if (req.wanted != "tool_failed"
+            and req.escalations_used >= req.max_escalations):
+        return stop("escalation_limit", "the escalation limit is reached")
+    if req.wanted == "tool_failed":
+        plan = Plan("use_small_model", dataclasses.replace(
+            old, use_tool=False, model="small"))
+        why = "the calculator could not compute it; a small model tries"
+    elif req.wanted == "add_retrieval_and_nli":
+        plan = Plan("add_retrieval_and_nli", dataclasses.replace(
+            old, use_retrieval=True), "Use only the passages.")
+        why = "reliability is not enough; add search and the evidence check"
+    elif req.wanted == "add_verifier":
+        plan = Plan("add_verifier", dataclasses.replace(
+            old, use_verifier=True))
+        why = "reliability is not enough; add the verifier"
+    elif req.wanted == "different_method_attempt":
+        plan = Plan("different_method_attempt", old, _SECOND_METHOD)
+        why = "multi-step answer without tags; solve it another way"
+    else:
+        plan = next_escalation(
+            req.failure or "", old, req.checks, set(req.used),
+            req.can_retrieve, req.top_score)
+        if plan is None:
+            return stop(f"no_step_for_{req.failure}",
+                        f"no safe step targets '{req.failure}'")
+        why = f"the step that targets '{req.failure}'"
+
+    new = plan.state
+    problem = weakens(old, new)
+    if problem:
+        return stop(problem, "the proposed path checks less than the "
+                    "current one", plan)
+    nodes = state_steps(new)
+    try:
+        router.validate_graph(router.build_nodes(nodes),
+                              high_risk=new.high_risk,
+                              max_steps=config.MAX_EXECUTION_STEPS)
+    except router.GraphError:
+        return stop("invalid_graph", "the proposed graph is not valid",
+                    plan)
+    signature = path_signature(new, plan.instruction, plan.rewrite_query)
+    if signature in req.history:
+        return stop("repeat_path", "this exact path was already tried",
+                    plan)
+
+    adding = plan.action == "add_verifier"
+    if adding:
+        need = 1 if req.verifier_uses_model else 0
+        if req.verifier_calls >= config.MAX_VERIFIER_CALLS:
+            return stop("budget_verifier", "no verifier review is left",
+                        plan, need)
+    else:
+        need = (int(new.use_tool is False) + int(plan.rewrite_query))
+    if req.seconds_left <= 0:
+        return stop("budget_time", "no time is left", plan, need)
+    if req.steps_left <= 0:
+        return stop("budget_steps", "no steps are left", plan, need)
+    if need > req.calls_left:
+        return stop("budget_calls", f"the path needs {need} model call(s) "
+                    f"and {req.calls_left} are left", plan, need)
+    return Recomposition(
+        "add_check" if adding else "attempt", trigger, plan.action, new,
+        plan.instruction, plan.rewrite_query, None, why, old.graph_name,
+        new.graph_name, tuple(nodes), signature, need, **left)
+
+
+# ===================================================================
 # 11. The main loop (spec 3.2)
 # ===================================================================
 _SECOND_METHOD = ("Solve step by step by a different method and use "
@@ -1231,19 +2460,27 @@ def _final_value(answer: Optional[str]) -> object:
 
 
 def _record_failures(trace: config.Trace, checks: Mapping,
-                     graph_name: str) -> None:
+                     graph_name: str, attempt: int) -> None:
+    """attempt is the same number the node records use."""
     for name, result in checks.items():
         if result.status == FAIL:
-            trace.totals["failures"].append({
+            trace.totals.setdefault("failures", []).append({
                 "graph": graph_name, "check": name,
                 "code": result.detail.get("code"),
-                "reason": result.reason})
+                "reason": result.reason, "attempt": attempt})
+
+
+def _evidence_ready(c: Components) -> bool:
+    """A scorer that already failed to load cannot add a check."""
+    return c.nli is not None and getattr(c.nli, "load_error", None) is None
 
 
 def _stronger_available(state: State, c: Components) -> bool:
+    if state.use_tool:      # a computed result gains nothing from a model
+        return False
     if not state.use_retrieval:
-        return c.retriever is not None and c.nli is not None
-    return not state.use_verifier
+        return c.retriever is not None and _evidence_ready(c)
+    return not state.use_verifier and c.verifier is not None
 
 
 def _drive(run: Execution, state: State,
@@ -1253,6 +2490,8 @@ def _drive(run: Execution, state: State,
     used: set = set()
     contradiction = False
     current = state
+    history: set = {path_signature(state)}
+    trace.totals.setdefault("recomposition", [])
 
     def stop(status: str, reason: str) -> Outcome:
         # An unresolved contradiction always needs a person (spec 6.5).
@@ -1268,13 +2507,67 @@ def _drive(run: Execution, state: State,
             "n": len(trace.escalations) + 1, "reason": failure,
             "action": action,
             "checks_before": {k: v.status for k, v in checks.items()}})
+        run.events.emit("escalation_requested", **trace.escalations[-1])
+
+    def replan(failure: Optional[str], checks: Mapping,
+               wanted: Optional[str] = None,
+               score: Optional[float] = None) -> Recomposition:
+        left = run.remaining()
+        decision = recompose(RecomposeRequest(
+            state=current, failure=failure, wanted=wanted, checks=checks,
+            used=frozenset(used), history=frozenset(history),
+            escalations_used=len(trace.escalations),
+            max_escalations=graph.max_escalations,
+            can_retrieve=c.retriever is not None and _evidence_ready(c),
+            top_score=score,
+            verifier_uses_model=bool(getattr(
+                c.verifier, "uses_model_call", False)),
+            verifier_calls=run.verifier_calls, calls_left=left["calls"],
+            steps_left=left["steps"], seconds_left=left["seconds"],
+            text=run.query.text))
+        trace.totals["recomposition"].append(
+            decision.record(len(trace.totals["recomposition"]) + 1))
+        run.events.emit("graph_recomposed", **trace.totals["recomposition"][-1])
+        if decision.signature is not None and not decision.stop:
+            history.add(decision.signature)
+        return decision
+
+    def halt(decision: Recomposition, failure: str, action: str,
+             checks: Mapping) -> Outcome:
+        """End the request on a stop decision. A budget stop is logged
+        as the escalation it would have been and names the path that was
+        reached for; nothing over budget is run."""
+        nonlocal current
+        if str(decision.stop_reason).startswith("budget_"):
+            trace.totals["stop_kind"] = config.KIND_LIMIT
+        if decision.state is not None:
+            log_escalation(failure, action, checks)
+            current = decision.state
+        return stop(failed_status(), decision.stop_reason)
 
     try:
-        _, checks = run.attempt(current)
+        try:
+            _, checks = run.attempt(current)
+        except ToolFailed:
+            # The tool could not compute it: say so, then let a small
+            # model try. This counts as an escalation.
+            decision = replan("tool_failed", {}, wanted="tool_failed")
+            if decision.stop:
+                return halt(decision, "tool_failed", "use_small_model", {})
+            log_escalation("tool_failed", "use_small_model", {})
+            current = decision.state
+            _, checks = run.attempt(current)
         while True:
-            _record_failures(trace, checks, current.graph_name)
+            _record_failures(trace, checks, current.graph_name,
+                             run.attempt_no)
             failure = failure_key(checks)
-            contradiction = failure == "nli_contradiction"
+            # A contradiction stays unresolved until a later evidence check
+            # passes, even if the next failure is a different one.
+            evidence = checks["nli"]
+            if evidence.detail.get("code") == "contradiction":
+                contradiction = True
+            elif evidence.status == PASS:
+                contradiction = False
             verdict = checks["verifier"]
             if verdict.detail.get("needs_owner"):
                 return stop(REVIEW, "needs_owner")
@@ -1300,9 +2593,11 @@ def _drive(run: Execution, state: State,
 
             if choice == ESCALATE_OR_STOP:
                 if failure == "verifier":
+                    replan(failure, checks)       # records the stop
                     return stop(REVIEW, "verifier_" +
                                 str(verdict.detail.get("code")))
                 if len(trace.escalations) >= graph.max_escalations:
+                    replan(failure, checks)       # records the stop
                     return stop(failed_status(), "escalation_limit")
                 score = None
                 if failure == "format_not_found" and not (
@@ -1311,13 +2606,13 @@ def _drive(run: Execution, state: State,
                         found = run.retrieve(current.search_text,
                                              current.top_k)
                         score = max((p.score for p in found), default=None)
-                plan = next_escalation(
-                    failure, current, checks, used,
-                    c.retriever is not None and c.nli is not None, score)
-                if plan is None:
-                    return stop(failed_status(), f"no_step_for_{failure}")
+                decision = replan(failure, checks, score=score)
+                if decision.stop:
+                    return halt(decision, failure, decision.action, checks)
                 used.add(failure)
-                log_escalation(failure, plan.action, checks)
+                log_escalation(failure, decision.action, checks)
+                plan = Plan(decision.action, decision.state,
+                            decision.instruction, decision.rewrite_query)
                 current = plan.state
                 if plan.rewrite_query:
                     template, digest = _template("rewrite")
@@ -1335,6 +2630,11 @@ def _drive(run: Execution, state: State,
 
             if choice == ADD_CHECK:
                 if second_due:
+                    decision = replan(None, checks,
+                                      wanted="different_method_attempt")
+                    if decision.stop:
+                        return halt(decision, "multi_step_without_tags",
+                                    "different_method_attempt", checks)
                     used.add("second_attempt")
                     log_escalation("multi_step_without_tags",
                                    "different_method_attempt", checks)
@@ -1344,27 +2644,37 @@ def _drive(run: Execution, state: State,
                         return stop(failed_status(), "no_new_step")
                     _, checks = result
                     if _final_value(trace.answer) != first:
+                        # Returning here skips the record at the top of
+                        # the loop, so record this attempt's failures now.
+                        _record_failures(trace, checks, current.graph_name,
+                                         run.attempt_no)
                         return stop(failed_status(), "answers_differ")
                     continue
                 reason = ("below_bar" if reliability.sufficient
                           else "insufficient_data")
                 if not current.use_retrieval:
+                    decision = replan(None, checks,
+                                      wanted="add_retrieval_and_nli")
+                    if decision.stop:
+                        return halt(decision, reason,
+                                    "add_retrieval_and_nli", checks)
                     log_escalation(reason, "add_retrieval_and_nli", checks)
-                    current = dataclasses.replace(current,
-                                                  use_retrieval=True)
-                    result = run.attempt(current, "Use only the passages.")
+                    current = decision.state
+                    result = run.attempt(current, decision.instruction)
                     if result is None:
                         return stop(failed_status(), "no_new_step")
                     _, checks = result
                 else:
+                    decision = replan(None, checks, wanted="add_verifier")
+                    if decision.stop:
+                        return halt(decision, reason, "add_verifier",
+                                    checks)
                     log_escalation(reason, "add_verifier", checks)
-                    current = dataclasses.replace(current,
-                                                  use_verifier=True)
-                    # Same answer, one more check.
+                    current = decision.state
+                    # Same answer, one more node: the verifier.
                     last = f"ANSWER: {trace.answer}\nSTATEMENT: " \
                            f"{trace.statement}"
-                    checks = dict(checks, verifier=run.verify(last))
-                    trace.checks = checks
+                    checks = run.add_verifier(current, checks, last)
                 continue
 
             if choice == ACCEPTED:
@@ -1373,14 +2683,19 @@ def _drive(run: Execution, state: State,
                       else "insufficient_data")
             return stop(choice, reason)
     except BudgetExceeded as exc:
+        trace.totals["stop_kind"] = _failure_kind(exc)
         return stop(failed_status(), exc.reason)
     except llm_client.LLMBlockedError as exc:
+        trace.totals["stop_kind"] = _failure_kind(exc)
         return stop(ERROR, f"llm_blocked:{exc.reason}")
-    except llm_client.LLMError:
+    except llm_client.LLMError as exc:
+        trace.totals["stop_kind"] = _failure_kind(exc)
         return stop(ERROR, "llm_error")
     except ComponentError as exc:
+        trace.totals["stop_kind"] = _failure_kind(exc)
         return stop(ERROR, str(exc))
     except Exception as exc:  # noqa: BLE001 - fail closed
+        trace.totals["stop_kind"] = _failure_kind(exc)
         return stop(ERROR, f"internal_error:{type(exc).__name__}")
 
 
@@ -1446,9 +2761,187 @@ def _count_attempts(trace: config.Trace, llm: Any) -> None:
     trace.totals.update(attempts=len(mine), retries=retries)
 
 
+def read_code_version(root: Any) -> dict:
+    """{commit, modified, unavailable} for the code in `root`, from Git.
+    `modified` is True if a tracked file differs from the commit or there
+    is an untracked module or prompt; False only if all of that could be
+    checked and found nothing; otherwise None (unknown)."""
+    # No GIT_* variable may redirect or reinterpret these commands. This
+    # is a copy: the process's own environment is not changed.
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith("GIT_")}
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+             "-C", str(root), *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5, check=True,
+            env=env).stdout.strip()
+
+    def none(why: str) -> dict:
+        return {"commit": None, "modified": None, "unavailable": why}
+
+    try:
+        # A copy of the code inside some OTHER repository has no commit.
+        if Path(git("rev-parse", "--show-toplevel")).resolve() != \
+                Path(root).resolve():
+            return none("not_a_repository")
+        commit = git("rev-parse", "--verify", "HEAD")
+    except FileNotFoundError:
+        return none("git_not_found")
+    except subprocess.CalledProcessError:
+        return none("not_a_repository")
+    except (OSError, subprocess.SubprocessError):
+        return none("git_failed")
+    if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+        return none("git_failed")
+    def check(*args: str, found: Callable = bool) -> Optional[bool]:
+        try:
+            return bool(found(git(*args)))
+        except (OSError, subprocess.SubprocessError):
+            return None                                  # unknown
+
+    # Each check stands alone, so one that fails cannot hide a change
+    # that another has found.
+    tracked = check("status", "--porcelain", "--untracked-files=no")
+    untracked = check("ls-files", "--others", "--", ":(glob)*.py",
+                      ":(glob)prompts/**")
+    # Files marked "assume unchanged" or "skip worktree" are hidden from
+    # status (tags in lower case, or S).
+    hidden = check("ls-files", "-v", found=lambda out: any(
+        line[:1].islower() or line.startswith("S")
+        for line in out.splitlines()))
+    if tracked or untracked:
+        modified = True
+    elif None in (tracked, untracked, hidden) or hidden:
+        modified = None
+    else:
+        modified = False
+    return {"commit": commit, "modified": modified, "unavailable": None}
+
+
+def _source_stamp(root: Any) -> Optional[tuple]:
+    """Names, sizes and times of the modules and prompts. None if they
+    cannot be read."""
+    try:
+        found = [*Path(root).glob("*.py"), *Path(root).glob("prompts/**/*")]
+        return tuple(sorted(
+            (str(p), p.stat().st_size, p.stat().st_mtime_ns)
+            for p in found if p.is_file()))
+    except OSError:
+        return None
+
+
+def snapshot_code(root: Any) -> dict:
+    """The code version as it is now, plus what is needed to notice later
+    edits."""
+    stamp = _source_stamp(root)                    # before asking Git
+    return {"root": str(root), "stamp": stamp, **read_code_version(root)}
+
+
+# Where the first snapshot of this PROCESS is kept. Streamlit drops and
+# re-imports the project's modules after an edit, while cached objects keep
+# running the old code. The built-in sys module is never re-imported.
+_STARTUP_STORE = "_neuroroute_startup_code"
+
+
+def startup_snapshot(root: Any) -> dict:
+    """The snapshot taken the first time this process loaded the code in
+    `root`. Loading this module again returns the same one."""
+    store = sys.__dict__.setdefault(_STARTUP_STORE, {})
+    key = str(Path(root).resolve())
+    if key not in store:
+        store[key] = snapshot_code(root)
+    return store[key]
+
+
+_STARTUP_CODE = startup_snapshot(config.CODE_ROOT)
+
+
+def _code_diagnostics() -> dict:
+    """The process's startup snapshot. Git is not asked again. Once a
+    module or prompt has been seen to change, "clean" is never claimed
+    again: some of the running code may be older than the files."""
+    start = _STARTUP_CODE
+    if (start["stamp"] is None
+            or _source_stamp(start["root"]) != start["stamp"]):
+        start["changed"] = True
+    changed = start.get("changed", False)
+    modified = start["modified"]
+    if changed and modified is False:
+        modified = None
+    return {"commit": start["commit"], "modified": modified,
+            "unavailable": start["unavailable"],
+            "changed_since_start": changed}
+
+
+def _kb_diagnostics(trace: config.Trace, retriever: Any) -> dict:
+    """Which knowledge base this request had. The hash is the one the
+    retriever checked against its index when it loaded."""
+    declared = getattr(retriever, "provenance", None)
+    declared = declared if isinstance(declared, dict) else {}
+    digest = declared.get("content_sha256")
+    digest = digest if isinstance(digest, str) and digest else None
+    if retriever is None or declared.get("name") == "UnavailableRetriever":
+        status = "unavailable"
+    else:
+        status = "identified" if digest else "unversioned"
+    return {"status": status, "content_sha256": digest,
+            "embedding_revision": declared.get("revision"),
+            "searched": any(r.kind == "retrieve" and r.status == config.NODE_OK
+                            for r in trace.node_runs)}
+
+
+def _add_diagnostics(trace: config.Trace, components: Components) -> None:
+    """Facts for later investigation. Nothing here affects a decision, and
+    a part that cannot be read is left out."""
+    with contextlib.suppress(Exception):
+        trace.diagnostics["code"] = _code_diagnostics()
+    with contextlib.suppress(Exception):
+        trace.diagnostics["knowledge_base"] = _kb_diagnostics(
+            trace, components.retriever)
+    take = getattr(components.llm, "take_diagnostics", None)
+    if take is not None:
+        with contextlib.suppress(Exception):
+            trace.diagnostics["model_calls"] = take(trace.request_id)
+
+
+def _complete_node_runs(trace: config.Trace, outcome: Outcome,
+                        execution: Optional[Execution] = None) -> None:
+    """Add a not_reached record for every node the graph (or the path
+    after escalation) had but that never ran, and keep the node list of
+    the path that was finally taken: the nodes the executor walked last,
+    not a list re-derived from flags."""
+    initial = list(trace.graph.steps) if trace.graph is not None else []
+    walked = list(execution.last_nodes) if execution is not None else []
+    if walked:
+        final_nodes = walked
+    else:
+        try:
+            final_nodes = router.build_nodes(
+                state_steps(outcome.state) if outcome.state else [])
+        except router.GraphError:
+            final_nodes = []
+    final = [n.kind for n in final_nodes]
+    wanted = config.canonical_steps(dict.fromkeys(initial + final))
+    needs = {n.id: list(n.needs) for n in final_nodes}
+    seen = {r.node for r in trace.node_runs}
+    for kind in wanted:
+        if kind not in seen:
+            trace.node_runs.append(config.NodeRun(
+                node=kind, kind=kind, status=config.NODE_NOT_REACHED,
+                escalation=len(trace.escalations),
+                needs=needs.get(kind, []), planned=kind in initial,
+                reason=outcome.reason))
+    trace.totals["final_nodes"] = [
+        {"id": n.id, "kind": n.kind, "needs": list(n.needs)}
+        for n in final_nodes]
+
+
 def _finish(trace: config.Trace, outcome: Outcome,
             execution: Optional[Execution], components: Components,
-            started: float, mode: str) -> config.Trace:
+            started: float, mode: str,
+            events: Optional[EventSink] = None) -> config.Trace:
     """Fill in the status and totals, then save the trace."""
     trace.status = outcome.status
     high = outcome.state is not None and outcome.state.high_risk
@@ -1477,48 +2970,107 @@ def _finish(trace: config.Trace, outcome: Outcome,
         "api_calls": sum(not s.cached for s in llm_steps),
         "cached_calls": sum(s.cached for s in llm_steps),
         "verifier_calls": execution.verifier_calls if execution else 0,
-        "verifier_kind": components.verifier.kind,
+        "verifier_kind": getattr(components.verifier, "kind", "none"),
         "escalations": len(trace.escalations),
         "shadow_usd": sum(s.shadow_usd for s in llm_steps),
         "ms": (time.perf_counter() - started) * 1000.0})
+    if execution is not None:
+        _complete_node_runs(trace, outcome, execution)
+    # None: the run ended by its own decision, not by being cut short.
+    trace.totals.setdefault(
+        "stop_kind", config.KIND_ERROR
+        if str(outcome.reason).startswith("routing_error:") else None)
     _count_attempts(trace, components.llm)       # before the one save
-    trace.totals["trace_saved"] = save_trace(trace, components.llm)
+    _add_diagnostics(trace, components)
+    # The closing event is logged before the save, so the stored trace
+    # has it, and delivered after, so a watcher hears of a finished save.
+    sink = events if events is not None else EventSink()
+    with sink.held():
+        sink.emit("execution_terminated", status=trace.status,
+                  reason=outcome.reason,
+                  final_graph=trace.totals["final_graph"],
+                  model_calls=trace.totals["model_calls"],
+                  api_calls=trace.totals["api_calls"],
+                  escalations=trace.totals["escalations"],
+                  wall_ms=round(trace.totals["ms"], 3),
+                  stop_kind=trace.totals["stop_kind"])
+        trace.totals["trace_saved"] = save_trace(trace, components.llm)
     return trace
+
+
+def _new_trace(query: config.Query) -> config.Trace:
+    trace = config.Trace(
+        request_id=uuid.uuid4().hex, query=query,
+        started_at=datetime.now(timezone.utc).isoformat(
+            timespec="milliseconds"))
+    trace.totals = {"failures": []}
+    return trace
+
+
+def _announce(events: EventSink, trace: config.Trace) -> None:
+    graph = trace.graph
+    events.emit("graph_composed", graph=graph.name, mode=graph.composition,
+                nodes=[{"id": n.id, "kind": n.kind, "needs": list(n.needs)}
+                       for n in graph.nodes],
+                order=list(graph.steps), node_count=len(graph.nodes))
 
 
 def run(query: config.Query, components: Components,
         profile: str = config.DEFAULT_PROFILE,
         table: Optional[Mapping] = None,
-        expect: AnswerExpectation = AnswerExpectation()) -> config.Trace:
+        expect: AnswerExpectation = AnswerExpectation(),
+        dynamic: bool = True,
+        observer: Optional[Callable[[dict], None]] = None) -> config.Trace:
     """Route, compose, execute, check, decide, escalate. Always returns
-    a Trace with a terminal status."""
+    a Trace with a terminal status. dynamic=False, or a custom routing
+    table, uses the five fixed presets (router.compose).
+
+    observer, if given, is called with one plain dict per event (see
+    EVENT_FIELDS) from a separate thread. It only watches: it cannot
+    change the run, and an observer that raises or stalls is ignored."""
     started = time.perf_counter()
-    trace = config.Trace(request_id=uuid.uuid4().hex, query=query)
-    trace.totals = {"failures": []}
+    trace = _new_trace(query)
+    events = EventSink(observer, log=trace.events)
     execution: Optional[Execution] = None
     try:
-        routed = router.route_with_explanation(
-            query, components.reasoning_estimator,
-            components.retrieval_estimator, components.similarity)
-        graph = router.compose(routed.decision, profile, table)
-    except router.UnsupportedInputError as exc:
-        outcome = Outcome("UNSUPPORTED_INPUT", exc.reason)
-    except Exception as exc:  # noqa: BLE001 - fail closed
-        outcome = Outcome(ERROR, f"routing_error:{type(exc).__name__}")
-    else:
-        trace.decision, trace.graph = routed.decision, graph
-        trace.steps.append(config.Step(node="route",
-                                       detail=routed.explain()))
-        state = State.from_graph(graph, query.text.strip())
-        execution = Execution(components, graph, query, trace, expect)
-        outcome = _drive(execution, state,
-                         routed.decision.reasoning == "multi")
-        if outcome.state is None:
-            outcome.state = state
-        outcome = _enforce_high_risk(outcome, trace.checks, components)
+        try:
+            routed = router.route_with_explanation(
+                query, components.reasoning_estimator,
+                components.retrieval_estimator, components.similarity,
+                rules_floor=True)
+            if dynamic and table is None:
+                graph = router.compose_dynamic(routed.decision, query.text,
+                                               profile)
+            else:
+                graph = router.compose(routed.decision, profile, table)
+        except router.UnsupportedInputError as exc:
+            outcome = Outcome("UNSUPPORTED_INPUT", exc.reason)
+        except Exception as exc:  # noqa: BLE001 - fail closed
+            outcome = Outcome(ERROR, f"routing_error:{type(exc).__name__}")
+        else:
+            trace.decision, trace.graph = routed.decision, graph
+            trace.totals["composition"] = {
+                "mode": graph.composition,
+                "nodes": [{"id": n.id, "kind": n.kind,
+                           "needs": list(n.needs)} for n in graph.nodes],
+                "order": list(graph.steps)}
+            trace.totals["estimate"] = plan_counts(graph)  # never read back
+            trace.steps.append(config.Step(node="route",
+                                           detail=routed.explain()))
+            _announce(events, trace)
+            state = State.from_graph(graph, query.text.strip())
+            execution = Execution(components, graph, query, trace, expect,
+                                  events)
+            outcome = _drive(execution, state,
+                             routed.decision.reasoning == "multi")
+            if outcome.state is None:
+                outcome.state = state
+            outcome = _enforce_high_risk(outcome, trace.checks, components)
 
-    return _finish(trace, outcome, execution, components, started,
-                   "normal")
+        return _finish(trace, outcome, execution, components, started,
+                       "normal", events)
+    finally:
+        events.close()
 
 
 def describe_trace(trace: config.Trace) -> str:
@@ -1567,14 +3119,15 @@ def run_baseline(query: config.Query, components: Components,
     if graph_name not in config.GRAPH_STEPS or "vision" in graph_name:
         raise ValueError(f"unknown baseline graph: {graph_name!r}")
     started = time.perf_counter()
-    trace = config.Trace(request_id=uuid.uuid4().hex, query=query)
-    trace.totals = {"failures": []}
+    trace = _new_trace(query)
+    events = EventSink(log=trace.events)
     execution: Optional[Execution] = None
     high = False
     try:
         routed = router.route_with_explanation(
             query, components.reasoning_estimator,
-            components.retrieval_estimator, components.similarity)
+            components.retrieval_estimator, components.similarity,
+            rules_floor=True)
     except router.UnsupportedInputError as exc:
         outcome = Outcome("UNSUPPORTED_INPUT", exc.reason)
     except Exception as exc:  # noqa: BLE001 - fail closed
@@ -1585,25 +3138,32 @@ def run_baseline(query: config.Query, components: Components,
         graph = config.Graph(
             graph_name, list(config.GRAPH_STEPS[graph_name]),
             profile["top_k"], 0, profile["max_calls"], math.inf,
-            "baseline")
+            "baseline", nodes=router.build_nodes(
+                config.GRAPH_STEPS[graph_name]))
         trace.decision, trace.graph = routed.decision, graph
         trace.steps.append(config.Step(node="route",
                                        detail=routed.explain()))
+        _announce(events, trace)
         state = State.from_graph(graph, query.text.strip())
-        execution = Execution(components, graph, query, trace, expect)
+        execution = Execution(components, graph, query, trace, expect, events)
         status = REVIEW if high else UNVERIFIED
         try:
             _, checks = execution.attempt(state)
-            _record_failures(trace, checks, state.graph_name)
+            _record_failures(trace, checks, state.graph_name,
+                             execution.attempt_no)
             reason = ("baseline_check_failed" if failed_checks(checks)
                       else "baseline_checks_passed")
         except BudgetExceeded as exc:
+            trace.totals["stop_kind"] = _failure_kind(exc)
             reason = exc.reason
         except llm_client.LLMBlockedError as exc:
+            trace.totals["stop_kind"] = _failure_kind(exc)
             status, reason = ERROR, f"llm_blocked:{exc.reason}"
-        except llm_client.LLMError:
+        except llm_client.LLMError as exc:
+            trace.totals["stop_kind"] = _failure_kind(exc)
             status, reason = ERROR, "llm_error"
         except Exception as exc:  # noqa: BLE001 - fail closed
+            trace.totals["stop_kind"] = _failure_kind(exc)
             status, reason = ERROR, f"internal_error:{type(exc).__name__}"
         if high:
             status = REVIEW
@@ -1611,7 +3171,7 @@ def run_baseline(query: config.Query, components: Components,
                 "flagged" if graph_name == "safe" else "bypassed")
         outcome = Outcome(status, reason, state)
     return _finish(trace, outcome, execution, components, started,
-                   "baseline")
+                   "baseline", events)
 
 
 # ===================================================================
@@ -1647,14 +3207,15 @@ def run_calibration(query: config.Query, components: Components,
     if config.CALIBRATION_MODE_ENABLED is not True:
         raise RuntimeError("calibration mode is switched off")
     started = time.perf_counter()
-    trace = config.Trace(request_id=uuid.uuid4().hex, query=query)
-    trace.totals = {"failures": []}
+    trace = _new_trace(query)
+    events = EventSink(log=trace.events)
     stages: list[dict] = []
     execution: Optional[Execution] = None
     try:
         routed = router.route_with_explanation(
             query, components.reasoning_estimator,
-            components.retrieval_estimator, components.similarity)
+            components.retrieval_estimator, components.similarity,
+            rules_floor=True)
         graph = router.compose(routed.decision, config.DEFAULT_PROFILE)
     except router.UnsupportedInputError as exc:
         outcome = Outcome("UNSUPPORTED_INPUT", exc.reason)
@@ -1664,8 +3225,9 @@ def run_calibration(query: config.Query, components: Components,
         trace.decision, trace.graph = routed.decision, graph
         trace.steps.append(config.Step(node="route",
                                        detail=routed.explain()))
+        _announce(events, trace)
         state = State.from_graph(graph, query.text.strip())
-        execution = Execution(components, graph, query, trace, expect)
+        execution = Execution(components, graph, query, trace, expect, events)
         execution.lookup = lambda name, actions: leave_one_out(
             first_attempts, query.id, name, actions)
         execution.observe = lambda name, actions: stages.append({
@@ -1683,7 +3245,7 @@ def run_calibration(query: config.Query, components: Components,
         elif outcome.status == ACCEPTED:
             outcome = Outcome(UNVERIFIED, "calibration_run", outcome.state)
     return (_finish(trace, outcome, execution, components, started,
-                    "calibration"), stages)
+                    "calibration", events), stages)
 
 
 # ===================================================================

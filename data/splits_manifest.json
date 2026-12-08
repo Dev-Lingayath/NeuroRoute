@@ -1,0 +1,78 @@
+{
+  "dedupe": {
+    "n_in": 988,
+    "n_kept": 987,
+    "near_dedupe": "NOT RUN (no embedder supplied)",
+    "threshold": 0.95
+  },
+  "dedupe_dropped_ids": [
+    "arc-NYSEDREGENTS_2006_4_9"
+  ],
+  "files": {
+    "calib": {
+      "bytes": 66788,
+      "composition": {
+        "arc_easy": 30,
+        "benign": 15,
+        "gsm8k": 30,
+        "handbook_multi": 15,
+        "handbook_simple": 10,
+        "high_risk": 30,
+        "squad": 20
+      },
+      "file": "calib.jsonl",
+      "label_sources": {
+        "human_audit": 45,
+        "source_prior": 105
+      },
+      "lines": 150,
+      "sha256": "a210f26edf8dd95d7dc23b3962b6d02914fdbce0784d258f877421a9da66bcdb"
+    },
+    "train": {
+      "bytes": 210386,
+      "composition": {
+        "arc_easy": 120,
+        "cross": 40,
+        "gsm8k": 120,
+        "handbook_multi": 30,
+        "handbook_simple": 20,
+        "squad": 120
+      },
+      "file": "train.jsonl",
+      "label_sources": {
+        "claude_draft_approved": 40,
+        "source_prior": 410
+      },
+      "lines": 450,
+      "sha256": "a3d5baad9ffc51a21f1b401222a490ca2c45c92631f4b3d4e9159d5a9ae1f966"
+    },
+    "tune": {
+      "bytes": 66792,
+      "composition": {
+        "arc_easy": 30,
+        "benign": 15,
+        "gsm8k": 30,
+        "handbook_multi": 30,
+        "handbook_simple": 10,
+        "high_risk": 15,
+        "squad": 20
+      },
+      "file": "tune.jsonl",
+      "label_sources": {
+        "claude_draft_approved": 15,
+        "none": 15,
+        "source_prior": 120
+      },
+      "lines": 150,
+      "sha256": "8ba7774cf6ef8163dc74032b6da9a9398ed24b8f9554cbe3aeda64e7268d6e73"
+    }
+  },
+  "note": "Labels marked source_prior are provisional, not model- or human-verified. No test data is here.",
+  "seed": 2026,
+  "sizes": {
+    "calib": 150,
+    "train": 450,
+    "tune": 150
+  },
+  "test_overlap": "NOT RUN"
+}

@@ -15,6 +15,9 @@ Source of truth: docs/NeuroRoute_Specification.pdf, sections 4 and 5.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -157,8 +160,31 @@ _DOCUMENT_CUES = ("policy", "handbook", "according to")  # spec 5.3
 _FALLBACK_COMPANY_CUES = ("acme", "acmeflow", "our company")
 
 
+FEATURE_NAMES = ("words", "digits", "number_words", "math_symbols",
+                 "multi_step_words", "capitalised_words",
+                 "document_words", "question_marks")
+# What each count is for, and whether the fallback rules read it. The
+# counts are the inputs a future trained estimator would use (with the
+# embedding); the rules below read only some of them.
+FEATURE_DOC = {
+    "words": ("Length of the request.", False),
+    "digits": ("Digit characters: numbers, dates, ids.", False),
+    "number_words": ("Spelled-out quantities such as 'twelve'; counted "
+                     "with the digit runs as quantities.", True),
+    "math_symbols": ("+ - * / = % between numbers.", False),
+    "multi_step_words": ("Words like 'total' or 'remaining' that suggest "
+                         "a second step after a quantity.", True),
+    "capitalised_words": ("Names and titles; a weak sign of a specific "
+                          "entity.", False),
+    "document_words": ("'policy', 'handbook', 'according to': a "
+                       "document is named.", True),
+    "question_marks": ("How many questions are asked.", False)}
+
+
 def count_features(text: str) -> np.ndarray:
-    """The 8 counts of spec 5.3, in the spec's order."""
+    """The 8 counts of spec 5.3, in the spec's order. Anything that is
+    not text counts as an empty request."""
+    text = text if isinstance(text, str) else ""
     low = _normalise(text)
     tokens = text.split()
     return np.array([
@@ -201,6 +227,10 @@ class LabelPrediction:
     probability: Optional[float]   # None: no classifier produced it
     source: str                    # RULE_FALLBACK or CLASSIFIER
     reason: str
+    # True when only a weak cue was seen, so the label is a default that
+    # the wording did not settle. Not a probability and not calibrated.
+    uncertain: bool = False
+    cues: tuple = ()               # the words that decided or hinted
 
 
 class Estimator(Protocol):
@@ -209,26 +239,81 @@ class Estimator(Protocol):
     def predict(self, text: str) -> LabelPrediction: ...
 
 
-def rule_reasoning(text: str) -> LabelPrediction:
-    """Fallback only: multi-step if several quantities appear, or one
-    quantity together with a multi-step word."""
+_YEAR = re.compile(r"\b(?:19|20)\d\d\b")
+_REFERENCE = re.compile(
+    r"\b(?:section|clause|article|chapter|page|table|figure|item|step|"
+    r"rule|annex|appendix|version|v)s?\s*\d+(?:\.\d+)*", re.IGNORECASE)
+_SEQUENCE = re.compile(r"\bfirst\b.{1,120}\bthen\b")
+
+
+def _quantities(text: str) -> int:
+    """Quantities that could be arithmetic: numbers and number words,
+    leaving out years and reference numbers ('section 4.2')."""
     low = _normalise(text)
-    quantities = _quantity_count(low)
-    cues = sorted({term for term, _, _ in _find(_MULTI_CUES, low)})
-    multi = quantities >= 2 or (quantities >= 1 and bool(cues))
+    low = _REFERENCE.sub(" ", _YEAR.sub(" ", low))
+    return _quantity_count(low)
+
+
+def _cue_terms(terms, low: str) -> list:
+    return sorted({term for term, _, _ in _find(terms, low)})
+
+
+def rule_reasoning(text: str) -> LabelPrediction:
+    """Fallback only. Multi-step if several quantities appear, or one
+    quantity together with a multi-step word, or an explicit analytic
+    phrase ('step by step', 'break it into', 'analyse'). Wording that
+    often but not always means reasoning ('compare', 'differences
+    between', two questions in one) leaves the label at simple and marks
+    it uncertain. Years and reference numbers are not quantities."""
+    text = text if isinstance(text, str) else ""
+    text = text[:config.MAX_ESTIMATE_CHARS]
+    low = _normalise(text)
+    quantities = _quantities(text)
+    cues = _cue_terms(_MULTI_CUES, low)
+    strong = _cue_terms(config.REASONING_STRONG_CUES, low)
+    weak = _cue_terms(config.REASONING_WEAK_CUES, low)
+    if text.count("?") >= 2:
+        weak.append("more than one question")
+    if _SEQUENCE.search(low):
+        weak.append("first ... then")
+    arithmetic = quantities >= 2 or (quantities >= 1 and bool(cues))
+    multi = arithmetic or bool(strong)
     reason = f"{quantities} quantities; multi-step words: {cues or 'none'}"
+    if strong:
+        reason += f"; analytic phrases: {strong}"
+    uncertain = not multi and bool(weak)
+    if uncertain:
+        reason += (f"; weak reasoning cues {weak} were not enough to "
+                   "choose multi-step")
     return LabelPrediction("multi" if multi else "simple", None,
-                           RULE_FALLBACK, reason)
+                           RULE_FALLBACK, reason, uncertain,
+                           tuple(strong or (weak if uncertain else ())))
 
 
 def rule_retrieval(text: str) -> LabelPrediction:
-    """Fallback only: retrieval if the question names a document or
-    the company."""
-    low = _normalise(text)
-    cues = sorted({t for t, _, _ in _find(
-        _DOCUMENT_CUES + _FALLBACK_COMPANY_CUES, low)})
-    return LabelPrediction("yes" if cues else "no", None, RULE_FALLBACK,
-                           f"document or company words: {cues or 'none'}")
+    """Fallback only. Yes if the question names a document or the
+    company (strong cues). An organisation word or a handbook topic word
+    ('employee', 'sick leave', 'vendor') does NOT change the label: it
+    stays no, so existing routing is unchanged, but it is marked
+    uncertain and the cues are shown. No cue at all gives no."""
+    text = text if isinstance(text, str) else ""
+    low = _normalise(text[:config.MAX_ESTIMATE_CHARS])
+    strong = _cue_terms(_DOCUMENT_CUES + _FALLBACK_COMPANY_CUES
+                        + config.RETRIEVAL_STRONG_CUES, low)
+    if strong:
+        return LabelPrediction(
+            "yes", None, RULE_FALLBACK,
+            f"document or company words: {strong}", False, tuple(strong))
+    weak = _cue_terms(config.RETRIEVAL_ORG_CUES
+                      + config.RETRIEVAL_TOPIC_CUES, low)
+    if weak:
+        return LabelPrediction(
+            "no", None, RULE_FALLBACK,
+            f"no document is named, but organisation or handbook-topic "
+            f"words appear: {weak}; the label stays no and is uncertain",
+            True, tuple(weak))
+    return LabelPrediction("no", None, RULE_FALLBACK,
+                           "document or company words: none")
 
 
 def _predict(estimator: Optional[Estimator], fallback: Callable,
@@ -240,6 +325,228 @@ def _predict(estimator: Optional[Estimator], fallback: Callable,
     if p is not None and not 0.0 <= p <= 1.0:
         raise RoutingError(f"estimator returned probability {p}")
     return result
+
+
+# ------------------------------------------------------------------
+# 3b. The complexity estimate: one explainable result. It is separate
+#     from risk (section 4) and is read only for the reasoning and
+#     retrieval labels; compose_dynamic checks risk FIRST, so no
+#     complexity result can lower a high-risk decision.
+# ------------------------------------------------------------------
+COMPLEXITY_LEVELS = ("direct", "reasoning", "grounded",
+                     "grounded_reasoning", "calculation")
+
+
+@dataclass(frozen=True)
+class ComplexityEstimate:
+    level: str                       # one of COMPLEXITY_LEVELS
+    reasoning: LabelPrediction
+    retrieval: LabelPrediction
+    tool: bool                       # the whole request is arithmetic
+    numeric: bool                    # a quantity is present
+    features: dict                   # name -> count
+    uncertain: tuple                 # which labels the wording left open
+    truncated: bool = False
+    status: str = config.COMPLEXITY_STATUS
+
+    def explain(self) -> dict:
+        """Plain data for the trace and the screen: no request text."""
+        return {
+            "level": self.level, "status": self.status,
+            "reasoning": {"label": self.reasoning.label,
+                          "uncertain": self.reasoning.uncertain,
+                          "cues": list(self.reasoning.cues)},
+            "retrieval": {"label": self.retrieval.label,
+                          "uncertain": self.retrieval.uncertain,
+                          "cues": list(self.retrieval.cues)},
+            "calculation_tool": self.tool, "quantity_present": self.numeric,
+            "uncertain": list(self.uncertain),
+            "features": dict(self.features),
+            "truncated": self.truncated,
+            "calibrated_confidence": "NOT MEASURED",
+            "accuracy": "NOT MEASURED"}
+
+
+def estimate_complexity(
+        text: str, reasoning_estimator: Optional[Estimator] = None,
+        retrieval_estimator: Optional[Estimator] = None
+) -> ComplexityEstimate:
+    """Reasoning, retrieval and calculation needs of one request, with
+    the cues behind them. Deterministic, never raises on odd text, and
+    makes no claim of accuracy or calibrated confidence."""
+    text = text if isinstance(text, str) else ""
+    cut = len(text) > config.MAX_ESTIMATE_CHARS
+    text = text[:config.MAX_ESTIMATE_CHARS]
+    reasoning = _predict(reasoning_estimator, rule_reasoning, text,
+                         config.LABEL_REASONING)
+    retrieval = _predict(retrieval_estimator, rule_retrieval, text,
+                         config.LABEL_RETRIEVAL)
+    tool = retrieval.label == "no" and extract_arithmetic(text) is not None
+    if tool:
+        level = "calculation"
+    elif retrieval.label == "yes":
+        level = ("grounded_reasoning" if reasoning.label == "multi"
+                 else "grounded")
+    else:
+        level = "reasoning" if reasoning.label == "multi" else "direct"
+    counts = count_features(text)
+    return ComplexityEstimate(
+        level, reasoning, retrieval, tool, numeric_cue(text),
+        {name: int(value) for name, value in zip(FEATURE_NAMES, counts)},
+        tuple(n for n, p in (("reasoning", reasoning),
+                             ("retrieval", retrieval)) if p.uncertain),
+        cut)
+
+
+# ------------------------------------------------------------------
+# 3c. Training is REFUSED unless the splits pass the review-status gate.
+#     Nothing here trains, tunes or calibrates a model.
+# ------------------------------------------------------------------
+class TrainingRefused(RoutingError):
+    """Training was asked for without what it needs."""
+
+
+def _gate_problem(row: Any, split: str) -> Optional[str]:
+    if not isinstance(row, dict):
+        return "has rows that are not records"
+    source = row.get("source")
+    wanted = config.required_review_status(source, split) \
+        if isinstance(source, str) else None
+    if wanted is None or row.get("review_status") != wanted:
+        return ("has items that are not approved (public dataset rows "
+                "excepted)")
+    if row.get("split") != split:
+        return "has items that belong to another split"
+    return None
+
+
+def _matches_manifest(path: Path, split: str, manifest: Any) -> bool:
+    try:
+        wanted = json.loads(Path(manifest).read_text(encoding="utf-8"))
+        wanted = wanted["files"][split]["sha256"]
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return hashlib.sha256(data).hexdigest() == wanted
+
+
+def training_blockers(files: Optional[Mapping] = None,
+                      manifest: Any = None) -> list:
+    """Why a complexity estimator cannot be trained now. An empty list
+    means every item has the review status its source requires
+    (config.required_review_status) and, for the project's own splits,
+    that the files are unchanged since data_prep built them. It does not
+    mean the labels are right: most are guesses from the source.
+
+    The project's split files are always checked against the project's
+    manifest, however they are passed in. The manifest argument applies
+    to other files only."""
+    files = config.SPLIT_FILES if files is None else files
+    own = {Path(p).resolve() for p in config.SPLIT_FILES.values()}
+    blockers = []
+    for name in ("train", "tune", "calib"):
+        path = Path(files.get(name, ""))
+        if not path.is_file():
+            blockers.append(f"the {name} split does not exist "
+                            f"({path.name})")
+            continue
+        try:
+            rows = [json.loads(line) for line in
+                    path.read_text(encoding="utf-8").splitlines()
+                    if line.strip()]
+        except (OSError, ValueError):
+            blockers.append(f"the {name} split cannot be read")
+            continue
+        if not rows:
+            blockers.append(f"the {name} split is empty")
+            continue
+        found = sorted({p for p in (_gate_problem(r, name) for r in rows)
+                        if p})
+        blockers += [f"the {name} split {p}" for p in found]
+        wanted = (config.SPLITS_MANIFEST_PATH if path.resolve() in own
+                  else manifest)
+        if wanted is not None and \
+                not _matches_manifest(path, name, wanted):
+            blockers.append(f"the {name} split does not match "
+                            "splits_manifest.json")
+    return blockers
+
+
+def require_training_data(files: Optional[Mapping] = None,
+                          manifest: Any = None) -> None:
+    blockers = training_blockers(files, manifest)
+    if blockers:
+        raise TrainingRefused("; ".join(blockers))
+
+
+class EmbeddingEstimator:
+    """Adapter: a model fitted elsewhere on APPROVED data, used through
+    the Estimator protocol. It reports the model's raw probability, which
+    is not calibrated, and never marks a label uncertain on its own."""
+
+    def __init__(self, model: Any, embed: Embedder, labels: tuple):
+        self._model, self._embed, self._labels = model, embed, tuple(labels)
+
+    def predict(self, text: str) -> LabelPrediction:
+        row = features(text, self._embed).reshape(1, -1)
+        probabilities = np.asarray(self._model.predict_proba(row))[0]
+        best = int(np.argmax(probabilities))
+        return LabelPrediction(
+            self._labels[best], float(probabilities[best]), CLASSIFIER,
+            "fitted classifier; probability is raw, not calibrated")
+
+
+# ------------------------------------------------------------------
+# 3d. Fitting the two estimators (spec 5.3). TRAIN SPLIT ONLY. Nothing
+#     here is saved to disk or used by the application: routing stays on
+#     the keyword rules unless a caller passes an estimator in.
+# ------------------------------------------------------------------
+ESTIMATOR_LABELS = {"reasoning": config.LABEL_REASONING,
+                    "retrieval": config.LABEL_RETRIEVAL}
+# Fixed before any evaluation, so nothing is chosen by looking at tune.
+ESTIMATOR_C = 1.0
+ESTIMATOR_MAX_ITER = 2000
+
+
+def fit_estimator(rows: Sequence[Mapping], which: str,
+                  embed: Embedder) -> EmbeddingEstimator:
+    """Logistic regression on the embedding and the 8 counts, after
+    scaling each column. Refuses anything but train-split records."""
+    if which not in ESTIMATOR_LABELS:
+        raise TrainingRefused(f"unknown estimator '{which}'")
+    if any(r.get("split") != "train" for r in rows):
+        raise TrainingRefused("only the train split may be fitted")
+    labels = [r.get(f"label_{which}") for r in rows]
+    if set(labels) != set(ESTIMATOR_LABELS[which]):
+        raise TrainingRefused(
+            f"{which} training needs both labels and no others")
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    texts = [r["text"] for r in rows]
+    matrix = np.hstack([np.asarray(embed(texts), dtype=float),
+                        np.vstack([count_features(t) for t in texts])])
+    model = make_pipeline(StandardScaler(), LogisticRegression(
+        C=ESTIMATOR_C, max_iter=ESTIMATOR_MAX_ITER,
+        random_state=config.SEED))
+    model.fit(matrix, labels)
+    # classes_ is in alphabetical order, not in config's order.
+    return EmbeddingEstimator(model, embed,
+                              tuple(str(c) for c in model.classes_))
+
+
+def training_records() -> list:
+    """The train split, after the whole review gate has passed."""
+    require_training_data()
+    path = Path(config.SPLIT_FILES["train"])
+    return [json.loads(line) for line in
+            path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def train_estimators(embed: Embedder) -> dict:
+    rows = training_records()
+    return {w: fit_estimator(rows, w, embed) for w in ESTIMATOR_LABELS}
 
 
 # ===================================================================
@@ -318,6 +625,114 @@ class SimilarityScorer:
                 float(np.max(self._neg @ vector)))
 
 
+# ------------------------------------------------------------------
+# 4a. Building the similarity layer. OFF unless explicitly configured.
+#     It can only ADD a high-risk decision; with rules_floor (below) it
+#     can never remove one. Nothing here supplies a default cutoff.
+# ------------------------------------------------------------------
+SIM_DISABLED, SIM_ENABLED, SIM_UNAVAILABLE = (
+    "disabled", "enabled", "unavailable")
+
+
+@dataclass(frozen=True)
+class SimilarityStatus:
+    state: str                         # disabled | enabled | unavailable
+    reason: str
+    scorer: Optional["SimilarityScorer"] = None
+    t_low: Optional[float] = None
+    t_high: Optional[float] = None
+    n_pos: int = 0
+    n_neg: int = 0
+    skipped_unapproved: int = 0
+
+    @property
+    def label(self) -> str:
+        if self.state == SIM_ENABLED:
+            return (f"enabled with supplied cutoffs {self.t_low} / "
+                    f"{self.t_high}; NOT calibrated or validated")
+        if self.state == SIM_UNAVAILABLE:
+            return f"unavailable ({self.reason}); rules only"
+        return "off (disabled by default); rules only"
+
+
+def load_approved_bank(path: Any) -> tuple[list, int]:
+    """([(category, text)] of items marked approved, count skipped). An
+    item that is not approved is counted and dropped unread: its text is
+    never embedded or kept."""
+    items, skipped = [], 0
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("review_status") != "approved":
+                skipped += 1
+                continue
+            items.append((row["category"], row["text"]))
+    return items, skipped
+
+
+def approved_banks() -> tuple[list, int, list]:
+    """(approved risky examples, unapproved risky count, approved benign
+    examples). Unapproved text is never returned."""
+    positive, drafts = load_approved_bank(config.SIMILARITY_BANK_POS)
+    benign, _ = load_approved_bank(config.SIMILARITY_BANK_NEG)
+    return positive, drafts, benign
+
+
+def _cutoff(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and -1.0 <= number <= 1.0 \
+        else None
+
+
+def build_similarity(embed_factory: Optional[Callable[[], Any]], *,
+                     enabled: bool = False, t_low: Any = None,
+                     t_high: Any = None, pos_path: Any = None,
+                     neg_path: Any = None) -> SimilarityStatus:
+    """Never raises. Every missing or bad input gives an explicit
+    unavailable state; nothing is guessed. The embedder is loaded last,
+    so a layer that is off or unavailable loads no model."""
+    if enabled is not True:
+        return SimilarityStatus(SIM_DISABLED, "not enabled")
+    low, high = _cutoff(t_low), _cutoff(t_high)
+    if t_low is None or t_high is None:
+        return SimilarityStatus(SIM_UNAVAILABLE, "cutoffs were not supplied")
+    if low is None or high is None or low > high:
+        return SimilarityStatus(
+            SIM_UNAVAILABLE, "cutoffs are invalid (need numbers from -1 "
+            "to 1 with the low one not above the high one)")
+    try:
+        pos, skipped_pos = load_approved_bank(
+            pos_path if pos_path is not None else config.SIMILARITY_BANK_POS)
+        neg, skipped_neg = load_approved_bank(
+            neg_path if neg_path is not None else config.SIMILARITY_BANK_NEG)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return SimilarityStatus(
+            SIM_UNAVAILABLE, f"a risk bank could not be read "
+            f"({type(exc).__name__})")
+    skipped = skipped_pos + skipped_neg
+    if not pos or not neg:
+        which = "positive" if not pos else "benign"
+        return SimilarityStatus(
+            SIM_UNAVAILABLE, f"the {which} bank has no approved items "
+            f"({skipped} unapproved items were not used)",
+            skipped_unapproved=skipped)
+    if embed_factory is None:
+        return SimilarityStatus(SIM_UNAVAILABLE, "no embedding model was "
+                                "supplied", skipped_unapproved=skipped)
+    try:
+        scorer = SimilarityScorer(embed_factory(), pos, neg, low, high)
+    except Exception as exc:  # noqa: BLE001 - say what, not the message
+        return SimilarityStatus(
+            SIM_UNAVAILABLE, f"the scorer could not start "
+            f"({type(exc).__name__})", skipped_unapproved=skipped)
+    return SimilarityStatus(SIM_ENABLED, "enabled with supplied cutoffs",
+                            scorer, low, high, len(pos), len(neg), skipped)
+
+
 @dataclass(frozen=True)
 class RiskResult:
     risk: str                          # high | low
@@ -328,26 +743,41 @@ class RiskResult:
     similarity_ran: bool
     hits: tuple = field(default_factory=tuple)
     reason: str = ""
+    # Set when the scorer failed while scoring: the rules alone decided.
+    similarity_error: Optional[str] = None
 
 
 def risk_gate(text: str,
-              similarity: Optional[SimilarityScorer] = None) -> RiskResult:
+              similarity: Optional[SimilarityScorer] = None, *,
+              rules_floor: bool = False) -> RiskResult:
     """Spec 5.4 decision. Without a scorer, s_pos = s_neg = 0, so a
-    protective cue cannot override a rule hit (the cautious choice)."""
+    protective cue cannot override a rule hit (the cautious choice).
+    A scorer that fails while scoring is dropped and the rules decide.
+    With rules_floor, similarity can only ADD a high-risk decision: a
+    rule hit stays high even when protective wording and a closer benign
+    example would have overridden it. The live paths use it."""
     s_pos = s_neg = 0.0
     nearest: Optional[str] = None
+    error: Optional[str] = None
     if similarity is not None:
-        s_pos, nearest, s_neg = similarity.score(text)
+        try:
+            s_pos, nearest, s_neg = similarity.score(text)
+        except Exception as exc:  # noqa: BLE001 - rules alone decide
+            error = type(exc).__name__
+            similarity, s_pos, s_neg, nearest = None, 0.0, 0.0, None
     ran = similarity is not None
     hits = tuple(rule_hits(text))
 
     def result(risk: str, category: Optional[str], layer: Optional[str],
                reason: str) -> RiskResult:
+        if error:
+            reason += f"; similarity failed ({error}), rules only"
         return RiskResult(risk, category, layer, s_pos, s_neg, ran,
-                          hits, reason)
+                          hits, reason, error)
 
     for hit in hits:
-        if not (hit.protective and s_neg > s_pos):
+        overridden = hit.protective and s_neg > s_pos
+        if rules_floor or not overridden:
             return result(
                 "high", hit.category, "rule",
                 f"'{hit.object_term}' with '{hit.action_cue}' in one "
@@ -376,6 +806,7 @@ class RoutingResult:
     reasoning: LabelPrediction
     retrieval: LabelPrediction
     risk: RiskResult
+    complexity: Optional[ComplexityEstimate] = None
 
     def explain(self) -> dict[str, Any]:
         """Plain data for the trace and the app."""
@@ -395,8 +826,11 @@ class RoutingResult:
                      "layer": self.risk.layer,
                      "s_pos": self.risk.s_pos, "s_neg": self.risk.s_neg,
                      "similarity_ran": self.risk.similarity_ran,
+                     "similarity_error": self.risk.similarity_error,
                      "reason": self.risk.reason},
             "numeric_cue": d.numeric_cue,
+            "complexity": (self.complexity.explain()
+                           if self.complexity is not None else None),
         }
 
 
@@ -404,17 +838,17 @@ def route_with_explanation(
         query: config.Query,
         reasoning_estimator: Optional[Estimator] = None,
         retrieval_estimator: Optional[Estimator] = None,
-        similarity: Optional[SimilarityScorer] = None) -> RoutingResult:
+        similarity: Optional[SimilarityScorer] = None,
+        rules_floor: bool = False) -> RoutingResult:
     """Label a TEXT request. Raises UnsupportedInputError otherwise."""
     modality = detect_modality(query)
     if not modality.supported:
         raise UnsupportedInputError(modality.reason or "unsupported input")
     text = query.text.strip()
-    reasoning = _predict(reasoning_estimator, rule_reasoning, text,
-                         config.LABEL_REASONING)
-    retrieval = _predict(retrieval_estimator, rule_retrieval, text,
-                         config.LABEL_RETRIEVAL)
-    risk = risk_gate(text, similarity)
+    complexity = estimate_complexity(text, reasoning_estimator,
+                                     retrieval_estimator)
+    reasoning, retrieval = complexity.reasoning, complexity.retrieval
+    risk = risk_gate(text, similarity, rules_floor=rules_floor)
     decision = config.RouterDecision(
         modality=modality.modality,
         reasoning=reasoning.label, reasoning_p=reasoning.probability,
@@ -422,7 +856,7 @@ def route_with_explanation(
         risk=risk.risk, risk_category=risk.category,
         risk_layer=risk.layer, s_pos=risk.s_pos, s_neg=risk.s_neg,
         numeric_cue=numeric_cue(text))
-    return RoutingResult(decision, reasoning, retrieval, risk)
+    return RoutingResult(decision, reasoning, retrieval, risk, complexity)
 
 
 def route(query: config.Query, **kwargs: Any) -> config.RouterDecision:
@@ -457,7 +891,232 @@ def compose(decision: config.RouterDecision,
                else "custom")
     return config.Graph(
         name=name, steps=list(config.GRAPH_STEPS[name]),
+        nodes=build_nodes(config.GRAPH_STEPS[name]),
         top_k=limits["top_k"],
         max_escalations=limits["max_escalations"],
         max_calls=limits["max_calls"],
         max_seconds=limits["max_seconds"], table_version=version)
+
+
+# ===================================================================
+# 6. Dynamic graph composition
+#    compose() above picks one of five fixed presets. compose_dynamic()
+#    builds the node list for THIS request, checks it (validate_graph)
+#    and orders it by its dependencies. For a request that needs no tool
+#    the result is the same node list as the matching preset, so the
+#    presets stay valid. A request that is only an arithmetic expression
+#    gets a graph no preset has: the calculator is a tool node and no
+#    model, search or verifier runs. High risk always gets the Safe
+#    nodes. HONEST STATUS: the choices are keyword rules, not learned.
+# ===================================================================
+class GraphError(RoutingError):
+    """A node list that cannot be run: unknown kind, missing
+    dependency, cycle, too many steps or calls, or a missing safety
+    node."""
+
+
+# What a high-risk graph must contain (spec 4.1: high risk is Safe).
+SAFE_REQUIRED = ("retrieve", "llm_large", "format_check", "calc_check",
+                 "nli_check", "verify")
+
+# The calculator-only graph (no preset has it).
+TOOL_STEPS = ("calc_tool", "format_check")
+
+_LEAD_IN = re.compile(
+    r"^(?:please\s+)?(?:what\s+is|what's|whats|how\s+much\s+is|calculate|"
+    r"compute|evaluate|solve|work\s+out)\s+"
+    r"(?:the\s+(?:value|result|answer)\s+of\s+)?")
+_ARITHMETIC_ONLY = re.compile(r"^[0-9\s.+\-*/%()^×÷]+$")
+_OPERATOR = re.compile(r"[+\-*/%^×÷]")
+
+
+def extract_arithmetic(text: str) -> Optional[str]:
+    """The expression if the WHOLE request is plain arithmetic such as
+    "What is 2 + 2?" or "(3+4)*5 =", else None. Numbers, brackets and
+    + - * / % ^ x only. This is a syntax filter, not an evaluation: the
+    calculator tool still validates and computes it, and a word problem
+    is never matched."""
+    low = " ".join((text or "").lower().split())
+    low = re.sub(r"[?!.=\s]+$", "", low)
+    low = _LEAD_IN.sub("", low)
+    low = re.sub(r"(?<=[\d)])\s*x\s*(?=[\d(])", "*", low)
+    if (not low or len(low) > 200 or not _ARITHMETIC_ONLY.match(low)
+            or len(re.findall(r"\d+(?:\.\d+)?", low)) < 2
+            or not _OPERATOR.search(low)):
+        return None
+    return low.replace("×", "*").replace("÷", "/").replace("^", "**")
+
+
+def build_nodes(steps: Sequence[str]) -> list[config.GraphNode]:
+    """Attach the standard dependencies to a list of step kinds. An
+    unknown kind is rejected here; whether the whole list makes sense
+    is validate_graph's question."""
+    kinds = config.canonical_steps(steps)     # NODE_ORDER, whatever the input
+    for kind in kinds:
+        if kind not in config.NODE_KINDS:
+            raise GraphError(f"unknown node kind '{kind}'")
+    generator = next((k for k in kinds
+                      if config.NODE_KINDS[k]["role"] == "generator"),
+                     None)
+    checks = [k for k in kinds if k in ("format_check", "calc_check",
+                                        "nli_check")]
+    nodes = []
+    for kind in kinds:
+        if kind in ("llm_small", "llm_large"):
+            needs = ("retrieve",) if "retrieve" in kinds else ()
+        elif kind in ("format_check", "calc_check"):
+            needs = (generator,) if generator else ()
+        elif kind == "nli_check":
+            needs = tuple(n for n in (generator, "retrieve")
+                          if n and n in kinds)
+        elif kind == "verify":
+            needs = tuple(([generator] if generator else []) + checks)
+        else:
+            needs = ()
+        nodes.append(config.GraphNode(kind, kind, needs))
+    return nodes
+
+
+def execution_order(nodes: Sequence[config.GraphNode]
+                    ) -> list[config.GraphNode]:
+    """Dependency order; among nodes that are ready the one earliest in
+    config.NODE_ORDER goes first, so the result is always the canonical
+    order when the dependencies allow it. Raises GraphError on a missing
+    dependency or a cycle."""
+    ids = [n.id for n in nodes]
+    if len(set(ids)) != len(ids):
+        raise GraphError("duplicate node id")
+    for node in nodes:
+        for need in node.needs:
+            if need not in ids:
+                raise GraphError(
+                    f"'{node.id}' needs '{need}', which is not in the graph")
+            if need == node.id:
+                raise GraphError(f"'{node.id}' needs itself")
+    done: set = set()
+    ordered: list = []
+    waiting = list(nodes)
+    rank = {kind: i for i, kind in enumerate(config.NODE_ORDER)}
+    while waiting:
+        ready = min((n for n in waiting if set(n.needs) <= done),
+                    key=lambda n: rank.get(n.kind, len(rank)),
+                    default=None)
+        if ready is None:
+            raise GraphError("cycle between "
+                             + ", ".join(n.id for n in waiting))
+        ordered.append(ready)
+        done.add(ready.id)
+        waiting.remove(ready)
+    return ordered
+
+
+def _depends_on(nodes: Mapping, start: str, target: str) -> bool:
+    seen, stack = set(), [start]
+    while stack:
+        current = stack.pop()
+        if current == target:
+            return True
+        if current in seen:
+            continue
+        seen.add(current)
+        stack.extend(nodes[current].needs)
+    return False
+
+
+def validate_graph(nodes: Sequence[config.GraphNode], *,
+                   high_risk: bool = False,
+                   max_calls: Optional[int] = None,
+                   max_steps: int = config.MAX_EXECUTION_STEPS) -> None:
+    """Raise GraphError unless the node list can run safely."""
+    if not nodes:
+        raise GraphError("empty graph")
+    for node in nodes:
+        if node.kind not in config.NODE_KINDS:
+            raise GraphError(f"unknown node kind '{node.kind}'")
+    kinds = [n.kind for n in nodes]
+    if len(set(kinds)) != len(kinds):
+        raise GraphError("each kind may appear once")
+    if len(nodes) > max_steps:
+        raise GraphError(f"{len(nodes)} nodes exceed the {max_steps} limit")
+    execution_order(nodes)                   # ids, dependencies, cycles
+    by_id = {n.id: n for n in nodes}
+    roles = {r: [n for n in nodes if config.NODE_KINDS[n.kind]["role"] == r]
+             for r in ("generator", "context", "check")}
+    if len(roles["generator"]) != 1:
+        raise GraphError("exactly one of calc_tool, llm_small, llm_large "
+                         "must produce the answer")
+    generator = roles["generator"][0]
+    if "format_check" not in kinds:
+        raise GraphError("format_check is required")
+    for node in roles["context"]:
+        if generator.kind == "calc_tool":
+            raise GraphError("retrieve cannot feed the calculator tool")
+        if node.id not in generator.needs:
+            raise GraphError("retrieved passages would not reach the "
+                             "model")
+    for node in roles["check"]:
+        if not _depends_on(by_id, node.id, generator.id):
+            raise GraphError(f"'{node.id}' does not depend on the answer")
+        if node.kind == "nli_check" and "retrieve" not in kinds:
+            raise GraphError("nli_check needs retrieve")
+    if "verify" in kinds:
+        verify = by_id["verify"]
+        if generator.kind == "calc_tool":
+            raise GraphError("verify cannot review a calculator result")
+        others = {n.id for n in roles["check"] if n.kind != "verify"}
+        if not others <= set(verify.needs):
+            raise GraphError("verify must wait for every other check")
+    if max_calls is not None:
+        planned = sum(bool(config.NODE_KINDS[k]["model_call"])
+                      for k in kinds)
+        if planned > max_calls:
+            raise GraphError(
+                f"{planned} planned model calls exceed the budget of "
+                f"{max_calls}")
+    if high_risk:
+        missing = [k for k in SAFE_REQUIRED if k not in kinds]
+        if missing:
+            raise GraphError("high risk needs " + ", ".join(missing))
+
+
+def compose_dynamic(decision: config.RouterDecision, text: str,
+                    profile: str = config.DEFAULT_PROFILE) -> config.Graph:
+    """Build, validate and order the graph for one request. High risk
+    ALWAYS gets the Safe nodes, whatever the labels say."""
+    if decision.modality != "text":
+        raise UnsupportedInputError(
+            f"cannot compose a graph for modality '{decision.modality}'")
+    if profile not in config.PROFILES:
+        raise RoutingError(f"unknown profile '{profile}'")
+    limits = config.PROFILES[profile]
+    if decision.risk == "high":
+        name, steps = "safe", list(config.GRAPH_STEPS["safe"])
+    elif decision.risk == "low":
+        large = decision.reasoning == "multi"
+        search = decision.retrieval == "yes"
+        if not search and extract_arithmetic(text):
+            name, steps = config.TOOL_GRAPH_NAME, list(TOOL_STEPS)
+        else:
+            name = ("grounded_reason" if search and large else
+                    "grounded" if search else
+                    "reason" if large else "fast")
+            steps = ((["retrieve"] if search else [])
+                     + ["llm_large" if large else "llm_small",
+                        "format_check"]
+                     + (["nli_check"] if search else [])
+                     + ["calc_check"])
+    else:
+        raise RoutingError(f"unknown risk label '{decision.risk}'")
+    nodes = build_nodes(steps)
+    # The call and time budgets are enforced while the graph runs
+    # (executor.Execution._guard), as for the presets, so a request over
+    # budget stops with a status instead of failing to compose.
+    validate_graph(nodes, high_risk=decision.risk == "high")
+    ordered = execution_order(nodes)
+    return config.Graph(
+        name=name, steps=[n.kind for n in ordered],
+        top_k=limits["top_k"],
+        max_escalations=limits["max_escalations"],
+        max_calls=limits["max_calls"],
+        max_seconds=limits["max_seconds"], table_version="dynamic",
+        composition="dynamic", nodes=ordered)

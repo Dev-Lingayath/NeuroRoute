@@ -3,6 +3,11 @@
 Date: 3 December 2026. Covers Stages 3, 3.1 and 3.2. Written by Claude for
 the author's review. Stage 4 has not been started.
 
+**Later change (7 December 2026):** this is a record of 3 December and has not
+been rewritten. The blind label audit described or tested here was replaced:
+it now covers train and tune only and writes to a separate ledger. See "Label
+audit workflow" in `docs/SPECIFICATION_COMPLIANCE_MATRIX.md`.
+
 ## 1. Result
 
 | Collected | Passed | Skipped | Failed | Errors |

@@ -204,9 +204,12 @@ def test_inputs_and_index_are_not_changed(world):
         return {str(p): p.read_bytes() for p in world.rglob("*")
                 if p.is_file() and "results" not in p.parts}
     before = snapshot()
+    anchors = (config.APPROVED_DECISIONS_SHA256,
+               config.APPROVED_RECORDS_SHA256)
     run()
     assert snapshot() == before
-    assert config.APPROVED_DECISIONS_SHA256 is None
+    assert (config.APPROVED_DECISIONS_SHA256,
+            config.APPROVED_RECORDS_SHA256) == anchors     # never written
 
 
 def test_existing_output_is_never_overwritten(world):

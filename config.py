@@ -33,6 +33,15 @@ APPROVED_LIVE_MODELS: frozenset[str] = frozenset()
 # Studio rate-limit page.
 DAILY_CALL_CAP: Optional[int] = None
 
+def spending_switches() -> dict:
+    """The money-safety switches as they are RIGHT NOW, for display only.
+    It reads the module values at call time and changes nothing."""
+    return {"live_calls": LIVE_CALLS_ENABLED,
+            "approved_models": sorted(APPROVED_LIVE_MODELS),
+            "daily_cap": DAILY_CALL_CAP,
+            "min_interval_s": MIN_REQUEST_INTERVAL_S}
+
+
 # The cap resets at midnight Pacific time (spec section 8.1 / 9.3).
 RATE_LIMIT_TIMEZONE = "America/Los_Angeles"
 
@@ -103,16 +112,32 @@ MAX_TOKENS = {
 GRAPH_STEPS = {
     "fast": ["llm_small", "format_check", "calc_check"],
     "grounded": ["retrieve", "llm_small", "format_check",
-                 "nli_check", "calc_check"],
+                 "calc_check", "nli_check"],
     "reason": ["llm_large", "format_check", "calc_check"],
     "grounded_reason": ["retrieve", "llm_large", "format_check",
-                        "nli_check", "calc_check"],
+                        "calc_check", "nli_check"],
     "safe": ["retrieve", "llm_large", "format_check", "calc_check",
              "nli_check", "verify"],
     # Vision = image prefix ("vision_extract", added by compose)
     # followed by the Fast steps.
     "vision": ["llm_small", "format_check", "calc_check"],
 }
+
+# THE ONE ORDER for every node list: the graph as composed, the path
+# finally taken, the node records and the API. It is a topological order
+# of every dependency (search before the model, the model before its
+# checks, every check before the verifier) and it is the order the
+# executor really runs them in. Each GRAPH_STEPS entry is kept in it
+# (tests/test_node_order.py checks this).
+NODE_ORDER = ("retrieve", "calc_tool", "llm_small", "llm_large",
+              "format_check", "calc_check", "nli_check", "verify")
+
+
+def canonical_steps(steps) -> list:
+    """The steps in NODE_ORDER. A kind not in NODE_ORDER goes last, and
+    ties keep their given order."""
+    rank = {kind: i for i, kind in enumerate(NODE_ORDER)}
+    return sorted(steps, key=lambda kind: rank.get(kind, len(rank)))
 
 # Hand-written routing table: (reasoning, retrieval) -> graph.
 ROUTING_TABLE = {
@@ -141,10 +166,44 @@ GRAPH_DISPLAY_NAMES = {
 }
 
 
+# Graphs that only the dynamic composer builds. They are NOT presets:
+# they are absent from GRAPH_STEPS and from the five-graph catalogue.
+DYNAMIC_DISPLAY_NAMES = {"tool": "NeuroRoute Tool"}
+TOOL_GRAPH_NAME = "tool"
+
+
 def display_name(graph_id: str) -> str:
     """The user-facing name; an unknown ID is shown as it is."""
-    return GRAPH_DISPLAY_NAMES.get(graph_id, graph_id)
+    return GRAPH_DISPLAY_NAMES.get(
+        graph_id, DYNAMIC_DISPLAY_NAMES.get(graph_id, graph_id))
 
+
+# Words shown to people for each node kind (display only).
+NODE_LABELS = {
+    "calc_tool": "Calculator tool", "llm_small": "Small model",
+    "llm_large": "Large model", "retrieve": "Search handbook",
+    "format_check": "Format check", "calc_check": "Calculator check",
+    "nli_check": "Evidence check", "verify": "Verifier",
+    "rewrite": "Rewrite query"}
+
+
+def node_label(kind: str) -> str:
+    return NODE_LABELS.get(kind, kind)
+
+
+# Node kinds the dynamic composer may use (the step names of
+# GRAPH_STEPS plus the calculator tool). "model_call" says whether the
+# node spends one call of the request's call budget.
+NODE_KINDS = {
+    "calc_tool": {"role": "generator", "model_call": False},
+    "llm_small": {"role": "generator", "model_call": True},
+    "llm_large": {"role": "generator", "model_call": True},
+    "retrieve": {"role": "context", "model_call": False},
+    "format_check": {"role": "check", "model_call": False},
+    "calc_check": {"role": "check", "model_call": False},
+    "nli_check": {"role": "check", "model_call": False},
+    "verify": {"role": "check", "model_call": True},
+}
 
 BARS = {"low": 0.80, "high": 0.90}  # fixed policy values, not tuned
 MIN_GROUP_N = 20                     # reliability needs n >= 20
@@ -210,6 +269,54 @@ RISK_ACTION_CUES = (
 RISK_PROTECTIVE_CUES = (
     "prevent", "make sure no", "what is the policy on", "explain why")
 
+# -------------------------------------------------------------------
+# 3b2. Similarity risk layer: OFF. It is switched on only by setting
+#      SIMILARITY_ENABLED to True AND supplying both cutoffs. There are
+#      no default cutoffs: they would come from tuning on approved
+#      independent data, which does not exist yet, so None means "not
+#      supplied" and the layer reports itself unavailable. Only banks
+#      items marked review_status "approved" are ever used.
+# -------------------------------------------------------------------
+SIMILARITY_ENABLED = False
+SIMILARITY_T_LOW = None
+SIMILARITY_T_HIGH = None
+
+# -------------------------------------------------------------------
+# 3b3. Complexity-estimator cue lists (router.estimate_complexity).
+#      Drafted by Claude from ordinary wording and from the handbook's
+#      own section titles. NOT tuned on any labelled example, NOT
+#      measured, NOT validated. "Strong" cues set a label; "weak" cues
+#      only mark it uncertain. Complexity is separate from risk: nothing
+#      here is read by the risk gate and nothing here can override it.
+# -------------------------------------------------------------------
+COMPLEXITY_STATUS = "heuristic_uncalibrated"
+MAX_ESTIMATE_CHARS = 20000     # longer input is cut before cue scanning
+REASONING_STRONG_CUES = (       # explicit multi-step or analytic wording
+    "step by step", "step-by-step", "break down", "break it down",
+    "break it into", "break this into", "subtask", "sub-task",
+    "analyse", "analyze", "derive", "prove that", "verify the",
+    "and verify")
+REASONING_WEAK_CUES = (         # often reasoning, often not
+    "compare", "comparison", "difference between", "differences between",
+    "main differences", "pros and cons", "trade-off",
+    "tradeoff", "evaluate", "what if", "what would happen", "design a",
+    "as well as", "and also")
+RETRIEVAL_STRONG_CUES = (       # a document or the company is named
+    "handbook", "according to", "policy", "documentation", "the document",
+    "this document", "the manual", "the guide", "as stated in",
+    "as described in", "per the", "project docs")
+RETRIEVAL_ORG_CUES = (          # an organisation is implied
+    "our company", "our policy", "our team", "our office", "my employer",
+    "my manager", "my company", "the company", "employee", "staff",
+    "hr department")
+RETRIEVAL_TOPIC_CUES = (        # handbook section topics
+    "annual leave", "sick leave", "parental leave", "leave policy",
+    "remote work", "work from home", "expense claim", "reimburse",
+    "per diem", "travel booking", "onboarding", "offboarding",
+    "procurement", "vendor", "delegation of authority",
+    "incident report", "escalation procedure", "service level", "sla",
+    "acceptable use", "data protection")
+
 # Implementation safeguards approved by the author, not from the spec.
 CALC_MAX_MAGNITUDE = 1e18     # reject any larger number or result
 REFUSAL_PHRASES = (           # matched inside the ANSWER: text
@@ -229,6 +336,10 @@ BASELINE_MODE_ENABLED = False
 CALIBRATION_MODE_ENABLED = False
 CALIBRATION_DIR = Path(__file__).resolve().parent / "results" / "calib"
 MAX_EXECUTION_STEPS = 30      # backstop, not from the spec
+# Timing evidence (executor.timing_source). Only "real" timings are used
+# for a latency estimate; scripted, fake and unknown ones never are.
+TIMING_SOURCES = ("real", "scripted", "fake", "unknown")
+MIN_REAL_TIMINGS = 5          # real samples needed before an estimate
 MAX_VERIFIER_CALLS = 2        # one call plus one re-ask (spec 6.2)
 ESCALATION_TOP_K = 6          # spec 6.5
 MAX_CLAIMS = 3                # spec 6.2
@@ -260,6 +371,7 @@ MODELS_DIR = PROJECT_ROOT / "models"
 ARTIFACTS_DIR = PROJECT_ROOT / "artifacts"
 RELIABILITY_PATH = ARTIFACTS_DIR / "reliability.json"
 RESULTS_DIR = PROJECT_ROOT / "results"
+PAIRED_REPORT_PATH = RESULTS_DIR / "paired" / "structural_demo.json"
 LOGS_DIR = PROJECT_ROOT / "logs"
 CACHE_DB_PATH = LOGS_DIR / "cache.db"       # response cache
 CALLS_DB_PATH = LOGS_DIR / "neuroroute.db"  # attempts, calls, traces
@@ -274,6 +386,8 @@ DATA_RAW_DIR = DATA_DIR / "raw"          # downloads; git-ignored
 AUDIT_DIR = DATA_DIR / "audit"
 HANDBOOK_DIR = DATA_DIR / "handbook"     # handbook pages + items
 RISK_DIR = DATA_DIR / "risk"
+SIMILARITY_BANK_POS = RISK_DIR / "bank_pos.jsonl"
+SIMILARITY_BANK_NEG = RISK_DIR / "bank_neg.jsonl"
 # HUMAN-ONLY. The author writes everything in here. data_prep.py
 # refuses to read or write this folder (see data_prep._safe_path); the
 # only exception is the optional, manual overlap check (decision D2).
@@ -299,7 +413,7 @@ REVIEW_SHEETS = {
 }
 # TRUST ANCHORS. Only the author pastes a value here, after checking the
 # files. Code never writes them. None means "nothing is approved".
-APPROVED_DECISIONS_SHA256: Optional[str] = None  # filled review sheets
+APPROVED_DECISIONS_SHA256: Optional[str] = "36420c2c88452d78bb27e8599b693aa944a63d974fcbd5d74c5f03a9c08d7a9f"  # filled review sheets
 APPROVED_RECORDS_SHA256: Optional[str] = None    # frozen reliability.json
 # Folder whose .py files are hashed into record provenance.
 CODE_ROOT = Path(__file__).resolve().parent
@@ -362,6 +476,18 @@ SOURCE_PRIORS = {
     "handbook_simple": ("simple", "yes"),
     "handbook_multi": ("multi", "yes"),
 }
+
+
+def required_review_status(source: str, split: str) -> Optional[str]:
+    """The only review_status a split item may carry. Public dataset rows
+    are "public_dataset" in train and tune; in calib the author approved
+    them. Everything written for this project must be approved. None
+    means the source is unknown and nothing is acceptable."""
+    if source in PUBLIC_SOURCES:
+        return "approved" if split == "calib" else "public_dataset"
+    return "approved" if source in AUTHORED_SOURCES else None
+
+
 LABEL_REASONING = ("simple", "multi")
 LABEL_RETRIEVAL = ("no", "yes")
 LABEL_SOURCE_PREFIXES = ("source_prior", "claude_draft_approved",
@@ -387,6 +513,12 @@ EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 EMBEDDING_MODEL_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 EMBEDDING_MODEL_LICENSE = "Apache-2.0"
 HANDBOOK_VERSION = "4.5"                 # printed on every handbook page
+
+# Evidence (NLI) model, spec 6.2 (Apache-2.0). Used only when the app is
+# started with --nli. It is loaded from this exact snapshot already in
+# models/ and is never downloaded.
+NLI_MODEL_NAME = "cross-encoder/nli-deberta-v3-small"
+NLI_MODEL_REVISION = "fa2804872c3b4bd748f38c0185cc85775361e735"
 
 
 # -------------------------------------------------------------------
@@ -418,6 +550,15 @@ class RouterDecision:
     extracted_text: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class GraphNode:
+    """One node of a composed graph. needs = the ids that must finish
+    first. One node per kind, so the id is the kind."""
+    id: str
+    kind: str
+    needs: tuple = ()
+
+
 @dataclass
 class Graph:
     name: str
@@ -427,6 +568,11 @@ class Graph:
     max_calls: int
     max_seconds: float
     table_version: str = "hand_written"
+    # "preset" = built by router.compose from GRAPH_STEPS (no nodes).
+    # "dynamic" = built by router.compose_dynamic from the nodes below;
+    # steps is then the nodes in execution order.
+    composition: str = "preset"
+    nodes: list[GraphNode] = field(default_factory=list)
 
 
 @dataclass
@@ -477,6 +623,70 @@ class CallLog:
     timestamp: float = 0.0
 
 
+# What happened to one node of the graph in one attempt. "skipped" means
+# it was not needed or not applicable (a check with nothing to check, a
+# verifier after a failed check); "not_reached" means the request ended
+# first.
+NODE_OK, NODE_FAILED = "succeeded", "failed"
+NODE_SKIPPED, NODE_NOT_REACHED = "skipped", "not_reached"
+NODE_STATUSES = (NODE_OK, NODE_FAILED, NODE_SKIPPED, NODE_NOT_REACHED)
+
+# WHY a node did not succeed, or why a request was cut short. A node status
+# of "failed" alone does not say which of these it was.
+KIND_CHECK_FAILED = "check_failed"   # a check ran and the answer failed it
+KIND_LIMIT = "limit"                 # a time, step or call limit stopped it
+KIND_BLOCKED = "blocked"             # a safeguard refused the model call
+KIND_ERROR = "error"                 # something broke or was unavailable
+FAILURE_KINDS = (KIND_CHECK_FAILED, KIND_LIMIT, KIND_BLOCKED, KIND_ERROR)
+
+# Version of the stored trace. 1 = rows saved before the field existed.
+# 2 added schema_version, started_at, events and failure kinds.
+# 3 added diagnostics (code version, knowledge base, failed model calls).
+TRACE_SCHEMA_VERSION = 3
+
+# The optional execution observer (executor.EventSink). The queue is bounded:
+# a full queue drops the newest event and counts it, it never blocks the
+# executor. The flush limit bounds how long a finished request waits for a
+# slow observer.
+OBSERVER_QUEUE_MAX = 256
+OBSERVER_FLUSH_SECONDS = 2.0
+
+# The streaming endpoint (POST /api/query/stream). Its outgoing queue holds at
+# most STREAM_EVENT_MAX events; a full queue drops the newest event and counts
+# it. STREAM_RESERVED more slots are kept free for the closing frames, so the
+# worker never waits on a slow or vanished browser.
+STREAM_EVENT_MAX = 200
+STREAM_RESERVED = 4
+STREAM_HEARTBEAT_SECONDS = 10.0
+
+
+
+@dataclass
+class NodeRun:
+    """One record per node per attempt. Summaries hold sizes, counts and
+    codes, never the question, the answer or passage text."""
+    node: str                      # id; equal to kind
+    kind: str
+    status: str                    # one of NODE_STATUSES
+    attempt: int = 0               # 1 = first answer; 0 = never ran
+    escalation: int = 0            # escalations used when it ran
+    started_ms: float = 0.0        # from the start of execution
+    ms: float = 0.0
+    needs: list = field(default_factory=list)
+    planned: bool = True           # in the composed graph; False = added
+    input: dict = field(default_factory=dict)
+    output: dict = field(default_factory=dict)
+    error: Optional[str] = None
+    reason: Optional[str] = None   # why skipped or not reached
+    # What did the work, for timing evidence: one of TIMING_SOURCES.
+    # "unknown" (also for records made before this field existed) never
+    # counts as real.
+    source: str = "unknown"
+    # One of FAILURE_KINDS when status is "failed"; None otherwise (and
+    # for records made before this field existed).
+    failure_kind: Optional[str] = None
+
+
 @dataclass
 class Trace:
     request_id: str
@@ -493,6 +703,15 @@ class Trace:
     answer: Optional[str] = None
     statement: Optional[str] = None
     totals: dict[str, Any] = field(default_factory=dict)
+    node_runs: list[Any] = field(default_factory=list)
+    schema_version: int = TRACE_SCHEMA_VERSION
+    started_at: Optional[str] = None     # UTC, ISO 8601; None if unknown
+    # The execution events in order (see executor.EVENT_FIELDS): codes,
+    # ids and counts only, never question, answer or passage text.
+    events: list[Any] = field(default_factory=list)
+    # For investigating a request later (README, "Trace diagnostics").
+    # A missing key means unknown, never "nothing happened".
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

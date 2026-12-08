@@ -35,7 +35,9 @@ import random
 import re
 import sys
 import unicodedata
+import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
@@ -973,17 +975,16 @@ def _item_problems(it: Item, split: str) -> list[str]:
         bad.append(f"{tag}: item.split is {it.split}, in {split}")
     if not it.text or not it.text.strip():
         bad.append(f"{tag}: empty text")
-    if it.source in config.PUBLIC_SOURCES:
-        wanted = "approved" if split == "calib" else "public_dataset"
+    wanted = config.required_review_status(it.source, split)
+    if wanted is None:
+        bad.append(f"{tag}: unknown source {it.source}")
+    elif it.source in config.PUBLIC_SOURCES:
         if it.review_status != wanted:
             bad.append(f"{tag}: unexpected review_status")
         if it.answer_key is None:
             bad.append(f"{tag}: missing answer_key")
-    elif it.source in config.AUTHORED_SOURCES:
-        if it.review_status != "approved":
-            bad.append(f"{tag}: not approved by the author")
-    else:
-        bad.append(f"{tag}: unknown source {it.source}")
+    elif it.review_status != wanted:
+        bad.append(f"{tag}: not approved by the author")
     if it.source == "arc_easy" and not it.options:
         bad.append(f"{tag}: ARC item without options")
     if it.source == "squad" and not it.kb_title:
@@ -1137,17 +1138,135 @@ def _today() -> str:
 
 
 # ===================================================================
-# 9. Blind human audit
+# 9. Blind human audit and the append-only audit ledger
 # ===================================================================
+# The audit looks ONLY at train and tune. It reads the split files,
+# never changes them, and stores your decisions in a separate ledger.
+# "Reviewed labels" are worked out in memory from the two together.
+#
+# What the hashes mean: they show that a decision was made about this
+# exact record in this exact file. They do NOT show that the file was
+# correct to begin with.
 AUDIT_COLUMNS = ["audit_id", "question", "human_reasoning",
                  "human_retrieval", "notes"]
 AUDIT_CELLS = (("simple", "no"), ("simple", "yes"),
                ("multi", "no"), ("multi", "yes"))
+AUDIT_SPLITS = ("train", "tune")        # calibration is never audited
+AUDIT_SCHEMA_VERSION = 1
+AUDIT_UNSURE = "unsure"                 # you cannot decide this label
+AUDIT_SKIP = "skip"                     # you pass over the whole record
+AUDIT_LEDGER_NAME = "audit_ledger.jsonl"
+_NO_PREVIOUS = "0" * 64
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+_LEDGER_FIELDS = frozenset((
+    "schema_version", "seq", "event", "session_id", "session_created_at",
+    "recorded_at", "audit_id", "record_id", "split", "record_sha256",
+    "split_file_sha256", "sheet_sha256", "status", "reasoning",
+    "retrieval", "note", "supersedes", "prev_hash", "entry_hash"))
+
+
+@dataclass(frozen=True)
+class AuditPool:
+    """The train and tune records, exactly as they are on disk."""
+    items: dict          # record id -> Item, in file order
+    record_hashes: dict  # record id -> SHA-256 of the record
+    file_hashes: dict    # split name -> SHA-256 of the split file
+
+
+@dataclass(frozen=True)
+class ReviewedItem:
+    item: Item           # a copy holding only the author's labels
+    review: str          # unreviewed | reviewed | unsure | skipped
+
+
+def record_hash(item: Item) -> str:
+    """SHA-256 of one record, written the same way every time."""
+    body = json.dumps(item.to_dict(), sort_keys=True, ensure_ascii=False,
+                      separators=(",", ":"))
+    return _sha256_bytes(body.encode("utf-8"))
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _strict_json(text: str) -> Any:
+    """json.loads keeps only the last of two equal keys without saying
+    so. Audit files refuse that."""
+    def unique(pairs: list) -> dict:
+        found = dict(pairs)
+        if len(found) != len(pairs):
+            raise ValueError("a key appears twice")
+        return found
+
+    return json.loads(text, object_pairs_hook=unique)
+
+
+def load_audit_pool(files: Optional[dict] = None,
+                    manifest_path: Any = None) -> AuditPool:
+    """Read train and tune for the audit, or refuse.
+
+    A record belongs to the split whose FILE holds it; its own "split"
+    field must agree. Calibration is read only to make sure none of its
+    records (same ID or same question) is hiding in train or tune.
+    Every file must match splits_manifest.json."""
+    files = config.SPLIT_FILES if files is None else files
+    manifest_path = config.SPLITS_MANIFEST_PATH if manifest_path is None \
+        else manifest_path
+    try:
+        entries = json.loads(_read_text(manifest_path))["files"]
+        expected = {s: entries[s]["sha256"]
+                    for s in config.NON_TEST_SPLITS}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise AuditError(f"The split manifest cannot be used "
+                         f"({type(exc).__name__}).") from None
+    loaded: dict[str, list[Item]] = {}
+    hashes: dict[str, str] = {}
+    seen: set = set()
+    for split in config.NON_TEST_SPLITS:
+        try:
+            raw = _safe_path(files[split]).read_bytes()
+            rows = [item_from_dict(json.loads(line), split)
+                    for line in raw.decode("utf-8").split("\n")
+                    if line.strip()]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise AuditError(f"The {split} split cannot be read "
+                             f"({type(exc).__name__}).") from None
+        hashes[split] = _sha256_bytes(raw)
+        if hashes[split] != expected[split]:
+            raise AuditError(f"The {split} split does not match the "
+                             "manifest. Nothing was audited.")
+        for item in rows:
+            if item.split != split:
+                raise AuditError(
+                    f"{item.id}: found in the {split} file but says "
+                    f"split '{item.split}'.")
+            if not isinstance(item.id, str) or not item.id \
+                    or item.id in seen:
+                raise AuditError(f"Record ID '{item.id}' is missing or "
+                                 "used twice.")
+            seen.add(item.id)
+        loaded[split] = rows
+    held_back = {_text_key(i.text) for i in loaded["calib"]}
+    items = {}
+    for split in AUDIT_SPLITS:
+        for item in loaded[split]:
+            if _text_key(item.text) in held_back:
+                raise AuditError(f"{item.id}: has the same question as a "
+                                 "calibration record.")
+            items[item.id] = item
+    return AuditPool(items, {k: record_hash(v) for k, v in items.items()},
+                     {s: hashes[s] for s in AUDIT_SPLITS})
 
 
 def _audit_paths(out_dir: Any) -> tuple[Path, Path]:
     base = Path(out_dir) if out_dir is not None else config.AUDIT_DIR
     return base / "audit.csv", base / "audit_map.json"
+
+
+def _ledger_path(path: Any = None) -> Path:
+    return Path(path) if path is not None \
+        else Path(config.AUDIT_DIR) / AUDIT_LEDGER_NAME
 
 
 def _csv_text(rows: list[list[str]]) -> str:
@@ -1157,18 +1276,53 @@ def _csv_text(rows: list[list[str]]) -> str:
     return buffer.getvalue()
 
 
+def _read_audit_sheet(path: Any) -> tuple[list[str], list[dict], str]:
+    """(columns, rows, SHA-256). Accepts Excel's "CSV UTF-8"."""
+    try:
+        raw = _safe_path(path).read_bytes()
+    except OSError as exc:
+        raise AuditError(f"The audit sheet cannot be read "
+                         f"({type(exc).__name__}).") from None
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise AuditError("The audit sheet is not UTF-8. In Excel, save "
+                         "it as 'CSV UTF-8'.") from None
+    import io
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    rows = list(reader)
+    return list(reader.fieldnames or []), rows, _sha256_bytes(raw)
+
+
 def _guard_existing_audit(csv_path: Path) -> None:
-    """Never overwrite an audit file that already has human labels."""
+    """Overwrite an audit file only if it is certainly unused: missing,
+    blank, or exactly our header with nothing in any cell below it.
+
+    Any text below the header counts, wherever it is: an answer typed
+    into the question or ID cell, or rows swallowed by a stray quote,
+    would otherwise be lost. Nothing is repaired; the file is left as it
+    is for you to look at."""
     path = _safe_path(csv_path)
     if not path.exists():
         return
-    with open(path, encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            if (row.get("human_reasoning") or "").strip() \
-                    or (row.get("human_retrieval") or "").strip():
-                raise AuditError(
-                    f"{path} already contains your labels; refusing "
-                    f"to overwrite it.")
+    unclear = (f"{path} is not recognisably an unused audit sheet; "
+               "refusing to overwrite it. Look at it by hand, then move "
+               "or rename it.")
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+        if not text.strip():
+            return
+        import io
+        rows = list(csv.reader(io.StringIO(text, newline=""), strict=True))
+    except (OSError, UnicodeDecodeError, csv.Error):
+        raise AuditError(unclear) from None
+    if not rows or rows[0] != AUDIT_COLUMNS:
+        raise AuditError(unclear)
+    if any(cell.strip() for row in rows[1:] for cell in row):
+        raise AuditError(
+            f"{path} already has content below the header, which may be "
+            "your work; refusing to overwrite it. Move or rename it "
+            "first.")
 
 
 def write_audit_template(out_dir: Any = None) -> Path:
@@ -1179,28 +1333,39 @@ def write_audit_template(out_dir: Any = None) -> Path:
     return csv_path
 
 
-def audit_sample(items: list[Item], n: int = config.AUDIT_SIZE,
-                 seed: int = config.SEED, out_dir: Any = None
-                 ) -> dict[str, str]:
-    """Pick a stratified audit sample and write the blind CSV.
+def _question_hash(text: str) -> str:
+    return _sha256_bytes(_clean_text(text).encode("utf-8"))
 
-    n/4 items from each (reasoning, retrieval) cell, judged by the
-    CURRENT labels. The CSV has only an opaque ID and the question;
-    it never shows the source, the dataset or any existing label. The
-    link back to the real items goes to audit_map.json. The human
-    columns are written empty: nothing is pre-filled or pre-graded.
-    Returns {audit_id: item_id}.
+
+def audit_sample(n: int = config.AUDIT_SIZE, seed: int = config.SEED,
+                 out_dir: Any = None) -> dict[str, str]:
+    """Pick a stratified sample from train and tune and write the blind
+    CSV. Records are never passed in: they come from the split files.
+
+    n/4 records from each (reasoning, retrieval) cell, judged by the
+    labels in those files. The CSV has only an opaque ID, the question
+    and empty columns. audit_map.json links the IDs back and records
+    the hashes; do not open it while labelling. Returns
+    {audit_id: record_id}.
+
+    An existing audit_map.json is never replaced, whatever the seed or
+    n: it is the only link between a filled sheet and its records. To
+    start again, move audit.csv and audit_map.json together elsewhere.
     """
-    if n % 4:
-        raise AuditError("n must be divisible by 4.")
+    if not isinstance(n, int) or n <= 0 or n % 4:
+        raise AuditError("n must be a positive number divisible by 4.")
+    csv_path, map_path = _audit_paths(out_dir)
+    if _safe_path(map_path).exists():
+        raise AuditError(
+            f"{map_path} already exists, so an audit session was already "
+            "started here; refusing to overwrite it. To start again, move "
+            "audit.csv and audit_map.json together to another folder.")
+    pool = load_audit_pool()
     per_cell = n // 4
-    pool = [it for it in items if it.split in config.NON_TEST_SPLITS
-            and it.label_reasoning in config.LABEL_REASONING
-            and it.label_retrieval in config.LABEL_RETRIEVAL]
     chosen: list[Item] = []
     problems = []
     for cell in AUDIT_CELLS:
-        members = sorted((it for it in pool
+        members = sorted((it for it in pool.items.values()
                           if (it.label_reasoning,
                               it.label_retrieval) == cell),
                          key=lambda it: it.id)
@@ -1214,90 +1379,441 @@ def audit_sample(items: list[Item], n: int = config.AUDIT_SIZE,
         raise ShortfallError("Audit pool too small:\n  "
                              + "\n  ".join(problems))
     _rng(seed, "audit-order").shuffle(chosen)
-    csv_path, map_path = _audit_paths(out_dir)
     _guard_existing_audit(csv_path)
     mapping = {f"A{i:03d}": it.id
                for i, it in enumerate(chosen, start=1)}
-    rows = [AUDIT_COLUMNS] + [
-        [aid, it.text, "", "", ""]
-        for aid, it in zip(mapping, chosen)]
-    _write_text(csv_path, _csv_text(rows))
-    _write_text(map_path, json.dumps(mapping, indent=2) + "\n")
+    questions = [_cell(it.text) for it in chosen]
+    session = {
+        "schema_version": AUDIT_SCHEMA_VERSION,
+        "session_id": uuid.uuid4().hex,
+        "created_at": _utc_now(), "seed": seed, "n": n,
+        "files": pool.file_hashes,
+        "items": {
+            aid: {"record_id": it.id, "split": it.split,
+                  "record_sha256": pool.record_hashes[it.id],
+                  "question_sha256": _question_hash(q)}
+            for aid, it, q in zip(mapping, chosen, questions)}}
+    rows = [AUDIT_COLUMNS] + [[aid, q, "", "", ""]
+                              for aid, q in zip(mapping, questions)]
+    # The BOM lets Excel show non-English letters correctly.
+    _write_text(csv_path, chr(0xFEFF) + _csv_text(rows))
+    _write_text(map_path, json.dumps(session, indent=2) + "\n")
     return mapping
 
 
-def apply_audit(csv_path: Any, items: Optional[list[Item]] = None,
-                map_path: Any = None, report_path: Any = None
-                ) -> tuple[list[Item], dict]:
-    """Apply the author's finished audit. Every row must have a valid
-    human_reasoning (simple|multi) and human_retrieval (no|yes). The
-    author's labels override existing ones (label_source becomes
-    "human_audit"). Writes a report with counts only (no question
-    text). Returns (updated_items, report); call write_splits() to
-    save them."""
+# ---------------------------------------------------------- the ledger
+def _status_of(reasoning: Any, retrieval: Any) -> Optional[str]:
+    """labelled, unsure or skipped; None if the pair is not allowed."""
+    if reasoning is None and retrieval is None:
+        return "skipped"
+    if reasoning in (*config.LABEL_REASONING, AUDIT_UNSURE) \
+            and retrieval in (*config.LABEL_RETRIEVAL, AUDIT_UNSURE):
+        return "unsure" if AUDIT_UNSURE in (reasoning, retrieval) \
+            else "labelled"
+    return None
+
+
+def _parse_decision(reasoning: Any, retrieval: Any
+                    ) -> tuple[str, Optional[str], Optional[str]]:
+    """Turn two typed cells into (status, reasoning, retrieval)."""
+    first = str(reasoning or "").strip().lower()
+    second = str(retrieval or "").strip().lower()
+    if first == AUDIT_SKIP and second == AUDIT_SKIP:
+        return "skipped", None, None
+    status = _status_of(first, second)
+    if status is None:
+        raise AuditError(
+            f"reasoning must be one of {config.LABEL_REASONING}, "
+            f"retrieval one of {config.LABEL_RETRIEVAL}, either may be "
+            f"'{AUDIT_UNSURE}', or both '{AUDIT_SKIP}'")
+    return status, first, second
+
+
+def _entry_hash(entry: dict) -> str:
+    body = {k: v for k, v in entry.items() if k != "entry_hash"}
+    return _sha256_bytes(json.dumps(
+        body, sort_keys=True, ensure_ascii=False,
+        separators=(",", ":")).encode("utf-8"))
+
+
+def _is_utc(value: Any) -> bool:
+    try:
+        parsed = datetime.fromisoformat(value)
+        return parsed.utcoffset().total_seconds() == 0
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def _entry_problem(entry: Any) -> Optional[str]:
+    """Why one ledger line is not a valid entry, or None."""
+    if not isinstance(entry, dict) or set(entry) != _LEDGER_FIELDS:
+        return "fields are missing or unknown"
+    if entry["schema_version"] != AUDIT_SCHEMA_VERSION:
+        return "unknown schema version"
+    if entry["event"] not in ("decision", "correction"):
+        return "unknown event"
+    if entry["split"] not in AUDIT_SPLITS:
+        return "split is not train or tune"
+    for key in ("session_id", "audit_id", "record_id"):
+        if not isinstance(entry[key], str) or not entry[key]:
+            return f"{key} is empty"
+    hashes = ["record_sha256", "split_file_sha256", "sheet_sha256",
+              "prev_hash", "entry_hash"]
+    if entry["event"] == "correction":
+        hashes.append("supersedes")
+        if not str(entry["note"]).strip():
+            return "a correction needs a note"
+    elif entry["supersedes"] is not None:
+        return "a first decision cannot supersede anything"
+    for key in hashes:
+        if not isinstance(entry[key], str) \
+                or not _HEX64.fullmatch(entry[key]):
+            return f"{key} is not a SHA-256 value"
+    if not _is_utc(entry["session_created_at"]) \
+            or not _is_utc(entry["recorded_at"]):
+        return "timestamp is not UTC ISO 8601"
+    if not isinstance(entry["note"], str):
+        return "note is not text"
+    found = _status_of(entry["reasoning"], entry["retrieval"])
+    if found is None or found != entry["status"]:
+        return "labels and status do not agree"
+    return None
+
+
+def read_ledger(path: Any = None) -> list[dict]:
+    """Every entry, after checking the whole file. A missing or empty
+    ledger has no entries. Any fault raises AuditError.
+
+    Each entry carries the hash of the one before it, so editing,
+    removing or reordering an earlier line is noticed. It does NOT
+    notice lines cut from the end, a deleted file, or someone who
+    recalculates all the hashes. Keep the "ledger head" printed by the
+    audit report if you want to detect those."""
+    file = _safe_path(_ledger_path(path))
+    if not file.exists():
+        return []
+    try:
+        text = file.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise AuditError("The audit ledger is corrupt (not UTF-8).") \
+            from None
+    if text and not text.endswith("\n"):
+        raise AuditError("The audit ledger is corrupt (cut-off line).")
+    entries: list[dict] = []
+    previous = _NO_PREVIOUS
+    first: dict[str, str] = {}      # record -> session that decided first
+    latest: dict[tuple, str] = {}   # (session, record) -> newest hash
+    for number, line in enumerate(text.split("\n")[:-1], start=1):
+        try:
+            entry = _strict_json(line)
+        except ValueError:
+            raise AuditError(f"The audit ledger is corrupt (line {number} "
+                             "is not JSON, or repeats a key).") from None
+        problem = _entry_problem(entry)
+        if problem is None and entry["seq"] != number:
+            problem = "sequence number is wrong"
+        if problem is None and (entry["prev_hash"] != previous
+                                or entry["entry_hash"]
+                                != _entry_hash(entry)):
+            problem = "hash chain does not match"
+        if problem is None:
+            key = (entry["session_id"], entry["record_id"])
+            if entry["event"] == "decision":
+                if key in latest:
+                    problem = "two decisions for one session and record"
+                first.setdefault(entry["record_id"], entry["session_id"])
+            elif first.get(entry["record_id"]) != entry["session_id"] \
+                    or latest.get(key) != entry["supersedes"]:
+                problem = "correction does not follow the current decision"
+        if problem:
+            raise AuditError(f"The audit ledger is invalid at line "
+                             f"{number}: {problem}.")
+        latest[key] = previous = entry["entry_hash"]
+        entries.append(entry)
+    return entries
+
+
+def _check_linkage(entries: list[dict], pool: AuditPool) -> None:
+    """Every entry must still describe a record that is really there."""
+    for entry in entries:
+        rid, split = entry["record_id"], entry["split"]
+        item = pool.items.get(rid)
+        if item is None or item.split != split:
+            raise AuditError(f"{rid}: the ledger names a record that is "
+                             f"not in the {split} split.")
+        if entry["split_file_sha256"] != pool.file_hashes[split]:
+            raise AuditError(f"{rid}: the {split} file has changed since "
+                             "this decision.")
+        if entry["record_sha256"] != pool.record_hashes[rid]:
+            raise AuditError(f"{rid}: the record has changed since this "
+                             "decision.")
+
+
+def _append_entries(path: Any, build: Callable[[list], list]) -> list[dict]:
+    """The only writer of the ledger. `build` gets the checked current
+    entries and returns new ones. Old bytes are kept exactly; the file
+    is replaced in one step, under a lock."""
+    file = _safe_path(_ledger_path(path))
+    file.parent.mkdir(parents=True, exist_ok=True)
+    lock = file.with_name(file.name + ".lock")
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except FileExistsError:
+        raise AuditError(f"{lock.name} exists: another audit command is "
+                         "running, or one crashed. Check, then delete "
+                         "it.") from None
+    try:
+        current = read_ledger(file)
+        old = file.read_bytes().decode("utf-8") if file.exists() else ""
+        previous = current[-1]["entry_hash"] if current else _NO_PREVIOUS
+        added = []
+        for seq, fields in enumerate(build(current),
+                                     start=len(current) + 1):
+            entry = {**fields, "schema_version": AUDIT_SCHEMA_VERSION,
+                     "seq": seq, "prev_hash": previous}
+            entry["entry_hash"] = previous = _entry_hash(entry)
+            problem = _entry_problem(entry)
+            if problem:
+                raise AuditError(f"Refusing to write the ledger: "
+                                 f"{problem}.")
+            added.append(entry)
+        _write_text(file, old + "".join(
+            json.dumps(e, sort_keys=True, ensure_ascii=False) + "\n"
+            for e in added))
+        return added
+    finally:
+        os.unlink(lock)
+
+
+def _load_session(map_path: Any, pool: AuditPool) -> dict:
+    """Read audit_map.json and check it against the files as they are."""
+    try:
+        session = _strict_json(_read_text(map_path))
+        if session["schema_version"] != AUDIT_SCHEMA_VERSION \
+                or not session["session_id"] \
+                or not _is_utc(session["created_at"]) \
+                or not session["items"]:
+            raise ValueError
+        records = [(aid, e["record_id"], e["split"], e["record_sha256"],
+                    e["question_sha256"])
+                   for aid, e in session["items"].items()]
+        if not all(isinstance(v, str) for r in records for v in r):
+            raise ValueError
+        size = session["n"]
+        files = dict(session["files"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise AuditError("audit_map.json is missing or invalid.") from None
+    if files != pool.file_hashes:
+        raise AuditError("The split files have changed since this sheet "
+                         "was made. Nothing was recorded.")
+    if type(size) is not int or size != len(records):
+        raise AuditError("audit_map.json does not list the number of "
+                         "records that were sampled. Nothing was recorded.")
+    if len({r[1] for r in records}) != len(records):
+        raise AuditError("audit_map.json lists a record twice.")
+    for aid, rid, split, digest, question in records:
+        item = pool.items.get(rid)
+        if item is None or item.split != split:
+            raise AuditError(f"{rid}: not a record in the train or tune "
+                             "split named. Nothing was recorded.")
+        if digest != pool.record_hashes[rid]:
+            raise AuditError(f"{rid}: the record has changed. Nothing was "
+                             "recorded.")
+        if question != _question_hash(_cell(item.text)):
+            raise AuditError(f"{aid}: audit_map.json pairs a question with "
+                             "a different record. Nothing was recorded.")
+    return session
+
+
+def apply_audit(csv_path: Any, map_path: Any = None,
+                ledger_path: Any = None) -> dict:
+    """Add your finished sheet to the ledger. No split file, manifest or
+    label is changed.
+
+    Every row needs a decision (a label pair, "unsure" or "skip"); an
+    empty cell means unfinished. All rows are added, or none. The same
+    session can be added only once. Returns audit_report()."""
     csv_file = _safe_path(csv_path)
     map_file = _safe_path(map_path if map_path is not None
                           else csv_file.with_name("audit_map.json"))
-    mapping = json.loads(_read_text(map_file))
-    with open(csv_file, encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    if items is None:
-        items = [i for s in read_splits().values() for i in s]
-    by_id = {it.id: it for it in items}
+    pool = load_audit_pool()
+    session = _load_session(map_file, pool)
+    columns, rows, sheet_hash = _read_audit_sheet(csv_file)
+    if columns != AUDIT_COLUMNS:
+        raise AuditError(f"The sheet columns must be {AUDIT_COLUMNS}.")
+    items = session["items"]
     problems = []
-    seen = set()
-    labels: dict[str, tuple[str, str]] = {}
+    decisions: dict[str, tuple] = {}
     for row in rows:
         aid = (row.get("audit_id") or "").strip()
-        reasoning = (row.get("human_reasoning") or "").strip().lower()
-        retrieval = (row.get("human_retrieval") or "").strip().lower()
-        if aid not in mapping:
+        if aid not in items:
             problems.append(f"unknown audit_id '{aid}'")
             continue
-        seen.add(aid)
-        if reasoning not in config.LABEL_REASONING:
-            problems.append(f"{aid}: human_reasoning must be one of "
-                            f"{config.LABEL_REASONING}")
-        if retrieval not in config.LABEL_RETRIEVAL:
-            problems.append(f"{aid}: human_retrieval must be one of "
-                            f"{config.LABEL_RETRIEVAL}")
-        labels[aid] = (reasoning, retrieval)
-        if mapping[aid] not in by_id:
-            problems.append(f"{aid}: item not found in the data")
-    for aid in sorted(set(mapping) - seen):
-        problems.append(f"{aid}: row missing from the CSV")
+        if aid in decisions:
+            problems.append(f"{aid}: appears twice")
+            continue
+        if None in row:         # DictReader's key for surplus cells
+            problems.append(f"{aid}: the row has too many cells")
+        if _question_hash(row.get("question") or "") \
+                != items[aid]["question_sha256"]:
+            problems.append(f"{aid}: the question text was changed")
+        try:
+            decisions[aid] = (*_parse_decision(row.get("human_reasoning"),
+                                               row.get("human_retrieval")),
+                              (row.get("notes") or "").strip())
+        except AuditError as exc:
+            problems.append(f"{aid}: {exc}")
+            decisions[aid] = None
+    problems += [f"{aid}: row missing from the CSV"
+                 for aid in sorted(set(items) - set(decisions))]
     if problems:
         raise AuditError("The audit is not finished:\n  "
                          + "\n  ".join(problems[:30]))
-    confusion: dict[str, dict[str, int]] = {
-        "reasoning": {}, "retrieval": {}}
-    prior_sources: dict[str, int] = {}
-    updated = dict(by_id)
-    for aid, (reasoning, retrieval) in labels.items():
-        old = by_id[mapping[aid]]
-        for kind, before, after in (
-                ("reasoning", old.label_reasoning, reasoning),
-                ("retrieval", old.label_retrieval, retrieval)):
-            key = f"{before}->{after}"
-            confusion[kind][key] = confusion[kind].get(key, 0) + 1
-        src = (old.label_source or "none").split(":")[0]
-        prior_sources[src] = prior_sources.get(src, 0) + 1
-        updated[old.id] = dataclasses.replace(
-            old, label_reasoning=reasoning, label_retrieval=retrieval,
-            label_source="human_audit")
-    n = len(labels)
-    agree = {k: sum(v for key, v in conf.items()
-                    if key.split("->")[0] == key.split("->")[1])
-             for k, conf in confusion.items()}
-    report = {"n_audited": n, "prior_label_sources": prior_sources,
-              "confusion_prior_to_human": confusion,
-              "agreement": {k: agree[k] for k in agree},
-              "note": "Counts only. Human labels override priors."}
-    target = report_path if report_path is not None \
-        else config.AUDIT_DIR / "audit_report.json"
-    _write_text(target, json.dumps(report, indent=2,
-                                   sort_keys=True) + "\n")
-    return [updated[it.id] for it in items], report
+
+    def build(current: list) -> list:
+        _check_linkage(current, pool)
+        if any(e["session_id"] == session["session_id"] for e in current):
+            raise AuditError("This audit session is already in the "
+                             "ledger. Use correct_audit_decision() to "
+                             "change one answer.")
+        now = _utc_now()
+        return [{
+            "event": "decision", "session_id": session["session_id"],
+            "session_created_at": session["created_at"],
+            "recorded_at": now, "audit_id": aid,
+            "record_id": items[aid]["record_id"],
+            "split": items[aid]["split"],
+            "record_sha256": items[aid]["record_sha256"],
+            "split_file_sha256": session["files"][items[aid]["split"]],
+            "sheet_sha256": sheet_hash, "status": status,
+            "reasoning": reasoning, "retrieval": retrieval,
+            "note": note, "supersedes": None}
+            for aid, (status, reasoning, retrieval, note)
+            in sorted(decisions.items())]
+
+    _append_entries(ledger_path, build)
+    return audit_report(ledger_path)
+
+
+def correct_audit_decision(record_id: str, reasoning: str, retrieval: str,
+                           note: str, ledger_path: Any = None) -> dict:
+    """Append a correction. The earlier entry stays in the ledger. A
+    note saying why is required."""
+    status, first, second = _parse_decision(reasoning, retrieval)
+    if not str(note or "").strip():
+        raise AuditError("A correction needs a note saying why.")
+    pool = load_audit_pool()
+
+    def build(current: list) -> list:
+        _check_linkage(current, pool)
+        history = [e for e in current if e["record_id"] == record_id]
+        if not history:
+            raise AuditError(f"{record_id}: there is no decision to "
+                             "correct.")
+        newest = [e for e in history
+                  if e["session_id"] == history[0]["session_id"]][-1]
+        return [{**{k: newest[k] for k in (
+            "session_id", "session_created_at", "audit_id", "record_id",
+            "split", "record_sha256", "split_file_sha256",
+            "sheet_sha256")},
+            "event": "correction", "recorded_at": _utc_now(),
+            "status": status, "reasoning": first, "retrieval": second,
+            "note": str(note).strip(),
+            "supersedes": newest["entry_hash"]}]
+
+    return _append_entries(ledger_path, build)[0]
+
+
+def _effective(entries: list[dict]) -> tuple[dict, dict]:
+    """(first blind decision, decision in force) per record. A later
+    session about the same record is kept but changes neither."""
+    blind: dict[str, dict] = {}
+    current: dict[str, dict] = {}
+    for entry in entries:
+        rid = entry["record_id"]
+        owner = blind.setdefault(rid, entry)
+        if entry["session_id"] == owner["session_id"]:
+            current[rid] = entry
+    return blind, current
+
+
+def reviewed_view(ledger_path: Any = None) -> list[ReviewedItem]:
+    """Train and tune as copies carrying ONLY your labels. Nothing is
+    written.
+
+    The rule for anything that later trains on this view: a label that
+    is not None was chosen by you. Records you skipped or have not
+    reviewed, and a label you were unsure of, are None, so an old guess
+    can never be picked up by mistake. `review` says which case it is:
+    reviewed, unsure, skipped or unreviewed. (The old guesses are still
+    in the split files, unchanged.)"""
+    pool = load_audit_pool()
+    entries = read_ledger(ledger_path)
+    _check_linkage(entries, pool)
+    _, current = _effective(entries)
+    view = []
+    for rid, item in pool.items.items():
+        entry = current.get(rid)
+        if entry is None or entry["status"] == "skipped":
+            view.append(ReviewedItem(
+                dataclasses.replace(item, label_reasoning=None,
+                                    label_retrieval=None,
+                                    label_source=None),
+                "unreviewed" if entry is None else "skipped"))
+        else:
+            known = {
+                name: None if entry[name] == AUDIT_UNSURE else entry[name]
+                for name in ("reasoning", "retrieval")}
+            view.append(ReviewedItem(dataclasses.replace(
+                item, label_reasoning=known["reasoning"],
+                label_retrieval=known["retrieval"],
+                label_source="human_audit"),
+                "unsure" if entry["status"] == "unsure" else "reviewed"))
+    return view
+
+
+def audit_report(ledger_path: Any = None) -> dict:
+    """Counts only (no question text). Agreement compares your FIRST
+    blind decision with the label in the split file, so corrections made
+    after seeing the report cannot improve it."""
+    pool = load_audit_pool()
+    entries = read_ledger(ledger_path)
+    _check_linkage(entries, pool)
+    blind, _ = _effective(entries)
+    confusion: dict = {"reasoning": {}, "retrieval": {}}
+    unsure = {"reasoning": 0, "retrieval": 0}
+    sources: dict[str, int] = {}
+    skipped = 0
+    for rid, entry in blind.items():
+        old = pool.items[rid]
+        key = (old.label_source or "none").split(":")[0]
+        sources[key] = sources.get(key, 0) + 1
+        if entry["status"] == "skipped":
+            skipped += 1
+            continue
+        for name, before in (("reasoning", old.label_reasoning),
+                             ("retrieval", old.label_retrieval)):
+            if entry[name] == AUDIT_UNSURE:
+                unsure[name] += 1
+                continue
+            pair = f"{before}->{entry[name]}"
+            confusion[name][pair] = confusion[name].get(pair, 0) + 1
+    return {
+        "n_audited": len(blind), "n_skipped": skipped,
+        "n_unsure": unsure, "prior_label_sources": sources,
+        "confusion_prior_to_human": confusion,
+        "agreement": {
+            name: sum(v for pair, v in table.items()
+                      if pair.split("->")[0] == pair.split("->")[1])
+            for name, table in confusion.items()},
+        "compared": {name: sum(table.values())
+                     for name, table in confusion.items()},
+        "n_sessions": len({e["session_id"] for e in entries}),
+        "n_corrections": sum(e["event"] == "correction" for e in entries),
+        "ledger_entries": len(entries),
+        "ledger_head": entries[-1]["entry_hash"] if entries else None,
+        "note": ("Counts only. These are one author's labels, not "
+                 "objective ground truth.")}
 
 
 # ===================================================================
@@ -1373,11 +1889,51 @@ def _content_digest(ids: list, texts: list) -> str:
     return digest.hexdigest()
 
 
-def _chroma_client(kb_path: Path) -> Any:
+def protect_env_file() -> None:
+    """Stop ChromaDB's settings from reading a .env file.
+
+    ChromaDB's Settings class reads .env from the current folder as soon
+    as ChromaDB is imported. The project needs nothing from it, and .env
+    holds the API key. This makes the settings library skip env files for
+    ChromaDB's own classes only: other libraries, ordinary environment
+    variables and live mode's own key loading are not affected. It must
+    run BEFORE ChromaDB is first imported.
+
+    It replaces one private method of pydantic-settings. If that method
+    is gone, this refuses instead of letting .env be read unnoticed."""
+    from pydantic_settings import DotEnvSettingsSource
+
+    original = DotEnvSettingsSource.__dict__.get("_read_env_files")
+    if original is None:
+        raise DataPrepError(
+            "The settings library has changed, so .env cannot be "
+            "protected. ChromaDB is not loaded.")
+    if getattr(original, "skips_chromadb", False):
+        return                                  # already in place
+
+    def read_env_files(source: Any) -> Any:
+        if any(cls.__module__.split(".")[0] == "chromadb"
+               for cls in source.settings_cls.__mro__):
+            return {}
+        return original(source)
+
+    read_env_files.skips_chromadb = True
+    DotEnvSettingsSource._read_env_files = read_env_files
+
+
+def _chromadb() -> Any:
+    """The only way this module imports ChromaDB."""
+    protect_env_file()
     import chromadb
+    return chromadb
+
+
+def _chroma_client(kb_path: Path) -> Any:
+    chromadb = _chromadb()
     from chromadb.config import Settings
     return chromadb.PersistentClient(
-        path=str(kb_path), settings=Settings(anonymized_telemetry=False))
+        path=str(kb_path),
+        settings=Settings(_env_file=None, anonymized_telemetry=False))
 
 
 def _store(kb_path: Path, ids: list, texts: list, metas: list,
@@ -1497,6 +2053,7 @@ def build_handbook_kb(embed: Optional[Embedder] = None, kb_dir: Any = None,
 def _release_chroma(client: Any) -> None:
     """Let go of Chroma's file handles (matters on Windows)."""
     try:
+        _chromadb()
         from chromadb.api.client import SharedSystemClient
         SharedSystemClient.clear_system_cache()
     except Exception:
@@ -1511,10 +2068,7 @@ def check_kb(kb_dir: Any = None) -> list[str]:
     if not manifest_file.exists():
         return ["kb/manifest.json is missing"]
     manifest = json.loads(_read_text(manifest_file))
-    import chromadb
-    from chromadb.config import Settings
-    client = chromadb.PersistentClient(
-        path=str(kb_path), settings=Settings(anonymized_telemetry=False))
+    client = _chroma_client(kb_path)
     problems = []
     try:
         collection = client.get_collection(
@@ -1589,6 +2143,9 @@ class HandbookRetriever:
         except DataPrepError as exc:
             self.close()
             raise RetrievalUnavailable(str(exc)) from None
+        # Real search timing only with the local model; an injected
+        # embedder is a test double.
+        self.timing_source = "fake" if injected else "real"
         self.provenance = {
             "name": "HandbookRetriever",
             "embedder": "injected" if injected else "local-minilm",
@@ -1868,7 +2425,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--exclude-ids", help="JSON list or overlap report")
     sub.add_parser("audit-template", help="header-only audit.csv")
     sub.add_parser("audit-sample", help="make the blind audit")
-    p = sub.add_parser("apply-audit", help="apply your finished audit")
+    p = sub.add_parser("apply-audit",
+                       help="add your finished audit to the ledger")
     p.add_argument("csv")
     sub.add_parser("kb", help="build the knowledge base")
     sub.add_parser("kb-handbook", help="build a handbook-only knowledge base")
@@ -1923,16 +2481,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     elif args.command == "audit-template":
         print(f"Wrote {write_audit_template()}")
     elif args.command == "audit-sample":
-        mapping = audit_sample(
-            [i for s in read_splits().values() for i in s])
+        mapping = audit_sample(config.AUDIT_SIZE)
         print(f"Wrote an audit of {len(mapping)} items. Do NOT open "
               f"audit_map.json until you have finished labelling.")
     elif args.command == "apply-audit":
-        items, report = apply_audit(args.csv)
-        splits = {s: [i for i in items if i.split == s]
-                  for s in config.NON_TEST_SPLITS}
-        write_splits(splits)
-        print(json.dumps(report, indent=2, sort_keys=True))
+        print(json.dumps(apply_audit(args.csv), indent=2, sort_keys=True))
     elif args.command == "kb":
         splits = read_splits()
         print(json.dumps(build_kb(
