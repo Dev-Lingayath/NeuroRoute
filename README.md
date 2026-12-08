@@ -790,6 +790,8 @@ These are planned items, not claims about current functionality. The project spe
 
 Claude Code was used as an AI coding assistant for substantial portions of the implementation, tests, documentation, synthetic handbook content, and development datasets. The author reviewed and approved some work; other files or components remain marked for review in the project history.
 
+AI assistance does not move responsibility. The author set the requirements, approves what is committed and is responsible for the submitted work and its validation. Approval is not a line-by-line code review, and nothing here should be read as validated unless it is reported as measured or reviewed.
+
 In particular:
 
 - The fictional Acme handbook is AI-drafted synthetic content.
@@ -864,6 +866,7 @@ In particular:
 - On 8 December 2026 (high-risk search experiment), Claude Code added an optional source filter to the search class (`data_prep.py`, unused by the application), `evaluate.py kb-risk-search`, tests in `tests/test_kb_trial.py` and `tests/test_verification.py`, and the related report and README text.
 - On 8 December 2026 (four-phase batch), Claude Code added handbook terms to retrieval routing (`config.py`, `router.py`), the offline benchmark and status commands (`evaluate.py`), the results page and image upload (`app.py`), the bank-decision command and the test-item image field (`data_prep.py`), image input (`llm_client.py`), vision in the fixed pipelines (`executor.py`), new `tests/test_workflow.py` and `tests/test_multimodal.py`, additions to `tests/test_integration.py` and `test_llm_client.py`, one changed example in `tests/test_complexity.py`, and the related documents.
 - On 8 December 2026 (submission), Claude Code added the status-by-phase table and the model download step to this README, updated `docs/FINAL_DEMO_SCRIPT.md` and `docs/SUBMISSION_READINESS.md`, repaired two garbled folder names in the demo script, and narrowed one `.gitignore` rule.
+- On 8 December 2026, at the author's instruction, Claude Code changed the wording and layout of the React front end: the new `frontend/src/lib/words.ts`; `frontend/src/App.tsx`; the `AnswerCard`, `CommandHero`, `Dashboards`, `DecisionSummary`, `ExecutionView`, `Intelligence`, `Journey`, `LiveProgress`, `ModeBadge`, `Overview`, `Safety`, `Shared` and `Traces` components; `dashboard.ts`, `decision.ts`, `execution.ts` and `lifecycle.ts` in `frontend/src/lib/`; one expected phrase in `tests/test_react_decision.py`; and this section. No backend code, API, dataset or metric was changed. The same assistant reviewed the change; there was no independent review.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
 

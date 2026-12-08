@@ -22,6 +22,7 @@ import { getStatus, type Example, type QueryResult, type ServerStatus } from '@/
 import { chips, emptyProgress, streamQuery, type Progress, type Verdict } from '@/lib/stream'
 import { LiveProgress } from '@/components/LiveProgress'
 import { evidenceUnavailable } from '@/lib/execution'
+import { statusWord } from '@/lib/words'
 import {
   browserStorage, clearHistory, loadHistory, saveConversation, titleOf, type StoredConversation,
 } from '@/lib/history'
@@ -110,7 +111,7 @@ export default function App() {
       .then((value) => { setStatus(value); setStatusError(null) })
       .catch(() => {
         setStatus(null)
-        setStatusError('The status check failed, so the mode and configuration are unknown. Start the API, then retry.')
+        setStatusError('The status check failed, so the mode and configuration are unavailable. Start the API, then retry.')
       })
       .finally(() => setChecking(false))
   }, [])
@@ -376,7 +377,7 @@ export default function App() {
                 </ul>
                 <p className="text-center text-xs text-muted-foreground">
                   {status?.mode === 'live' ? 'Live mode sends your question to Google. Use fictional data only.'
-                    : status?.mode === 'offline' ? 'In demo mode the suggestions and plain arithmetic get replies.'
+                    : status?.mode === 'offline' ? 'Offline demonstration mode: suggested requests and arithmetic return responses.'
                       : checking ? 'Checking the backend…' : 'Suggestions appear when the backend is connected.'}
                 </p>
               </div>
@@ -391,7 +392,7 @@ export default function App() {
                 <div key={turn.id} data-turn={turn.id} className="space-y-4">
                   <h2 className="sr-only">Request and answer</h2>
                   <p className="sr-only" role="status">
-                    {turn.result ? `Answer received: ${turn.result.status.replaceAll('_', ' ')}` : ''}
+                    {turn.result ? `Result received: ${statusWord(turn.result.status)}` : ''}
                   </p>
                   <div className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-secondary px-4 py-2.5 text-base break-words whitespace-pre-wrap">
                     {turn.question}
@@ -433,7 +434,7 @@ export default function App() {
                             {working(turn.progress)}…
                           </p>
                           <details className="fold text-xs">
-                            <summary className="text-muted-foreground">Show live steps</summary>
+                            <summary className="text-muted-foreground">Show execution steps</summary>
                             <div className="mt-2"><LiveProgress progress={turn.progress ?? emptyProgress()} running /></div>
                           </details>
                         </>

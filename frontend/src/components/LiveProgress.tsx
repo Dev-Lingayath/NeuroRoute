@@ -1,15 +1,16 @@
 import { LoaderCircle } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { isCheckKind, NO_EVIDENCE_MODEL, sourceOf, SOURCE_SHORT } from '@/lib/execution'
+import { nodeName } from '@/lib/words'
 import { chips, historyProblems, type ChipState, type Progress } from '@/lib/stream'
 
 const SYMBOL: Record<ChipState, string> = { waiting: '·', running: '…', succeeded: '✓', failed: '✕', skipped: '↷' }
 const LABEL: Record<ChipState, string> = {
-  waiting: 'No event yet', running: 'Running', succeeded: 'Passed', failed: 'Failed', skipped: 'Skipped',
+  waiting: 'Pending', running: 'Running', succeeded: 'Passed', failed: 'Failed', skipped: 'Skipped',
 }
 // Only a check can pass; anything else that finished ran.
 const labelOf = (state: ChipState, kind: string) =>
-  state === 'succeeded' && !isCheckKind(kind) ? 'Ran' : LABEL[state]
+  state === 'succeeded' && !isCheckKind(kind) ? 'Completed' : LABEL[state]
 const TONE: Record<ChipState, string> = {
   waiting: 'border-dashed text-muted-foreground',
   running: 'border-primary text-primary',
@@ -42,18 +43,18 @@ export function LiveProgress({ progress, running, noEvidenceModel = false }: {
         <ul className="flex flex-wrap gap-1.5">
           {items.map((chip) => noEvidenceModel && chip.id === 'nli_check' && chip.state === 'failed' ? (
             <li key={chip.id} className="rounded-md border border-warning/60 px-2 py-1 text-warning">
-              {chip.id}: {NO_EVIDENCE_MODEL}
+              {nodeName(chip.id)}: {NO_EVIDENCE_MODEL}
             </li>
           ) : (
             <li key={chip.id} className={`rounded-md border px-2 py-1 ${TONE[chip.state]}`}
-              title={`${chip.id}: ${labelOf(chip.state, chip.kind)}${chip.added ? ' (added after the plan)' : ''}`}>
-              <span aria-hidden>{SYMBOL[chip.state]}</span> {chip.id}
+              title={`${nodeName(chip.id)}: ${labelOf(chip.state, chip.kind)}${chip.added ? ' (added after the plan)' : ''}`}>
+              <span aria-hidden>{SYMBOL[chip.state]}</span> {nodeName(chip.id)}
               <span className="sr-only"> {labelOf(chip.state, chip.kind)}</span>
               {chip.attempts > 1 && <span> ×{chip.attempts}</span>}
               {chip.earlier && <span> · earlier attempt: {labelOf(chip.earlier, chip.kind).toLowerCase()}</span>}
               {chip.added && <span> · added</span>}
               {chip.durationMs !== null && <span className="text-muted-foreground"> · {chip.durationMs} ms</span>}
-              {chip.source && <span className="text-muted-foreground"> · {SOURCE_SHORT[sourceOf(chip.source)]}</span>}
+              {chip.source && chip.source !== 'real' && <span className="text-muted-foreground"> · {SOURCE_SHORT[sourceOf(chip.source)]}</span>}
             </li>
           ))}
         </ul>
@@ -64,7 +65,7 @@ export function LiveProgress({ progress, running, noEvidenceModel = false }: {
       )}
       {problems.length > 0 && (
         <p role="alert" className="rounded-md border border-warning/50 p-2 text-warning">
-          {running ? 'Possible gap: ' : 'These events are NOT a complete record of the execution: '}
+          {running ? 'Possible gap: ' : 'These events are not a complete record of the execution: '}
           {problems.join('; ')}.
         </p>
       )}

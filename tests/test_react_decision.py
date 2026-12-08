@@ -179,7 +179,7 @@ def test_the_graph_view_words_a_missing_evidence_model_the_same_way(api, tmp_pat
 def test_the_handbook_request_shows_search_but_no_verification(api, summary):
     got = summary(*scenario(api, THREE))
     assert got["retrieval"]["used"] is True and got["retrieval"]["sources"]
-    assert got["verification"]["headline"] == "Not independently verified"
+    assert got["verification"]["headline"] == "Independent verification not performed"
     assert any("similarity" in x for x in got["limitations"])
 
 

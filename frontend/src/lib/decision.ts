@@ -166,7 +166,7 @@ export function decisionSummary(r: QueryResult, question: string, rows: SafetyRo
       override, reasons,
     },
     executed, notExecuted, simulated, genuine, retrieval,
-    verification: { verified, headline: verified ? 'Accepted by the backend' : 'Not independently verified', rows: vrows },
+    verification: { verified, headline: verified ? 'Accepted by the backend' : 'Independent verification not performed', rows: vrows },
     escalation: {
       count: r.escalations.length,
       items: [

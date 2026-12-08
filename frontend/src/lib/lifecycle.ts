@@ -7,8 +7,8 @@ export type Disposition =
   | 'passed' | 'failed' | 'skipped' | 'unavailable' | 'not_measured' | 'human_review' | 'info'
 
 export const DISPOSITION_LABEL: Record<Disposition, string> = {
-  passed: 'PASSED', failed: 'FAILED', skipped: 'SKIPPED', unavailable: 'UNAVAILABLE',
-  not_measured: 'NOT MEASURED', human_review: 'HUMAN REVIEW REQUIRED', info: 'RECORDED',
+  passed: 'Passed', failed: 'Failed', skipped: 'Skipped', unavailable: 'Unavailable',
+  not_measured: 'Not measured', human_review: 'Human review required', info: 'Recorded',
 }
 
 // `badge` replaces the disposition's word on screen; the disposition stays.
@@ -99,7 +99,7 @@ export function safetyRows(r: QueryResult): SafetyRow[] {
     (!verifier || verifier.status === 'n/a')
   if (neverPlanned) {
     rows.push({ id: 'verify', label: 'Verification', disposition: 'skipped', value: NOT_IN_ROUTE,
-      detail: null, badge: 'NOT IN ROUTE' })
+      detail: null, badge: 'Not in route' })
   } else if (!verifier && !verify) {
     rows.push({ id: 'verify', label: 'Verification', disposition: 'skipped',
       value: inGraph(r, 'verify') ? 'Not reached' : 'Not recorded', detail: null })

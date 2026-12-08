@@ -4,7 +4,7 @@
 import { Button } from '@/components/ui/button'
 import { Chip, DataTable, Fold, LoadError, Loading, Panel, StatusPill, useLoad } from '@/components/Shared'
 import { getOverview, getTraces, type OriginCounts } from '@/lib/api'
-import { componentSource, COMPONENT_LABEL, fmtWall, fmtWhen, NOT_MEASURED } from '@/lib/dashboard'
+import { componentSource, COMPONENT_LABEL, fmtWall, fmtWhen } from '@/lib/dashboard'
 
 function Metric({ label, value, note }: { label: string; value: string | number; note?: string }) {
   return (
@@ -103,7 +103,7 @@ export function OverviewView() {
         <div>
           <h2 className="text-xl font-semibold">What has actually run</h2>
           <p className="text-sm text-muted-foreground">
-            {data.mode === 'live' ? 'Live mode.' : 'Offline demonstration: model replies are scripted.'} Nothing here is an estimate.
+            {data.mode === 'live' ? 'Live mode.' : 'Offline demonstration mode: model responses are simulated.'}
           </p>
         </div>
         <Button size="sm" variant="outline" onClick={reload}>Refresh</Button>
@@ -119,7 +119,7 @@ export function OverviewView() {
       <Recent />
 
       <Fold title={`Component readiness: ${readiness.real} of ${readiness.total} real and available`}>
-        <p className="text-xs text-muted-foreground">The rest are scripted, mocked, off, unavailable or not built. See Components for the detail.</p>
+        <p className="text-xs text-muted-foreground">The rest are simulated, off, unavailable or not built. See Components for the detail.</p>
         <ul className="grid gap-1 sm:grid-cols-2">
           {readiness.rows.map((r) => {
             const s = componentSource(r.source)
@@ -169,16 +169,16 @@ export function OverviewView() {
             {timing.length ? (
               <DataTable caption="Request wall time by data source" rows={timing.map(([src, t]) => ({
                 source: src, 'requests timed': t.n, fastest: fmtWall(t.min), median: fmtWall(t.median), slowest: fmtWall(t.max) }))} />
-            ) : <p className="text-sm text-warning">{NOT_MEASURED}: no trace recorded a wall time.</p>}
+            ) : <p className="text-sm text-warning">Not measured: no trace recorded a wall time.</p>}
             <p className="text-xs text-muted-foreground">{data.latency.note}</p>
           </Panel>
           <Panel title="Node timing evidence">
             {data.node_timing.rows.length ? (
               <DataTable caption="Node timings by kind of component" rows={data.node_timing.rows} />
-            ) : <p className="text-sm text-warning">{NOT_MEASURED}: no node record has a timing yet.</p>}
+            ) : <p className="text-sm text-warning">Not measured: no node record has a timing yet.</p>}
             <p className="text-xs text-muted-foreground">
               Only real components, and only once there are {data.node_timing.min_real_samples} timings, count toward a latency
-              estimate. Scripted and fake timings are shown for transparency and are never model latency.
+              estimate. Simulated timings are shown for reference and are not model latency.
             </p>
           </Panel>
         </>

@@ -18,10 +18,10 @@ export function CommandHero({ mode, lastGraph, onStart }: {
             Every request gets its own pathway, and you can see why.
           </h2>
           <p className="mt-1.5 text-[0.9375rem] text-muted-foreground">
-            A prototype.{' '}
-            {mode === 'offline' ? 'In this offline demonstration model replies are scripted; routing, checks and search are real code.'
+            Prototype.{' '}
+            {mode === 'offline' ? 'Offline demonstration mode: model responses are simulated; routing, checks and search run locally.'
               : mode === 'live' ? 'Live mode is on: questions are sent to Google. Use fictional data only.'
-                : 'The backend mode is not known.'}
+                : 'Backend status unavailable.'}
           </p>
           <Button size="lg" className="mt-3" onClick={onStart}>Send a request</Button>
         </div>

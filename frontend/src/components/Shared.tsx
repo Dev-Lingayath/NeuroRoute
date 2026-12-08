@@ -1,6 +1,7 @@
 // Small pieces shared by the dashboard views.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
+import { plain, statusWord } from '@/lib/words'
 import { cn } from 'cn'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -84,7 +85,7 @@ const STATUS_TONE: Record<string, string> = {
 export function StatusPill({ status }: { status: string }) {
   return (
     <span className={cn('rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap', STATUS_TONE[status] ?? 'text-muted-foreground')}>
-      {status.replaceAll('_', ' ')}
+      {statusWord(status)}
     </span>
   )
 }
@@ -113,7 +114,7 @@ export function DataTable({ rows, caption }: { rows: Record<string, unknown>[]; 
               {columns.map((c) => (
                 <td key={c} className="py-2 pr-4 break-words">
                   {row[c] === undefined || row[c] === null ? '—'
-                    : typeof row[c] === 'object' ? JSON.stringify(row[c]) : String(row[c])}
+                    : typeof row[c] === 'object' ? JSON.stringify(row[c]) : plain(String(row[c]))}
                 </td>
               ))}
             </tr>

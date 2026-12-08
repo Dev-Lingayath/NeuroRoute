@@ -11,9 +11,10 @@ import { Button } from '@/components/ui/button'
 import type { QueryResult } from '@/lib/api'
 import {
   buildExecutionGraph, CATEGORY_LABEL, fmtMs, NO_EVIDENCE_MODEL, SOURCE_LABEL, SOURCE_NOTE, SOURCE_SHORT,
-  isCheckKind, sourceOf, spanMs, stateLabel, stateOf, STATE_LABEL, STATE_SYMBOL, stateCounts, summaryPairs, timeline,
+  isCheckKind, liveFailure, sourceOf, spanMs, stateLabel, stateOf, STATE_LABEL, STATE_SYMBOL, stateCounts, summaryPairs, timeline,
   type ExecGraph, type ExecNode, type NodeState, type SourceKind,
 } from '@/lib/execution'
+import { nodeName, plain, statusWord } from '@/lib/words'
 
 const W = 184, H = 78, GAP_X = 48, GAP_Y = 20, PAD = 14
 
@@ -109,13 +110,14 @@ function Diagram({ graph, selected, onSelect, replay }: {
                 {node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label}
               </text>
               <text x={x + 12} y={y + 45} fontSize="12.5" className={cn('fill-current', STATE_TEXT[node.unavailable ? 'no_record' : node.state])}>
-                {node.unavailable ? 'Unavailable' : `${STATE_SYMBOL[node.state]} ${stateLabel(node.state, node.kind)}`}
+                {node.unavailable ? 'Unavailable' : `${STATE_SYMBOL[node.state]} ${liveFailure(node.state, node.kind, source) ? 'Request failed' : stateLabel(node.state, node.kind)}`}
                 {node.earlierFailed > 0 && !node.unavailable ? ` (+${node.earlierFailed} earlier failed)` : ''}
               </text>
               <text x={x + 12} y={y + 64} fontSize="12" className={source && !node.unavailable ? SOURCE_TEXT[source] : 'fill-muted-foreground'}>
                 {node.unavailable ? 'no evidence model connected'
                   : replay ? (source ? SOURCE_SHORT[source] : '')
-                    : `${source ? SOURCE_SHORT[source] : 'NO RECORD'} · ${fmtMs(node.runs.at(-1)?.ms)}`}
+                    : node.state === 'not_reached' ? 'Did not run' : [source ? (liveFailure(node.state, node.kind, source) ? 'Live model' : SOURCE_SHORT[source]) : 'No record', fmtMs(node.runs.at(-1)?.ms)]
+                      .filter(Boolean).join(' · ')}
               </text>
               {!node.planned && (
                 <text x={x + W - 10} y={y + 64} textAnchor="end" fontSize="12" className="fill-warning">escalation</text>
@@ -160,13 +162,13 @@ function Inspector({ node }: { node: ExecNode | undefined }) {
   return (
     <div className="space-y-3 text-sm">
       <p className="font-semibold">
-        {node.label} <span className="font-normal text-muted-foreground">· kind: {node.kind} · {CATEGORY_LABEL[node.category]}</span>
+        {node.label} <span className="font-normal text-muted-foreground">· {CATEGORY_LABEL[node.category]}</span>
       </p>
       {node.category === 'other' && (
         <p className="text-warning">This build does not recognise the kind "{node.kind}". It is shown as recorded and nothing is assumed about it.</p>
       )}
       <p className="text-xs text-muted-foreground">
-        Needs: {node.needs.length ? node.needs.join(', ') : 'nothing (a starting node)'}
+        Needs: {node.needs.length ? node.needs.map(nodeName).join(', ') : 'nothing (a starting step)'}
         {node.missingNeeds.length > 0 && <span className="text-warning"> · also names {node.missingNeeds.join(', ')}, which is not in this graph</span>}
         {' · '}{node.planned ? 'part of the composed plan' : 'added by an escalation'}
         {' · '}{node.inFinalPath ? 'in the final path' : 'not in the final path'}
@@ -190,10 +192,10 @@ function Inspector({ node }: { node: ExecNode | undefined }) {
                 attempt {run.attempt ?? '?'} · escalation {run.escalation ?? '?'} · starts at {fmtMs(run.started_ms)} · took {fmtMs(run.ms)}
               </span>
             </div>
-            {run.reason && <p className="text-xs">Reason: {run.reason}</p>}
+            {run.reason && <p className="text-xs">Reason: {plain(run.reason)}</p>}
             {run.error && <p className="text-xs text-destructive">Error: {run.error}</p>}
-            <Pairs title="Input (counts and ids only)" data={run.input} source={source} />
-            <Pairs title="Output (counts and ids only)" data={run.output} source={source} />
+            <Pairs title="Input summary" data={run.input} source={source} />
+            <Pairs title="Output summary" data={run.output} source={source} />
             {source !== 'real' && <p className="text-xs text-muted-foreground">{SOURCE_NOTE[source]}</p>}
           </div>
         )
@@ -209,8 +211,8 @@ function Timeline({ result, unavailable }: { result: QueryResult; unavailable: s
     <section className="rounded-lg border bg-card p-3">
       <h3 className="mb-1 text-sm font-semibold">Timeline</h3>
       <p className="mb-2 text-xs text-muted-foreground">
-        Start offset and duration of each recorded run. Span covered: {fmtMs(spanMs(result))}. A scripted node's
-        time is the time to read a stored reply, not model latency.
+        Start offset and duration of each recorded run. Span covered: {fmtMs(spanMs(result))}. Simulated
+        components do not reflect model latency.
       </p>
       <ul className="space-y-1">
         {bars.map((bar) => (
@@ -284,13 +286,13 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
   return (
     <div className="space-y-3" data-testid="execution-view">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <Badge variant="outline">{result.status.replaceAll('_', ' ')}</Badge>
+        <Badge variant="outline">{statusWord(result.status)}</Badge>
         <span className="font-semibold">{result.graph?.final_name ?? 'Graph'}</span>
         <Chip>{graph.mode === 'dynamic' ? 'composed dynamically' : graph.mode === 'preset' ? 'preset graph' : `mode: ${graph.mode}`}</Chip>
         <Chip>{graph.nodes.length} nodes</Chip>
         <Chip>{graph.runCount} recorded runs</Chip>
         {graph.attempts > 1 && <Chip tone="border-warning/60 text-warning">{graph.attempts} attempts (escalated)</Chip>}
-        {result.mode === 'offline' && <Chip tone="border-warning/60 text-warning">offline demonstration</Chip>}
+        {result.mode === 'offline' && <Chip tone="border-warning/60 text-warning">Offline demonstration mode</Chip>}
       </div>
 
       <ul className="flex flex-wrap gap-2 text-xs" aria-label="Node state counts">
@@ -321,14 +323,14 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
                 <Button size="sm" variant="ghost" onClick={() => { setStep(null); setPlaying(false) }}><X aria-hidden /> Close replay</Button>
               </>
             )}
-            <p className="text-xs text-muted-foreground">A reconstruction of the recorded execution: not live and not real time.</p>
+            <p className="text-xs text-muted-foreground">Replayed from the execution record. Not live.</p>
           </div>
           <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5" aria-label="Recorded runs in order">
             {runs.map((run, i) => {
               const state = stateOf(run.status)
               const off = unavailable.some((n) => n.id === run.node)
               const ahead = step !== null && i > step
-              const retry = i > 0 && (run.attempt ?? 1) !== (runs[i - 1].attempt ?? 1)
+              const retry = i > 0 && state !== 'not_reached' && (run.attempt ?? 1) > (runs[i - 1].attempt ?? 1)
               return (
                 <li key={i} className="flex items-center gap-1.5">
                   {retry && <span className="text-xs font-semibold text-warning">↻ retry, attempt {run.attempt}</span>}
@@ -345,7 +347,7 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
           </ol>
           <p className="text-xs" aria-live="polite">
             {now
-              ? `Step ${step! + 1} of ${runs.length}, attempt ${now.attempt ?? '?'}: ${now.label || now.kind}, ${unavailable.some((n) => n.id === now.node) ? 'unavailable' : stateLabel(stateOf(now.status), String(now.kind)).toLowerCase()}.${now.reason ? ` Recorded reason: ${now.reason}` : ''}`
+              ? `Step ${step! + 1} of ${runs.length}, attempt ${now.attempt ?? '?'}: ${now.label || now.kind}, ${unavailable.some((n) => n.id === now.node) ? 'unavailable' : stateLabel(stateOf(now.status), String(now.kind)).toLowerCase()}.${now.reason ? ` Recorded reason: ${plain(now.reason)}` : ''}`
               : <span className="text-muted-foreground">Press replay, or pick a step.</span>}
           </p>
         </section>
@@ -358,9 +360,8 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
 
       {sourcesSeen.some((s) => s !== 'real') && (
         <p className="rounded-lg border border-warning/40 p-2 text-xs">
-          <span className="font-semibold text-warning">Not everything here is real.</span>{' '}
-          Nodes marked SCRIPTED, FAKE or UNKNOWN did not run as a real component in this request. A passing format or
-          calculator check is real code. A scripted reply is text from a demonstration script.
+          <span className="font-semibold text-warning">Includes simulated components.</span>{' '}
+          Steps marked Simulated or Simulator did not call a model. Format, arithmetic and search steps run locally.
         </p>
       )}
 
@@ -370,7 +371,7 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
       </section>
 
       <details className="fold rounded-lg border bg-card p-3">
-        <summary className="text-sm font-semibold">Nodes in canonical order</summary>
+        <summary className="text-sm font-semibold">All components</summary>
         <div className="mt-2 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="text-muted-foreground">
@@ -383,13 +384,12 @@ export function ExecutionView({ result }: { result: QueryResult | null }) {
                   <td className="pr-3">
                     <button type="button" aria-pressed={n.id === selected}
                       className="rounded text-left underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={(event) => { event.stopPropagation(); setSelected(n.id === selected ? null : n.id) }}>{n.label}</button>{' '}
-                    <span className="text-muted-foreground">({n.kind})</span>
+                      onClick={(event) => { event.stopPropagation(); setSelected(n.id === selected ? null : n.id) }}>{n.label}</button>
                   </td>
                   <td className={cn('pr-3', STATE_TEXT[n.unavailable ? 'no_record' : n.state])}>{stateText(n)}</td>
-                  <td className="pr-3">{n.source && !n.unavailable ? SOURCE_SHORT[n.source] : '—'}</td>
+                  <td className="pr-3">{n.source && !n.unavailable ? SOURCE_LABEL[n.source] : '—'}</td>
                   <td className="pr-3">{fmtMs(n.runs.at(-1)?.ms)}</td>
-                  <td className="text-muted-foreground">{n.needs.join(', ') || '—'}</td>
+                  <td className="text-muted-foreground">{n.needs.map(nodeName).join(', ') || '—'}</td>
                 </tr>
               ))}
             </tbody>

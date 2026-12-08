@@ -9,9 +9,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import type { QueryResult } from '@/lib/api'
 import { decisionSummary } from '@/lib/decision'
 import {
-  answerOrigin, evidenceUnavailable, fmtMs, SOURCE_SHORT, sourceOf, spanMs, stateLabel, stateOf, STATE_SYMBOL, usageRows,
+  answerOrigin, evidenceUnavailable, fmtMs, liveFailure, SOURCE_SHORT, sourceOf, spanMs, stateLabel, stateOf, STATE_SYMBOL, usageRows,
 } from '@/lib/execution'
 import { safetyRows } from '@/lib/lifecycle'
+import { plain, reasonText, statusWord } from '@/lib/words'
 
 const SOURCE_TONE = { real: 'text-success', scripted: 'text-scripted', fake: 'text-scripted', unknown: 'text-muted-foreground' }
 
@@ -46,7 +47,7 @@ function Pathway({ result }: { result: QueryResult }) {
         const state = stateOf(run.status)
         const unavailable = noModel && run.kind === 'nli_check' && run.status === 'failed'
         const source = sourceOf(run.source)
-        const newAttempt = i > 0 && (run.attempt ?? 1) !== (runs[i - 1].attempt ?? 1)
+        const newAttempt = i > 0 && state !== 'not_reached' && (run.attempt ?? 1) > (runs[i - 1].attempt ?? 1)
         return (
           <li key={i} className="flex items-center">
             {i > 0 && (
@@ -61,8 +62,9 @@ function Pathway({ result }: { result: QueryResult }) {
                     : state === 'succeeded' ? 'border-success/50' : 'border-dashed')}>
               <span className="font-semibold">{run.label || run.kind}</span>
               <span className={cn('block', unavailable ? 'text-warning' : state === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>
-                {unavailable ? 'Unavailable' : `${STATE_SYMBOL[state]} ${stateLabel(state, String(run.kind))}`}
-                {!unavailable && <span className={SOURCE_TONE[source]}> {SOURCE_SHORT[source]}</span>}
+                {unavailable ? 'Unavailable'
+                  : `${STATE_SYMBOL[state]} ${liveFailure(state, String(run.kind), source) ? 'Live model request failed' : stateLabel(state, String(run.kind))}`}
+                {!unavailable && state !== 'not_reached' && state !== 'skipped' && <span className={SOURCE_TONE[source]}> {SOURCE_SHORT[source]}</span>}
               </span>
             </span>
           </li>
@@ -95,13 +97,9 @@ export function DecisionSummary({ result, question, events, onGraph, onTrace, on
     <Collapsible data-testid="decision-summary">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <CollapsibleTrigger className="group flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm text-muted-foreground outline-none transition-colors hover:border-primary/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-        How this answer was produced
+        Technical details
         <ChevronDown aria-hidden className="size-4 transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none" />
       </CollapsibleTrigger>
-        <p className="text-xs text-muted-foreground" data-testid="route-line">
-          <span className="font-semibold text-primary">{path}</span>
-          {retries > 0 && <span className="text-warning">, escalated {times}</span>}
-        </p>
       </div>
       <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
         <div className="surface mt-3 space-y-4 p-5">
@@ -121,17 +119,17 @@ export function DecisionSummary({ result, question, events, onGraph, onTrace, on
               <p className="font-semibold">{d.pathway.name}{d.pathway.finalName ? ` → ${d.pathway.finalName}` : ''}</p>
               {d.pathway.override && <p className="text-xs font-medium text-destructive">{d.pathway.override}</p>}
               {d.pathway.reasons.length
-                ? <ul className="text-xs">{d.pathway.reasons.map((x) => <li key={x}>{x}</li>)}</ul>
+                ? <ul className="text-xs">{d.pathway.reasons.map((x) => <li key={x}>{plain(x)}</li>)}</ul>
                 : <p className="text-xs text-muted-foreground">No routing record for this request.</p>}
             </Section>
 
             <Section title="Safety" hint="Does a person need to check it?">
               <dl className="space-y-1">
-                <Fact name="Risk gate">{risk ? `${risk.label}${risk.category ? `, ${risk.category.replaceAll('_', ' ')}` : ''}` : 'unavailable'}</Fact>
-                {risk?.reason && <Fact name="Rule that applied">{risk.reason}</Fact>}
+                <Fact name="Risk gate">{risk ? `${risk.label}${risk.category ? `, ${risk.category.replaceAll('_', ' ')}` : ''}` : 'Status unavailable'}</Fact>
+                {risk?.reason && <Fact name="Rule that applied">{plain(risk.reason)}</Fact>}
                 <Fact name="Human review">{result.status === 'HUMAN_REVIEW' ? <span className="font-semibold text-destructive">Required</span> : 'Not required by this result'}</Fact>
-                <Fact name="Outcome">{result.status.replaceAll('_', ' ')}. {result.status_meaning}</Fact>
-                {result.reason && <Fact name="Ended because">{result.reason.replaceAll('_', ' ')}</Fact>}
+                <Fact name="Outcome">{statusWord(result.status)}. {plain(result.status_meaning)}</Fact>
+                {result.reason && <Fact name="Ended because">{reasonText(result.reason)}</Fact>}
               </dl>
             </Section>
 
@@ -141,7 +139,7 @@ export function DecisionSummary({ result, question, events, onGraph, onTrace, on
               {d.simulated.length > 0 && (
                 <p className="text-xs" data-testid="simulation-note">
                   <span className="font-semibold text-scripted">Simulated:</span> {d.simulated.join(', ')}.{' '}
-                  {d.genuine.length > 0 && <><span className="font-semibold text-success">Really executed:</span> {d.genuine.join(', ')}.</>}
+                  {d.genuine.length > 0 && <><span className="font-semibold text-success">Executed:</span> {d.genuine.join(', ')}.</>}
                 </p>
               )}
             </Section>
@@ -165,12 +163,12 @@ export function DecisionSummary({ result, question, events, onGraph, onTrace, on
 
             <Section title="Model and tools" hint="Where the answer came from">
               <p className={cn('text-xs', origin.tone === 'scripted' && 'text-scripted')} data-origin={origin.tone}>
-                {origin.tone === 'scripted' ? 'Response source: scripted demonstration. No model was called.' : origin.text}
+                {origin.tone === 'scripted' ? 'Response source: offline demonstration. No model was called.' : origin.text}
               </p>
               <dl className="space-y-1">
                 {models.map((u, i) => (
                   <Fact key={`m${i}`} name={u.label}>
-                    {u.source === 'real' ? u.model ?? 'model name unavailable' : <span className="text-scripted">simulated, no model call</span>}
+                    {u.source === 'real' ? u.model ?? 'Model name not available' : <span className="text-scripted">simulated, no model call</span>}
                     {u.attempt && u.attempt > 1 ? `, attempt ${u.attempt}` : ''}
                   </Fact>
                 ))}
@@ -187,24 +185,23 @@ export function DecisionSummary({ result, question, events, onGraph, onTrace, on
               </dl>
               <details className="fold text-xs">
                 <summary>{d.limitations.length} limitation{d.limitations.length === 1 ? '' : 's'} of this result</summary>
-                <ul className="mt-1 list-disc pl-4">{d.limitations.map((x) => <li key={x}>{x}</li>)}</ul>
+                <ul className="mt-1 list-disc pl-4">{d.limitations.map((x) => <li key={x}>{plain(x)}</li>)}</ul>
               </details>
             </Section>
 
             <Section title="Technical specifications" hint="Recorded figures">
               <dl className="space-y-1">
                 <Fact name="Recorded duration">
-                  {span === null ? 'unavailable' : `${fmtMs(span)} across the recorded steps`}
+                  {span === null ? 'Not available for this execution' : `${fmtMs(span)} across the recorded steps`}
                   {span !== null && d.simulated.length > 0 && ' (not model latency)'}
                 </Fact>
                 <Fact name="Token usage">
                   {tokens.length
                     ? tokens.map((u) => `${u.label}: ${u.tokensIn ?? 'unavailable'} in, ${u.tokensOut ?? 'unavailable'} out`).join('; ')
-                    : 'unavailable: no real model call was recorded'}
+                    : 'Not available for this execution'}
                 </Fact>
-                <Fact name="Resource use">not measured</Fact>
                 <Fact name="Graph">
-                  {result.graph ? `${result.graph.id}, ${result.composition?.mode ?? 'composition not recorded'}, ${result.composition?.final_nodes.length ?? '?'} nodes, ${runs.length} runs` : 'unavailable'}
+                  {result.graph ? `${result.composition?.final_nodes.length ?? '?'} components, ${runs.length} runs` : 'Not available for this execution'}
                 </Fact>
                 <Fact name="Input">{d.input.chars} characters, type: {d.input.modality}</Fact>
                 <Fact name="Request id"><span translate="no">{result.request_id}</span></Fact>

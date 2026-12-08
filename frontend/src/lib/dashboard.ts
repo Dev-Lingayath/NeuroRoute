@@ -29,7 +29,7 @@ export function traceOrigin(item: Pick<TraceItem, 'source' | 'mode'>): { text: s
   if (item.source === 'stored')
     return { text: 'Stored in the trace database (the mode it ran in was not recorded)', real: false }
   if (item.mode === 'live') return { text: 'This API session, live', real: true }
-  return { text: 'This API session, scripted demonstration', real: false }
+  return { text: 'This API session, offline demonstration (scripted)', real: false }
 }
 
 export function fmtWhen(iso: string | null | undefined): string {
@@ -67,8 +67,8 @@ export function componentSource(source: unknown): ComponentSource {
 }
 
 export const COMPONENT_LABEL: Record<ComponentSource, string> = {
-  real: 'REAL', scripted: 'SCRIPTED', fake: 'FAKE / MOCK', off: 'OFF',
-  unavailable: 'UNAVAILABLE', untested: 'UNTESTED', not_built: 'NOT BUILT', unknown: 'UNKNOWN',
+  real: 'Real', scripted: 'Simulated', fake: 'Simulator', off: 'Off',
+  unavailable: 'Unavailable', untested: 'Untested', not_built: 'Not built', unknown: 'Status unavailable',
 }
 export const COMPONENT_NOTE: Record<ComponentSource, string> = {
   real: 'Code or files that really run in this server.',

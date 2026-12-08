@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { QueryResult, ServerStatus } from '@/lib/api'
+import { plain } from '@/lib/words'
 import {
   complexityView, evidenceUnavailable, fmtMs, fmtScore, NO_EVIDENCE_MODEL, passageViews, retrievalRun, SOURCE_LABEL, SOURCE_SHORT, spanMs, usageRows,
   type NeedView,
@@ -95,8 +96,8 @@ export function ComplexityPanel({ result }: { result: QueryResult }) {
       )}
       {view.truncated && <Empty>The question was long, so only the start was analysed.</Empty>}
       <Row name="Estimator" value={view.statusText} />
-      <Row name="Calibrated confidence" value={<span className="text-warning">{view.confidence}</span>} />
-      <Row name="Classification accuracy" value={<span className="text-warning">{view.accuracy}</span>} />
+      <Row name="Calibrated confidence" value={<span className="text-warning">{plain(view.confidence)}</span>} />
+      <Row name="Classification accuracy" value={<span className="text-warning">{plain(view.accuracy)}</span>} />
       {view.features.length > 0 && (
         <Fold title={`Features counted (${view.features.length})`}>
           <dl className="grid grid-cols-[1fr_auto] gap-x-3 text-xs">
@@ -122,7 +123,7 @@ export function UsagePanel({ result }: { result: QueryResult }) {
         <div key={`${row.node}#${index}`} className="rounded-md border bg-muted p-2 text-xs">
           <p className="font-medium">
             {row.label}{row.attempt !== null && rows.some((o) => o.node === row.node && o !== row) ? ` (attempt ${row.attempt})` : ''}
-            <span className={row.source === 'real' ? 'text-success' : 'text-warning'}> · {SOURCE_SHORT[row.source]}</span>
+            {row.source !== 'real' && <span className="text-warning"> · {SOURCE_SHORT[row.source]}</span>}
           </p>
           <p className="text-muted-foreground">{SOURCE_LABEL[row.source]}</p>
           {row.category !== 'tool' && <p>Model: {row.model ?? 'not recorded'}{row.source !== 'real' && row.model ? ' (a label, no model ran)' : ''}</p>}
@@ -153,7 +154,6 @@ export function Intelligence({ result, status, checking, onRetry }: Props) {
             <ComplexityPanel result={result} />
           </>
         ) : result ? <Empty>This request was not routed.</Empty> : none}
-        <Empty>Keyword-rule based classification, not a trained classifier.</Empty>
       </Section>
 
       <Section title="Safety and verification" hint="What the backend recorded about risk, evidence and verification. Unavailable is never a pass.">
@@ -165,7 +165,7 @@ export function Intelligence({ result, status, checking, onRetry }: Props) {
           <>
             <Row name="Rating" value={<span className={risk.label.toLowerCase().startsWith('high') ? 'font-semibold text-destructive' : ''}>{risk.label}</span>} />
             {risk.category && <Row name="Category" value={risk.category} />}
-            {risk.reason && <Explain title="Why this rating" text={risk.reason} />}
+            {risk.reason && <Explain title="Why this rating" text={plain(risk.reason)} />}
           </>
         ) : result ? <Empty>No risk rating was recorded.</Empty> : none}
       </Section>
@@ -175,12 +175,12 @@ export function Intelligence({ result, status, checking, onRetry }: Props) {
           : checking ? 'Checking' : <span className="text-destructive">Disconnected</span>} />
         <Row name="Mode" value={status ? status.mode : 'Unknown'} />
         <Row name="Configuration" value={!status ? 'Unavailable'
-          : status.mode === 'live' ? status.model : 'none (scripted)'} />
+          : status.mode === 'live' ? status.model : 'None (offline demonstration)'} />
         {!status && !checking && (
           <Button size="sm" variant="outline" onClick={onRetry}><RefreshCw aria-hidden /> Retry connection</Button>
         )}
         {status?.limits && (
-          <Row name="Attempts today" value={`${status.limits.attempts_today ?? 'unknown'} of ${status.limits.daily_cap}`} />
+          <Row name="Attempts today" value={`${status.limits.attempts_today ?? 'Status unavailable'} of ${status.limits.daily_cap}`} />
         )}
         {result?.usage ? (
           <>
@@ -202,7 +202,7 @@ export function Intelligence({ result, status, checking, onRetry }: Props) {
               <div key={check.name}>
                 <Row name={check.name} value={<span className={!noModel && check.status === 'fail' ? 'text-destructive' : check.status === 'pass' ? '' : 'text-warning'}>
                   {noModel ? NO_EVIDENCE_MODEL : noStep ? 'Not part of this route.'
-                    : check.status === 'pass' ? 'passed' : check.status === 'fail' ? 'FAILED' : check.status}
+                    : check.status === 'pass' ? 'passed' : check.status === 'fail' ? 'Failed' : check.status}
                 </span>} />
                 {check.reason && !noStep && <Explain title="Reason" text={check.reason} />}
               </div>
@@ -238,7 +238,7 @@ export function Intelligence({ result, status, checking, onRetry }: Props) {
             {retrievalRun(result) && (
               <Empty>
                 Search: {retrievalRun(result)?.status} · {fmtMs(retrievalRun(result)?.ms)} · source{' '}
-                {retrievalRun(result)?.source ?? 'unknown'}
+                {retrievalRun(result)?.source ?? 'Source unavailable'}
               </Empty>
             )}
             <Fold title={`Show ${result.passages.length} passages`}>

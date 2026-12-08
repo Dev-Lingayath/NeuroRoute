@@ -168,12 +168,12 @@ function DetailBody({ detail }: { detail: TraceDetail }) {
           Latency estimate, first attempt:{' '}
           {detail.resources.latency.complete && typeof detail.resources.latency.total_ms === 'number'
             ? fmtWall(detail.resources.latency.total_ms)
-            : <span className="text-warning">NOT MEASURED</span>}
+            : <span className="text-warning">Not measured</span>}
         </p>
         {!detail.resources.latency.complete && (
           <p className="text-xs text-muted-foreground">
             Not enough real timings. At least {detail.resources.latency.min_samples ?? '?'} real samples of
-            each node are needed, and scripted, fake and unlabelled timings are never used.
+            each node are needed, and simulated and unlabelled timings are never used.
           </p>
         )}
         {detail.resources.latency_rows.length > 0 && (
@@ -192,7 +192,7 @@ function Row({ item, selected, onPick }: { item: TraceItem; selected: boolean; o
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick() } }}
       className={cn('cursor-pointer border-t align-middle outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', selected && 'bg-primary/10')}>
       <td className="py-2.5 pr-3 pl-2 whitespace-nowrap">{fmtWhen(item.at)}</td>
-      <td className={cn('pr-3', !origin.real && 'text-scripted')}>{item.source === 'stored' ? 'stored' : item.mode ?? 'session'}</td>
+      <td className={cn('pr-3', !origin.real && 'text-scripted')}>{item.source === 'stored' ? 'stored' : item.mode === 'scripted demo' ? 'offline demo' : item.mode ?? 'session'}</td>
       <td className="pr-3"><StatusPill status={item.status} /></td>
       <td className="pr-3">{item.final_graph ?? item.graph ?? '—'}</td>
       <td className="pr-3">{item.level ?? '—'}</td>

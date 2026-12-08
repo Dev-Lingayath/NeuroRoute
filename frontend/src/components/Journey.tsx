@@ -206,7 +206,7 @@ export function Journey({ result }: { result: QueryResult | null }) {
         <div>
           <h2 className="sr-only">Graph Explorer</h2>
           <p className="max-w-3xl text-[0.9375rem] text-muted-foreground">
-            The graph the backend composed and ran for this request. Every colour, time and label is read from that response.
+            The execution graph for this request, drawn from the recorded response.
           </p>
         </div>
       </div>
@@ -214,7 +214,7 @@ export function Journey({ result }: { result: QueryResult | null }) {
       {result && <div className="grid items-start gap-4 lg:grid-cols-2">
       <section className="surface space-y-3 p-5">
         <h3 className="text-base font-semibold">Execution lifecycle</h3>
-        <p className="text-xs text-muted-foreground">Events the backend recorded, in order. Only node runs carry a time (an offset from the start of the request); the other events are shown without one.</p>
+        <p className="text-xs text-muted-foreground">Recorded events. Only component runs are timed, from the start of the request; escalations are placed by their number.</p>
         <LifecycleTimeline result={result} />
       </section>
       <section className="surface space-y-3 p-5">
@@ -300,7 +300,7 @@ function Reference() {
             <p className={node.availability === 'active' ? 'text-muted-foreground' : 'text-warning'}>
               {availabilityText[node.availability]}{node.note ? `. ${node.note}` : ''}
             </p>
-            <p className="text-xs break-words text-muted-foreground">Code: {node.source}</p>
+            <details className="fold text-xs break-words text-muted-foreground"><summary>Implementation</summary>{node.source}</details>
           </div>
         ) : <p className="text-sm text-muted-foreground">Select a node to see what it does.</p>}
       </section>

@@ -4,6 +4,7 @@
 // is never turned into a number.
 import { cn } from 'cn'
 import { Badge } from '@/components/ui/badge'
+import { plain } from '@/lib/words'
 import { Button } from '@/components/ui/button'
 import { Chip, DataTable, Fold, LoadError, Loading, PageHeader, Panel, useLoad } from '@/components/Shared'
 import {
@@ -11,7 +12,7 @@ import {
 } from '@/lib/api'
 import {
   COMPONENT_LABEL, COMPONENT_NOTE, componentSource, configText, fmtRate, fmtWhen, isActive, measured,
-  NOT_MEASURED, NOT_RECORDED, screenSafe,
+  NOT_RECORDED, screenSafe,
 } from '@/lib/dashboard'
 
 // ------------------------------------------------------------ components
@@ -29,20 +30,20 @@ function ComponentRowView({ row }: { row: ComponentRow }) {
   return (
     <li className="grid gap-x-6 gap-y-1 py-3.5 text-sm md:grid-cols-[17rem_minmax(0,1fr)]" data-component={row.component} data-source={source}>
       <div className="space-y-1.5">
-        <p className="font-semibold">{row.component}</p>
+        <p className="font-semibold">{plain(row.component)}</p>
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="outline" className={SOURCE_TONE[source]} title={COMPONENT_NOTE[source]}>{COMPONENT_LABEL[source]}</Badge>
           <Chip tone={active ? 'border-success/50 text-success' : 'text-muted-foreground'}>{active ? 'active' : 'inactive'}</Chip>
         </div>
       </div>
       <div className="min-w-0 space-y-1">
-        <p>{row.role}</p>
-        {row.notes && <p className="text-xs text-muted-foreground">{row.notes}</p>}
+        <p>{plain(row.role)}</p>
+        {row.notes && <p className="text-xs text-muted-foreground">{plain(row.notes)}</p>}
         <dl className="flex flex-wrap gap-x-5 text-xs">
           {([['Local / offline', row['local / offline']], ['Available', row.available], ['Load status', row['load status']]] as const)
             .map(([name, value]) => (
               <div key={name} className="flex gap-1.5">
-                <dt className="text-muted-foreground">{name}:</dt><dd>{value ?? NOT_RECORDED}</dd>
+                <dt className="text-muted-foreground">{name}:</dt><dd>{value == null ? NOT_RECORDED : plain(String(value))}</dd>
               </div>
             ))}
         </dl>
@@ -52,9 +53,9 @@ function ComponentRowView({ row }: { row: ComponentRow }) {
 }
 
 const GROUPS: { title: string; sources: string[] }[] = [
-  { title: 'Running for real', sources: ['real'] },
-  { title: 'Standing in: scripted, fake or untested', sources: ['scripted', 'fake', 'untested'] },
-  { title: 'Not in use: off, unavailable, not built or unknown', sources: ['off', 'unavailable', 'not_built', 'unknown'] },
+  { title: 'Active components', sources: ['real'] },
+  { title: 'Simulated or untested', sources: ['scripted', 'fake', 'untested'] },
+  { title: 'Not in use', sources: ['off', 'unavailable', 'not_built', 'unknown'] },
 ]
 
 export function ComponentsView() {
@@ -152,13 +153,13 @@ export function EvaluationView() {
   return (
     <div className="space-y-4">
       <PageHeader title="Evaluation">
-        Results that exist in <code>results/</code>. Anything else is marked NOT MEASURED. Nothing on this page
+        Results that exist in <code>results/</code>. Anything else is marked Not measured. Nothing on this page
         shows that NeuroRoute beats a fixed pipeline.
       </PageHeader>
 
       <div className="surface grid divide-y md:grid-cols-3 md:divide-x md:divide-y-0" aria-label="Strength of evidence">
         <Evidence title="Final evaluation" good={data.final_present}
-          state={data.final_present ? 'A final results file exists.' : `${NOT_MEASURED}. It has not been run.`} />
+          state={data.final_present ? 'A final results file exists.' : 'Not measured. It has not been run.'} />
         <Evidence title="Development measurements" good={!!data.development}
           state={data.development ? 'Small development sets. Not production performance.' : 'None recorded.'} />
         <Evidence title="Paired comparison" good={!!paired}
@@ -172,10 +173,10 @@ export function EvaluationView() {
           {data.gaps.map((g) => (
             <li key={g.measurement}>
               <span className={cn('mr-2 rounded border px-1.5 py-0.5 text-xs', measured(g.status) ? 'text-success' : 'border-warning/60 text-warning')}>
-                {g.status}
+                {plain(g.status)}
               </span>
               {g.measurement}
-              <span className="block text-xs text-muted-foreground">{g.why}</span>
+              <span className="block text-xs text-muted-foreground">{plain(g.why)}</span>
             </li>
           ))}
         </ul>
@@ -192,14 +193,14 @@ export function EvaluationView() {
         {!paired ? (
           <p className="text-sm text-muted-foreground">
             {data.paired.problem ?? 'No paired report.'} No paired run has been recorded. Run{' '}
-            <code>python evaluate.py paired-demo</code> (offline, scripted replies) to make one.
+            <code>python evaluate.py paired-demo</code> (offline, simulated responses) to make one.
           </p>
         ) : (
           <div className="space-y-3">
             <p className="rounded-md border border-warning/40 p-2 text-xs text-warning">
-              STRUCTURAL comparison only. Components: {paired.components}.{' '}
-              {paired.scripted_or_fake && 'Timings here are NOT real model latency. '}
-              Answer quality is NOT MEASURED, so a difference below says nothing about better or worse answers.
+              Structural comparison only. Components: {plain(paired.components)}.{' '}
+              {paired.scripted_or_fake && 'Timings here are not real model latency. '}
+              Answer quality is not measured, so a difference below says nothing about better or worse answers.
             </p>
             <div className="flex flex-wrap gap-2 text-xs">
               <Chip>{fmtN(paired.pairs.eligible)} eligible inputs</Chip>
@@ -219,11 +220,11 @@ export function EvaluationView() {
               <p className="text-xs font-semibold">Structural difference on complete pairs</p>
               <DataTable caption="Structural difference from the adaptive arm" rows={paired.difference} />
             </>)}
-            <p className="text-xs">Improvement over a fixed pipeline: <span className="text-warning">{paired.improvement}</span></p>
+            <p className="text-xs">Improvement over a fixed pipeline: <span className="text-warning">{plain(paired.improvement)}</span></p>
             <details className="text-xs">
               <summary className="cursor-pointer text-primary">What each arm is, and how it was run</summary>
               <ul className="mt-1 list-disc space-y-1 pl-5 text-muted-foreground">
-                {Object.entries(paired.definitions).map(([arm, text]) => <li key={arm}><b>{arm}</b>: {text}</li>)}
+                {Object.entries(paired.definitions).map(([arm, text]) => <li key={arm}><b>{arm}</b>: {plain(String(text))}</li>)}
                 {paired.conditions.map((c) => <li key={c}>{c}</li>)}
               </ul>
             </details>
@@ -255,7 +256,7 @@ export function EvaluationView() {
             : <p className="mt-1 text-muted-foreground">{data.risk_problem ?? 'No diagnostic exists.'}</p>}
         </details>
         <p className="text-xs text-muted-foreground">
-          Final evaluation: {data.final_present ? 'a results/final/metrics.json exists' : `${NOT_MEASURED}. It has not been run.`}
+          Final evaluation: {data.final_present ? 'a results/final/metrics.json exists' : 'Not measured. It has not been run.'}
         </p>
       </Panel>
 
@@ -295,8 +296,8 @@ export function ConfigurationView() {
               <div key={row.setting} className="grid gap-x-4 py-2 sm:grid-cols-[12rem_minmax(0,1fr)]">
                 <dt className="text-muted-foreground">{row.setting}</dt>
                 <dd className="min-w-0 break-words">
-                  <span className="font-medium">{screenSafe(configText(row.value))}</span>
-                  {row.note && <span className="block text-xs text-muted-foreground">{screenSafe(row.note)}</span>}
+                  <span className="font-medium">{plain(screenSafe(configText(row.value)))}</span>
+                  {row.note && <span className="block text-xs text-muted-foreground">{plain(screenSafe(row.note))}</span>}
                 </dd>
               </div>
             ))}

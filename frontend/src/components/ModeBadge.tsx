@@ -6,13 +6,13 @@ export function ModeBadge({ mode, checking }: { mode: Mode | null; checking: boo
   if (mode === null && checking)
     return <Badge variant="outline" className="text-muted-foreground">Checking backend…</Badge>
   if (mode === 'live')
-    return <Badge className="bg-warning text-black">Live mode: real Gemini calls</Badge>
+    return <Badge className="bg-warning text-black">Live mode: Gemini API</Badge>
   if (mode === 'offline')
     return (
       <Badge variant="outline" className="border-scripted/60 px-3 py-1 text-scripted"
-        title="Scripted demonstration: replies are prepared in advance and no language model is called.">
-        Demo mode: scripted replies
+        title="Responses are prepared in advance and no language model is called.">
+        Offline demonstration mode
       </Badge>
     )
-  return <Badge variant="outline" className="border-destructive/60 text-destructive">Backend disconnected, mode unknown</Badge>
+  return <Badge variant="outline" className="border-destructive/60 text-destructive">Backend disconnected</Badge>
 }

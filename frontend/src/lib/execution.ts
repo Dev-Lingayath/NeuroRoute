@@ -18,13 +18,14 @@ export function sourceOf(source: unknown): SourceKind {
 }
 
 export const SOURCE_LABEL: Record<SourceKind, string> = {
-  real: 'Real component',
-  scripted: 'Scripted reply (not a model)',
-  fake: 'Fake stand-in',
-  unknown: 'Source unknown',
+  real: 'Executed component',
+  scripted: 'Simulated response (scripted, no model)',
+  fake: 'Offline simulator',
+  unknown: 'Source unavailable',
 }
 export const SOURCE_SHORT: Record<SourceKind, string> = {
-  real: 'REAL', scripted: 'SCRIPTED', fake: 'FAKE', unknown: 'UNKNOWN',
+  // Empty for an executed component: only the exceptions are marked.
+  real: '', scripted: 'Simulated', fake: 'Simulator', unknown: 'Source unavailable',
 }
 export const SOURCE_NOTE: Record<SourceKind, string> = {
   real: 'Code or a model that really ran in this request.',
@@ -40,7 +41,11 @@ export const isCheckKind = (kind: string): boolean =>
   kind === 'format_check' || kind === 'calc_check' || kind === 'nli_check' || kind === 'verify'
 
 export const stateLabel = (state: NodeState, kind: string): string =>
-  state === 'succeeded' && !isCheckKind(kind) ? 'Ran' : STATE_LABEL[state]
+  state === 'succeeded' && !isCheckKind(kind) ? 'Completed' : STATE_LABEL[state]
+
+// A model request that really went out and failed.
+export const liveFailure = (state: NodeState, kind: string, source: SourceKind | null): boolean =>
+  state === 'failed' && source === 'real' && (kind === 'llm_small' || kind === 'llm_large')
 
 // ------------------------------------------------------- evidence model
 // The backend records the evidence check as FAILED when no model is

@@ -5,6 +5,7 @@ import { cn } from 'cn'
 import { DISPOSITION_LABEL, safetyRows, timeline, type Disposition } from '@/lib/lifecycle'
 import { fmtMs, SOURCE_SHORT } from '@/lib/execution'
 import type { QueryResult } from '@/lib/api'
+import { plain, reasonText, statusWord } from '@/lib/words'
 
 const TONE: Record<Disposition, string> = {
   passed: 'border-success/50 text-success',
@@ -28,12 +29,18 @@ export function SafetyPanel({ result }: { result: QueryResult }) {
               {row.badge ?? DISPOSITION_LABEL[row.disposition]}
             </span>
           </div>
-          <p className="break-words">{row.value}</p>
-          {row.detail && <p className="text-xs break-words text-muted-foreground">{row.detail}</p>}
+          <p className="break-words">{row.id === 'final' ? statusWord(result.status) : plain(row.value)}</p>
+          {row.detail && (
+            <p className="text-xs break-words text-muted-foreground">
+              {row.id === 'final'
+                ? [plain(result.status_meaning), result.reason ? `Ended because: ${reasonText(result.reason)}` : null].filter(Boolean).join(' · ')
+                : plain(row.detail)}
+            </p>
+          )}
         </li>
       ))}
       <li className="text-xs text-muted-foreground">
-        No safety guarantee is made or implied. Unavailable or skipped verification is never counted as a pass.
+        Skipped or unavailable checks are not passes. This is not a safety guarantee.
       </li>
     </ul>
   )
@@ -53,14 +60,14 @@ export function LifecycleTimeline({ result }: { result: QueryResult }) {
           <span aria-hidden className="text-center text-muted-foreground">{KIND_MARK[ev.kind]}</span>
           <div>
             <p>
-              <span className="font-medium">{ev.title}</span>
+              <span className="font-medium">{ev.kind === 'end' ? `Ended: ${statusWord(result.status)}` : ev.title}</span>
               {ev.status && <span className={cn('ml-2 text-xs', ev.statusText ? 'text-warning' : ev.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>{ev.statusText ?? ev.status}</span>}
-              {ev.source && <span className="ml-2 text-xs text-muted-foreground">{SOURCE_SHORT[ev.source as keyof typeof SOURCE_SHORT] ?? ev.source}</span>}
+              {ev.source && ev.source !== 'real' && <span className="ml-2 text-xs text-muted-foreground">{SOURCE_SHORT[ev.source as keyof typeof SOURCE_SHORT] ?? ev.source}</span>}
             </p>
-            {ev.detail && <p className="text-xs break-words text-muted-foreground">{ev.detail}</p>}
-            <p className="text-xs text-muted-foreground">
-              {ev.startMs !== null ? `+${fmtMs(ev.startMs)}${ev.durationMs !== null ? `, took ${fmtMs(ev.durationMs)}` : ''} (${ev.timeNote})` : ev.timeNote}
-            </p>
+            {ev.detail && <p className="text-xs break-words text-muted-foreground">{plain(ev.detail)}</p>}
+            {ev.startMs !== null && (
+              <p className="text-xs text-muted-foreground">+{fmtMs(ev.startMs)}{ev.durationMs !== null ? `, took ${fmtMs(ev.durationMs)}` : ''}</p>
+            )}
           </div>
         </li>
       ))}
