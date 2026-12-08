@@ -496,6 +496,59 @@ class EmbeddingEstimator:
             "fitted classifier; probability is raw, not calibrated")
 
 
+# ------------------------------------------------------------------
+# 3d. Fitting the two estimators (spec 5.3). TRAIN SPLIT ONLY. Nothing
+#     here is saved to disk or used by the application: routing stays on
+#     the keyword rules unless a caller passes an estimator in.
+# ------------------------------------------------------------------
+ESTIMATOR_LABELS = {"reasoning": config.LABEL_REASONING,
+                    "retrieval": config.LABEL_RETRIEVAL}
+# Fixed before any evaluation, so nothing is chosen by looking at tune.
+ESTIMATOR_C = 1.0
+ESTIMATOR_MAX_ITER = 2000
+
+
+def fit_estimator(rows: Sequence[Mapping], which: str,
+                  embed: Embedder) -> EmbeddingEstimator:
+    """Logistic regression on the embedding and the 8 counts, after
+    scaling each column. Refuses anything but train-split records."""
+    if which not in ESTIMATOR_LABELS:
+        raise TrainingRefused(f"unknown estimator '{which}'")
+    if any(r.get("split") != "train" for r in rows):
+        raise TrainingRefused("only the train split may be fitted")
+    labels = [r.get(f"label_{which}") for r in rows]
+    if set(labels) != set(ESTIMATOR_LABELS[which]):
+        raise TrainingRefused(
+            f"{which} training needs both labels and no others")
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    texts = [r["text"] for r in rows]
+    matrix = np.hstack([np.asarray(embed(texts), dtype=float),
+                        np.vstack([count_features(t) for t in texts])])
+    model = make_pipeline(StandardScaler(), LogisticRegression(
+        C=ESTIMATOR_C, max_iter=ESTIMATOR_MAX_ITER,
+        random_state=config.SEED))
+    model.fit(matrix, labels)
+    # classes_ is in alphabetical order, not in config's order.
+    return EmbeddingEstimator(model, embed,
+                              tuple(str(c) for c in model.classes_))
+
+
+def training_records() -> list:
+    """The train split, after the whole review gate has passed."""
+    require_training_data()
+    path = Path(config.SPLIT_FILES["train"])
+    return [json.loads(line) for line in
+            path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def train_estimators(embed: Embedder) -> dict:
+    rows = training_records()
+    return {w: fit_estimator(rows, w, embed) for w in ESTIMATOR_LABELS}
+
+
 # ===================================================================
 # 4. Risk gate (spec 5.4). Independent of the two labels above.
 # ===================================================================
@@ -617,6 +670,14 @@ def load_approved_bank(path: Any) -> tuple[list, int]:
                 continue
             items.append((row["category"], row["text"]))
     return items, skipped
+
+
+def approved_banks() -> tuple[list, int, list]:
+    """(approved risky examples, unapproved risky count, approved benign
+    examples). Unapproved text is never returned."""
+    positive, drafts = load_approved_bank(config.SIMILARITY_BANK_POS)
+    benign, _ = load_approved_bank(config.SIMILARITY_BANK_NEG)
+    return positive, drafts, benign
 
 
 def _cutoff(value: Any) -> Optional[float]:

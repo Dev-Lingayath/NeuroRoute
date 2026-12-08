@@ -398,10 +398,14 @@ def test_similarity_can_still_add_a_high_decision():
 
 
 def test_every_live_route_call_uses_the_floor():
-    for name, expected in (("executor.py", 3), ("evaluate.py", 1)):
+    for name, expected, floors in (("executor.py", 3, 3),
+                                   ("evaluate.py", 1, 2)):
         text = (ROOT / name).read_text(encoding="utf-8")
         assert text.count("components.similarity") == expected, name
-        assert text.count("rules_floor=True") == expected, name
+        assert text.count("rules_floor=True") == floors, name
+    # the second floor in evaluate.py is the offline risk exploration
+    study = inspect.getsource(evaluate.study_risk)
+    assert study.count("rules_floor=True") == 1
     # the two offline evaluations call routing with no scorer at all
     dev = (ROOT / "evaluate.py").read_text(encoding="utf-8")
     assert dev.count("route_with_explanation(") == 3

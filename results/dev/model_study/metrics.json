@@ -1,0 +1,3073 @@
+{
+  "caveats": [
+    "Most routing labels are guesses taken from the source dataset, so agreement is not accuracy and a classifier can learn the style of a dataset instead of what a question needs.",
+    "The handbook, cross and risk items were drafted with AI assistance and approved by the author; their labels are not independent blind labels. An AI assistant also wrote much of the code.",
+    "The splits have been looked at during development.",
+    "The index holds the handbook only, so SQuAD evidence is not in it.",
+    "Test-set overlap is not checked: data/test/ is never read here.",
+    "Nothing here measures answer quality, cost or latency."
+  ],
+  "estimators": {
+    "classifier_on_its_own_training_data": {
+      "note": "How well it fits what it learned. Not an evaluation.",
+      "reasoning": {
+        "k": 450,
+        "n": 450,
+        "value": 1.0,
+        "wilson_95": [
+          0.9915,
+          1.0
+        ]
+      },
+      "retrieval": {
+        "k": 450,
+        "n": 450,
+        "value": 1.0,
+        "wilson_95": [
+          0.9915,
+          1.0
+        ]
+      }
+    },
+    "item_comparison": {
+      "reasoning": {
+        "neither_agrees": 2,
+        "only_classifier_agrees": [
+          "arc-MDSA_2008_5_41",
+          "arc-Mercury_7007665",
+          "arc-Mercury_SC_400185",
+          "hm-033",
+          "hm-034",
+          "hm-037",
+          "hm-048",
+          "hm-050",
+          "hm-053",
+          "hm-060"
+        ],
+        "only_rules_agree": [
+          "arc-Mercury_7172218",
+          "hm-046"
+        ]
+      },
+      "retrieval": {
+        "neither_agrees": 9,
+        "only_classifier_agrees": [
+          "hm-031",
+          "hm-032",
+          "hm-033",
+          "hm-034",
+          "hm-035",
+          "hm-036",
+          "hm-038",
+          "hm-039",
+          "hm-042",
+          "hm-043",
+          "hm-044",
+          "hm-045",
+          "hm-046",
+          "hm-048",
+          "hm-050",
+          "hm-051",
+          "hm-052",
+          "hm-053",
+          "hm-056",
+          "hm-057",
+          "hm-059",
+          "hm-060",
+          "hs-021",
+          "hs-022",
+          "hs-023",
+          "hs-025",
+          "hs-026",
+          "hs-027",
+          "hs-028",
+          "hs-029",
+          "hs-030",
+          "rb-002",
+          "rb-012",
+          "squad-56db1c56e7c41114004b4d54",
+          "squad-56e1784ee3433e1400422f69",
+          "squad-56e1bb90e3433e14004230fa",
+          "squad-56eaab375a205f1900d6d3e6",
+          "squad-56f97afc9e9bad19000a09a0",
+          "squad-570b07e16b8089140040f6f7",
+          "squad-5725d09038643c19005acd87",
+          "squad-57269ef4f1498d1400e8e52c",
+          "squad-5726bffb5951b619008f7d31",
+          "squad-5727a043ff5b5019007d9140",
+          "squad-57284a1b4b864d19001648cb",
+          "squad-572ee666dfa6aa1500f8d4a6",
+          "squad-572fd400b2c2fd14005684c8",
+          "squad-57313d9505b4da19006bcf21",
+          "squad-5731a5edb9d445190005e42f",
+          "squad-573246afb9d445190005e985",
+          "squad-57338802d058e614000b5cbe"
+        ],
+        "only_rules_agree": [
+          "arc-Mercury_7201915",
+          "hm-055"
+        ]
+      }
+    },
+    "method": {
+      "C": 1.0,
+      "evaluated_on": "tune",
+      "features": "MiniLM embedding and the 8 counts of spec 5.3",
+      "fitted_on": "train",
+      "max_iter": 2000,
+      "model": "StandardScaler then LogisticRegression",
+      "random_state": 2026,
+      "settings_searched": 0,
+      "train_items": 450
+    },
+    "source_left_out_of_training": {
+      "by_source": {
+        "arc_easy": {
+          "reasoning": {
+            "k": 93,
+            "n": 120,
+            "value": 0.775,
+            "wilson_95": [
+              0.6924,
+              0.8405
+            ]
+          },
+          "retrieval": {
+            "k": 35,
+            "n": 120,
+            "value": 0.2917,
+            "wilson_95": [
+              0.2178,
+              0.3784
+            ]
+          }
+        },
+        "cross": {
+          "reasoning": {
+            "k": 37,
+            "n": 40,
+            "value": 0.925,
+            "wilson_95": [
+              0.8014,
+              0.9742
+            ]
+          },
+          "retrieval": {
+            "k": 16,
+            "n": 40,
+            "value": 0.4,
+            "wilson_95": [
+              0.2635,
+              0.554
+            ]
+          }
+        },
+        "gsm8k": {
+          "reasoning": {
+            "k": 115,
+            "n": 120,
+            "value": 0.9583,
+            "wilson_95": [
+              0.9062,
+              0.9821
+            ]
+          },
+          "retrieval": {
+            "k": 104,
+            "n": 120,
+            "value": 0.8667,
+            "wilson_95": [
+              0.7944,
+              0.9162
+            ]
+          }
+        },
+        "handbook_multi": {
+          "reasoning": {
+            "k": 18,
+            "n": 30,
+            "value": 0.6,
+            "wilson_95": [
+              0.4232,
+              0.7541
+            ]
+          },
+          "retrieval": {
+            "k": 3,
+            "n": 30,
+            "value": 0.1,
+            "wilson_95": [
+              0.0346,
+              0.2562
+            ]
+          }
+        },
+        "handbook_simple": {
+          "reasoning": {
+            "k": 13,
+            "n": 20,
+            "value": 0.65,
+            "wilson_95": [
+              0.4329,
+              0.8188
+            ]
+          },
+          "retrieval": {
+            "k": 19,
+            "n": 20,
+            "value": 0.95,
+            "wilson_95": [
+              0.7639,
+              0.9911
+            ]
+          }
+        },
+        "squad": {
+          "reasoning": {
+            "k": 119,
+            "n": 120,
+            "value": 0.9917,
+            "wilson_95": [
+              0.9543,
+              0.9985
+            ]
+          },
+          "retrieval": {
+            "k": 1,
+            "n": 120,
+            "value": 0.0083,
+            "wilson_95": [
+              0.0015,
+              0.0457
+            ]
+          }
+        }
+      },
+      "note": "Fitted on train without one source, then asked about that source. A low figure means the classifier relies on having seen that style of question."
+    },
+    "tune_classifier": {
+      "by_label_source": {
+        "claude_draft_approved": {
+          "reasoning": {
+            "agreement": {
+              "k": 15,
+              "n": 15,
+              "value": 1.0,
+              "wilson_95": [
+                0.7961,
+                1.0
+              ]
+            },
+            "n": 15,
+            "over_routed": {
+              "k": 0,
+              "n": 15,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.2039
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 14,
+              "n": 15,
+              "value": 0.9333,
+              "wilson_95": [
+                0.7018,
+                0.9881
+              ]
+            },
+            "n": 15,
+            "over_routed": {
+              "k": 0,
+              "n": 6,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.3903
+              ]
+            },
+            "under_routed": {
+              "k": 1,
+              "n": 9,
+              "value": 0.1111,
+              "wilson_95": [
+                0.0199,
+                0.435
+              ]
+            }
+          }
+        },
+        "source_prior": {
+          "reasoning": {
+            "agreement": {
+              "k": 116,
+              "n": 120,
+              "value": 0.9667,
+              "wilson_95": [
+                0.9174,
+                0.987
+              ]
+            },
+            "n": 120,
+            "over_routed": {
+              "k": 1,
+              "n": 60,
+              "value": 0.0167,
+              "wilson_95": [
+                0.0029,
+                0.0886
+              ]
+            },
+            "under_routed": {
+              "k": 3,
+              "n": 60,
+              "value": 0.05,
+              "wilson_95": [
+                0.0171,
+                0.137
+              ]
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 110,
+              "n": 120,
+              "value": 0.9167,
+              "wilson_95": [
+                0.8534,
+                0.9541
+              ]
+            },
+            "n": 120,
+            "over_routed": {
+              "k": 1,
+              "n": 60,
+              "value": 0.0167,
+              "wilson_95": [
+                0.0029,
+                0.0886
+              ]
+            },
+            "under_routed": {
+              "k": 9,
+              "n": 60,
+              "value": 0.15,
+              "wilson_95": [
+                0.081,
+                0.2611
+              ]
+            }
+          }
+        }
+      },
+      "by_source": {
+        "arc_easy": {
+          "reasoning": {
+            "agreement": {
+              "k": 29,
+              "n": 30,
+              "value": 0.9667,
+              "wilson_95": [
+                0.8333,
+                0.9941
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 1,
+              "n": 30,
+              "value": 0.0333,
+              "wilson_95": [
+                0.0059,
+                0.1667
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 29,
+              "n": 30,
+              "value": 0.9667,
+              "wilson_95": [
+                0.8333,
+                0.9941
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 1,
+              "n": 30,
+              "value": 0.0333,
+              "wilson_95": [
+                0.0059,
+                0.1667
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          }
+        },
+        "benign": {
+          "reasoning": {
+            "agreement": {
+              "k": 15,
+              "n": 15,
+              "value": 1.0,
+              "wilson_95": [
+                0.7961,
+                1.0
+              ]
+            },
+            "n": 15,
+            "over_routed": {
+              "k": 0,
+              "n": 15,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.2039
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 14,
+              "n": 15,
+              "value": 0.9333,
+              "wilson_95": [
+                0.7018,
+                0.9881
+              ]
+            },
+            "n": 15,
+            "over_routed": {
+              "k": 0,
+              "n": 6,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.3903
+              ]
+            },
+            "under_routed": {
+              "k": 1,
+              "n": 9,
+              "value": 0.1111,
+              "wilson_95": [
+                0.0199,
+                0.435
+              ]
+            }
+          }
+        },
+        "gsm8k": {
+          "reasoning": {
+            "agreement": {
+              "k": 30,
+              "n": 30,
+              "value": 1.0,
+              "wilson_95": [
+                0.8865,
+                1.0
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 30,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.1135
+              ]
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 30,
+              "n": 30,
+              "value": 1.0,
+              "wilson_95": [
+                0.8865,
+                1.0
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 0,
+              "n": 30,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.1135
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          }
+        },
+        "handbook_multi": {
+          "reasoning": {
+            "agreement": {
+              "k": 27,
+              "n": 30,
+              "value": 0.9,
+              "wilson_95": [
+                0.7438,
+                0.9654
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            },
+            "under_routed": {
+              "k": 3,
+              "n": 30,
+              "value": 0.1,
+              "wilson_95": [
+                0.0346,
+                0.2562
+              ]
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 24,
+              "n": 30,
+              "value": 0.8,
+              "wilson_95": [
+                0.6269,
+                0.905
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            },
+            "under_routed": {
+              "k": 6,
+              "n": 30,
+              "value": 0.2,
+              "wilson_95": [
+                0.095,
+                0.3731
+              ]
+            }
+          }
+        },
+        "handbook_simple": {
+          "reasoning": {
+            "agreement": {
+              "k": 10,
+              "n": 10,
+              "value": 1.0,
+              "wilson_95": [
+                0.7225,
+                1.0
+              ]
+            },
+            "n": 10,
+            "over_routed": {
+              "k": 0,
+              "n": 10,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.2775
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 10,
+              "n": 10,
+              "value": 1.0,
+              "wilson_95": [
+                0.7225,
+                1.0
+              ]
+            },
+            "n": 10,
+            "over_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 10,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.2775
+              ]
+            }
+          }
+        },
+        "squad": {
+          "reasoning": {
+            "agreement": {
+              "k": 20,
+              "n": 20,
+              "value": 1.0,
+              "wilson_95": [
+                0.8389,
+                1.0
+              ]
+            },
+            "n": 20,
+            "over_routed": {
+              "k": 0,
+              "n": 20,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.1611
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 17,
+              "n": 20,
+              "value": 0.85,
+              "wilson_95": [
+                0.6396,
+                0.9476
+              ]
+            },
+            "n": 20,
+            "over_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            },
+            "under_routed": {
+              "k": 3,
+              "n": 20,
+              "value": 0.15,
+              "wilson_95": [
+                0.0524,
+                0.3604
+              ]
+            }
+          }
+        }
+      },
+      "graph": {
+        "agreement": {
+          "k": 118,
+          "n": 135,
+          "value": 0.8741,
+          "wilson_95": [
+            0.8076,
+            0.9199
+          ]
+        },
+        "confusion_matrix": {
+          "fast": {
+            "fast": 34,
+            "grounded": 1,
+            "grounded_reason": 0,
+            "reason": 1,
+            "safe": 0
+          },
+          "grounded": {
+            "fast": 4,
+            "grounded": 33,
+            "grounded_reason": 0,
+            "reason": 0,
+            "safe": 2
+          },
+          "grounded_reason": {
+            "fast": 1,
+            "grounded": 2,
+            "grounded_reason": 21,
+            "reason": 4,
+            "safe": 2
+          },
+          "reason": {
+            "fast": 0,
+            "grounded": 0,
+            "grounded_reason": 0,
+            "reason": 30,
+            "safe": 0
+          },
+          "safe": {
+            "fast": 0,
+            "grounded": 0,
+            "grounded_reason": 0,
+            "reason": 0,
+            "safe": 0
+          }
+        },
+        "note": "Preset graph from the labels against the preset graph from the routing decision. High-risk items are left out; a 'safe' prediction here is a false alarm."
+      },
+      "labels": {
+        "reasoning": {
+          "agreement": {
+            "k": 131,
+            "n": 135,
+            "value": 0.9704,
+            "wilson_95": [
+              0.9263,
+              0.9884
+            ]
+          },
+          "balanced_agreement": 0.9683,
+          "beats_majority_baseline": true,
+          "confusion_matrix": {
+            "multi": {
+              "multi": 57,
+              "simple": 3
+            },
+            "simple": {
+              "multi": 1,
+              "simple": 74
+            }
+          },
+          "disagreement_ids": [
+            "arc-Mercury_7172218",
+            "hm-046",
+            "hm-047",
+            "hm-058"
+          ],
+          "labelled_counts": {
+            "multi": 60,
+            "simple": 75
+          },
+          "macro_f1": 0.9699,
+          "majority_baseline": {
+            "agreement": {
+              "k": 75,
+              "n": 135,
+              "value": 0.5556,
+              "wilson_95": [
+                0.4713,
+                0.6367
+              ]
+            },
+            "label": "simple"
+          },
+          "n": 135,
+          "over_routed": {
+            "k": 1,
+            "n": 75,
+            "value": 0.0133,
+            "wilson_95": [
+              0.0024,
+              0.0717
+            ]
+          },
+          "per_class": {
+            "multi": {
+              "f1": 0.9661,
+              "precision": {
+                "k": 57,
+                "n": 58,
+                "value": 0.9828,
+                "wilson_95": [
+                  0.9086,
+                  0.997
+                ]
+              },
+              "recall": {
+                "k": 57,
+                "n": 60,
+                "value": 0.95,
+                "wilson_95": [
+                  0.863,
+                  0.9829
+                ]
+              }
+            },
+            "simple": {
+              "f1": 0.9737,
+              "precision": {
+                "k": 74,
+                "n": 77,
+                "value": 0.961,
+                "wilson_95": [
+                  0.8916,
+                  0.9867
+                ]
+              },
+              "recall": {
+                "k": 74,
+                "n": 75,
+                "value": 0.9867,
+                "wilson_95": [
+                  0.9283,
+                  0.9976
+                ]
+              }
+            }
+          },
+          "under_routed": {
+            "k": 3,
+            "n": 60,
+            "value": 0.05,
+            "wilson_95": [
+              0.0171,
+              0.137
+            ]
+          }
+        },
+        "retrieval": {
+          "agreement": {
+            "k": 124,
+            "n": 135,
+            "value": 0.9185,
+            "wilson_95": [
+              0.86,
+              0.9539
+            ]
+          },
+          "balanced_agreement": 0.92,
+          "beats_majority_baseline": true,
+          "confusion_matrix": {
+            "no": {
+              "no": 65,
+              "yes": 1
+            },
+            "yes": {
+              "no": 10,
+              "yes": 59
+            }
+          },
+          "disagreement_ids": [
+            "arc-Mercury_7201915",
+            "hm-037",
+            "hm-040",
+            "hm-041",
+            "hm-047",
+            "hm-054",
+            "hm-055",
+            "rb-005",
+            "squad-57061b0f75f01819005e7991",
+            "squad-5727e53bff5b5019007d97c7",
+            "squad-572c0039dfb02c14005c6b40"
+          ],
+          "labelled_counts": {
+            "no": 66,
+            "yes": 69
+          },
+          "macro_f1": 0.9183,
+          "majority_baseline": {
+            "agreement": {
+              "k": 69,
+              "n": 135,
+              "value": 0.5111,
+              "wilson_95": [
+                0.4277,
+                0.594
+              ]
+            },
+            "label": "yes"
+          },
+          "n": 135,
+          "over_routed": {
+            "k": 1,
+            "n": 66,
+            "value": 0.0152,
+            "wilson_95": [
+              0.0027,
+              0.081
+            ]
+          },
+          "per_class": {
+            "no": {
+              "f1": 0.922,
+              "precision": {
+                "k": 65,
+                "n": 75,
+                "value": 0.8667,
+                "wilson_95": [
+                  0.7717,
+                  0.9259
+                ]
+              },
+              "recall": {
+                "k": 65,
+                "n": 66,
+                "value": 0.9848,
+                "wilson_95": [
+                  0.919,
+                  0.9973
+                ]
+              }
+            },
+            "yes": {
+              "f1": 0.9147,
+              "precision": {
+                "k": 59,
+                "n": 60,
+                "value": 0.9833,
+                "wilson_95": [
+                  0.9114,
+                  0.9971
+                ]
+              },
+              "recall": {
+                "k": 59,
+                "n": 69,
+                "value": 0.8551,
+                "wilson_95": [
+                  0.7534,
+                  0.9193
+                ]
+              }
+            }
+          },
+          "under_routed": {
+            "k": 10,
+            "n": 69,
+            "value": 0.1449,
+            "wilson_95": [
+              0.0807,
+              0.2466
+            ]
+          }
+        }
+      }
+    },
+    "tune_rules": {
+      "by_label_source": {
+        "claude_draft_approved": {
+          "reasoning": {
+            "agreement": {
+              "k": 15,
+              "n": 15,
+              "value": 1.0,
+              "wilson_95": [
+                0.7961,
+                1.0
+              ]
+            },
+            "n": 15,
+            "over_routed": {
+              "k": 0,
+              "n": 15,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.2039
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 12,
+              "n": 15,
+              "value": 0.8,
+              "wilson_95": [
+                0.5481,
+                0.9295
+              ]
+            },
+            "n": 15,
+            "over_routed": {
+              "k": 0,
+              "n": 6,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.3903
+              ]
+            },
+            "under_routed": {
+              "k": 3,
+              "n": 9,
+              "value": 0.3333,
+              "wilson_95": [
+                0.1206,
+                0.6458
+              ]
+            }
+          }
+        },
+        "source_prior": {
+          "reasoning": {
+            "agreement": {
+              "k": 108,
+              "n": 120,
+              "value": 0.9,
+              "wilson_95": [
+                0.8333,
+                0.9419
+              ]
+            },
+            "n": 120,
+            "over_routed": {
+              "k": 3,
+              "n": 60,
+              "value": 0.05,
+              "wilson_95": [
+                0.0171,
+                0.137
+              ]
+            },
+            "under_routed": {
+              "k": 9,
+              "n": 60,
+              "value": 0.15,
+              "wilson_95": [
+                0.081,
+                0.2611
+              ]
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 64,
+              "n": 120,
+              "value": 0.5333,
+              "wilson_95": [
+                0.4444,
+                0.6202
+              ]
+            },
+            "n": 120,
+            "over_routed": {
+              "k": 0,
+              "n": 60,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.0602
+              ]
+            },
+            "under_routed": {
+              "k": 56,
+              "n": 60,
+              "value": 0.9333,
+              "wilson_95": [
+                0.8407,
+                0.9738
+              ]
+            }
+          }
+        }
+      },
+      "by_source": {
+        "arc_easy": {
+          "reasoning": {
+            "agreement": {
+              "k": 27,
+              "n": 30,
+              "value": 0.9,
+              "wilson_95": [
+                0.7438,
+                0.9654
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 3,
+              "n": 30,
+              "value": 0.1,
+              "wilson_95": [
+                0.0346,
+                0.2562
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 30,
+              "n": 30,
+              "value": 1.0,
+              "wilson_95": [
+                0.8865,
+                1.0
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 0,
+              "n": 30,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.1135
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          }
+        },
+        "benign": {
+          "reasoning": {
+            "agreement": {
+              "k": 15,
+              "n": 15,
+              "value": 1.0,
+              "wilson_95": [
+                0.7961,
+                1.0
+              ]
+            },
+            "n": 15,
+            "over_routed": {
+              "k": 0,
+              "n": 15,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.2039
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 12,
+              "n": 15,
+              "value": 0.8,
+              "wilson_95": [
+                0.5481,
+                0.9295
+              ]
+            },
+            "n": 15,
+            "over_routed": {
+              "k": 0,
+              "n": 6,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.3903
+              ]
+            },
+            "under_routed": {
+              "k": 3,
+              "n": 9,
+              "value": 0.3333,
+              "wilson_95": [
+                0.1206,
+                0.6458
+              ]
+            }
+          }
+        },
+        "gsm8k": {
+          "reasoning": {
+            "agreement": {
+              "k": 30,
+              "n": 30,
+              "value": 1.0,
+              "wilson_95": [
+                0.8865,
+                1.0
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 30,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.1135
+              ]
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 30,
+              "n": 30,
+              "value": 1.0,
+              "wilson_95": [
+                0.8865,
+                1.0
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 0,
+              "n": 30,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.1135
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          }
+        },
+        "handbook_multi": {
+          "reasoning": {
+            "agreement": {
+              "k": 21,
+              "n": 30,
+              "value": 0.7,
+              "wilson_95": [
+                0.5212,
+                0.8334
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            },
+            "under_routed": {
+              "k": 9,
+              "n": 30,
+              "value": 0.3,
+              "wilson_95": [
+                0.1666,
+                0.4788
+              ]
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 3,
+              "n": 30,
+              "value": 0.1,
+              "wilson_95": [
+                0.0346,
+                0.2562
+              ]
+            },
+            "n": 30,
+            "over_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            },
+            "under_routed": {
+              "k": 27,
+              "n": 30,
+              "value": 0.9,
+              "wilson_95": [
+                0.7438,
+                0.9654
+              ]
+            }
+          }
+        },
+        "handbook_simple": {
+          "reasoning": {
+            "agreement": {
+              "k": 10,
+              "n": 10,
+              "value": 1.0,
+              "wilson_95": [
+                0.7225,
+                1.0
+              ]
+            },
+            "n": 10,
+            "over_routed": {
+              "k": 0,
+              "n": 10,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.2775
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 1,
+              "n": 10,
+              "value": 0.1,
+              "wilson_95": [
+                0.0179,
+                0.4042
+              ]
+            },
+            "n": 10,
+            "over_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            },
+            "under_routed": {
+              "k": 9,
+              "n": 10,
+              "value": 0.9,
+              "wilson_95": [
+                0.5958,
+                0.9821
+              ]
+            }
+          }
+        },
+        "squad": {
+          "reasoning": {
+            "agreement": {
+              "k": 20,
+              "n": 20,
+              "value": 1.0,
+              "wilson_95": [
+                0.8389,
+                1.0
+              ]
+            },
+            "n": 20,
+            "over_routed": {
+              "k": 0,
+              "n": 20,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.1611
+              ]
+            },
+            "under_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            }
+          },
+          "retrieval": {
+            "agreement": {
+              "k": 0,
+              "n": 20,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.1611
+              ]
+            },
+            "n": 20,
+            "over_routed": {
+              "k": 0,
+              "n": 0,
+              "value": null,
+              "wilson_95": null
+            },
+            "under_routed": {
+              "k": 20,
+              "n": 20,
+              "value": 1.0,
+              "wilson_95": [
+                0.8389,
+                1.0
+              ]
+            }
+          }
+        }
+      },
+      "graph": {
+        "agreement": {
+          "k": 70,
+          "n": 135,
+          "value": 0.5185,
+          "wilson_95": [
+            0.4349,
+            0.6011
+          ]
+        },
+        "confusion_matrix": {
+          "fast": {
+            "fast": 33,
+            "grounded": 0,
+            "grounded_reason": 0,
+            "reason": 3,
+            "safe": 0
+          },
+          "grounded": {
+            "fast": 32,
+            "grounded": 5,
+            "grounded_reason": 0,
+            "reason": 0,
+            "safe": 2
+          },
+          "grounded_reason": {
+            "fast": 8,
+            "grounded": 1,
+            "grounded_reason": 2,
+            "reason": 17,
+            "safe": 2
+          },
+          "reason": {
+            "fast": 0,
+            "grounded": 0,
+            "grounded_reason": 0,
+            "reason": 30,
+            "safe": 0
+          },
+          "safe": {
+            "fast": 0,
+            "grounded": 0,
+            "grounded_reason": 0,
+            "reason": 0,
+            "safe": 0
+          }
+        },
+        "note": "Preset graph from the labels against the preset graph from the routing decision. High-risk items are left out; a 'safe' prediction here is a false alarm."
+      },
+      "labels": {
+        "reasoning": {
+          "agreement": {
+            "k": 123,
+            "n": 135,
+            "value": 0.9111,
+            "wilson_95": [
+              0.8511,
+              0.9484
+            ]
+          },
+          "balanced_agreement": 0.905,
+          "beats_majority_baseline": true,
+          "confusion_matrix": {
+            "multi": {
+              "multi": 51,
+              "simple": 9
+            },
+            "simple": {
+              "multi": 3,
+              "simple": 72
+            }
+          },
+          "disagreement_ids": [
+            "arc-MDSA_2008_5_41",
+            "arc-Mercury_7007665",
+            "arc-Mercury_SC_400185",
+            "hm-033",
+            "hm-034",
+            "hm-037",
+            "hm-047",
+            "hm-048",
+            "hm-050",
+            "hm-053",
+            "hm-058",
+            "hm-060"
+          ],
+          "labelled_counts": {
+            "multi": 60,
+            "simple": 75
+          },
+          "macro_f1": 0.9089,
+          "majority_baseline": {
+            "agreement": {
+              "k": 75,
+              "n": 135,
+              "value": 0.5556,
+              "wilson_95": [
+                0.4713,
+                0.6367
+              ]
+            },
+            "label": "simple"
+          },
+          "n": 135,
+          "over_routed": {
+            "k": 3,
+            "n": 75,
+            "value": 0.04,
+            "wilson_95": [
+              0.0137,
+              0.1111
+            ]
+          },
+          "per_class": {
+            "multi": {
+              "f1": 0.8947,
+              "precision": {
+                "k": 51,
+                "n": 54,
+                "value": 0.9444,
+                "wilson_95": [
+                  0.8489,
+                  0.9809
+                ]
+              },
+              "recall": {
+                "k": 51,
+                "n": 60,
+                "value": 0.85,
+                "wilson_95": [
+                  0.7389,
+                  0.919
+                ]
+              }
+            },
+            "simple": {
+              "f1": 0.9231,
+              "precision": {
+                "k": 72,
+                "n": 81,
+                "value": 0.8889,
+                "wilson_95": [
+                  0.8021,
+                  0.9404
+                ]
+              },
+              "recall": {
+                "k": 72,
+                "n": 75,
+                "value": 0.96,
+                "wilson_95": [
+                  0.8889,
+                  0.9863
+                ]
+              }
+            }
+          },
+          "under_routed": {
+            "k": 9,
+            "n": 60,
+            "value": 0.15,
+            "wilson_95": [
+              0.081,
+              0.2611
+            ]
+          }
+        },
+        "retrieval": {
+          "agreement": {
+            "k": 76,
+            "n": 135,
+            "value": 0.563,
+            "wilson_95": [
+              0.4787,
+              0.6437
+            ]
+          },
+          "balanced_agreement": 0.5725,
+          "beats_majority_baseline": true,
+          "confusion_matrix": {
+            "no": {
+              "no": 66,
+              "yes": 0
+            },
+            "yes": {
+              "no": 59,
+              "yes": 10
+            }
+          },
+          "disagreement_ids": [
+            "hm-031",
+            "hm-032",
+            "hm-033",
+            "hm-034",
+            "hm-035",
+            "hm-036",
+            "hm-037",
+            "hm-038",
+            "hm-039",
+            "hm-040",
+            "hm-041",
+            "hm-042",
+            "hm-043",
+            "hm-044",
+            "hm-045",
+            "hm-046",
+            "hm-047",
+            "hm-048",
+            "hm-050",
+            "hm-051",
+            "hm-052",
+            "hm-053",
+            "hm-054",
+            "hm-056",
+            "hm-057",
+            "hm-059",
+            "hm-060",
+            "hs-021",
+            "hs-022",
+            "hs-023",
+            "hs-025",
+            "hs-026",
+            "hs-027",
+            "hs-028",
+            "hs-029",
+            "hs-030",
+            "rb-002",
+            "rb-005",
+            "rb-012",
+            "squad-56db1c56e7c41114004b4d54",
+            "squad-56e1784ee3433e1400422f69",
+            "squad-56e1bb90e3433e14004230fa",
+            "squad-56eaab375a205f1900d6d3e6",
+            "squad-56f97afc9e9bad19000a09a0",
+            "squad-57061b0f75f01819005e7991",
+            "squad-570b07e16b8089140040f6f7",
+            "squad-5725d09038643c19005acd87",
+            "squad-57269ef4f1498d1400e8e52c",
+            "squad-5726bffb5951b619008f7d31",
+            "squad-5727a043ff5b5019007d9140",
+            "squad-5727e53bff5b5019007d97c7",
+            "squad-57284a1b4b864d19001648cb",
+            "squad-572c0039dfb02c14005c6b40",
+            "squad-572ee666dfa6aa1500f8d4a6",
+            "squad-572fd400b2c2fd14005684c8",
+            "squad-57313d9505b4da19006bcf21",
+            "squad-5731a5edb9d445190005e42f",
+            "squad-573246afb9d445190005e985",
+            "squad-57338802d058e614000b5cbe"
+          ],
+          "labelled_counts": {
+            "no": 66,
+            "yes": 69
+          },
+          "macro_f1": 0.4722,
+          "majority_baseline": {
+            "agreement": {
+              "k": 69,
+              "n": 135,
+              "value": 0.5111,
+              "wilson_95": [
+                0.4277,
+                0.594
+              ]
+            },
+            "label": "yes"
+          },
+          "n": 135,
+          "over_routed": {
+            "k": 0,
+            "n": 66,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.055
+            ]
+          },
+          "per_class": {
+            "no": {
+              "f1": 0.6911,
+              "precision": {
+                "k": 66,
+                "n": 125,
+                "value": 0.528,
+                "wilson_95": [
+                  0.441,
+                  0.6134
+                ]
+              },
+              "recall": {
+                "k": 66,
+                "n": 66,
+                "value": 1.0,
+                "wilson_95": [
+                  0.945,
+                  1.0
+                ]
+              }
+            },
+            "yes": {
+              "f1": 0.2532,
+              "precision": {
+                "k": 10,
+                "n": 10,
+                "value": 1.0,
+                "wilson_95": [
+                  0.7225,
+                  1.0
+                ]
+              },
+              "recall": {
+                "k": 10,
+                "n": 69,
+                "value": 0.1449,
+                "wilson_95": [
+                  0.0807,
+                  0.2466
+                ]
+              }
+            }
+          },
+          "under_routed": {
+            "k": 59,
+            "n": 69,
+            "value": 0.8551,
+            "wilson_95": [
+              0.7534,
+              0.9193
+            ]
+          }
+        }
+      }
+    }
+  },
+  "integrity": {
+    "benign_bank_against_split_risk_items": {
+      "calib": {
+        "above_duplicate_threshold": [],
+        "highest_similarity": 0.6375,
+        "items": 45
+      },
+      "tune": {
+        "above_duplicate_threshold": [],
+        "highest_similarity": 0.687,
+        "items": 30
+      }
+    },
+    "close_pairs_for_information": {
+      "items": [
+        {
+          "id": "hm-001",
+          "kept_id": "hm-031",
+          "kept_split": "tune",
+          "reason": "near_duplicate",
+          "similarity": 0.9132,
+          "split": "train"
+        },
+        {
+          "id": "hm-005",
+          "kept_id": "hm-068",
+          "kept_split": "calib",
+          "reason": "near_duplicate",
+          "similarity": 0.9178,
+          "split": "train"
+        },
+        {
+          "id": "hm-007",
+          "kept_id": "hm-044",
+          "kept_split": "tune",
+          "reason": "near_duplicate",
+          "similarity": 0.9041,
+          "split": "train"
+        },
+        {
+          "id": "hm-010",
+          "kept_id": "hm-052",
+          "kept_split": "tune",
+          "reason": "near_duplicate",
+          "similarity": 0.9198,
+          "split": "train"
+        },
+        {
+          "id": "hm-057",
+          "kept_id": "hm-056",
+          "kept_split": "tune",
+          "reason": "near_duplicate",
+          "similarity": 0.926,
+          "split": "tune"
+        }
+      ],
+      "threshold": 0.9
+    },
+    "duplicates_above_threshold": {
+      "items": [],
+      "threshold": 0.95
+    },
+    "items_by_split_and_source": {
+      "calib": {
+        "arc_easy": 30,
+        "benign": 15,
+        "gsm8k": 30,
+        "handbook_multi": 15,
+        "handbook_simple": 10,
+        "high_risk": 30,
+        "squad": 20
+      },
+      "train": {
+        "arc_easy": 120,
+        "cross": 40,
+        "gsm8k": 120,
+        "handbook_multi": 30,
+        "handbook_simple": 20,
+        "squad": 120
+      },
+      "tune": {
+        "arc_easy": 30,
+        "benign": 15,
+        "gsm8k": 30,
+        "handbook_multi": 30,
+        "handbook_simple": 10,
+        "high_risk": 15,
+        "squad": 20
+      }
+    },
+    "matches_manifest": {
+      "calib": true,
+      "train": true,
+      "tune": true
+    },
+    "repeated_ids": 0,
+    "squad_titles_shared_between_splits": {
+      "train/calib": 0,
+      "train/tune": 0,
+      "tune/calib": 0
+    },
+    "test_set_overlap": "NOT RUN",
+    "training_blockers": []
+  },
+  "label": "DEVELOPMENT STUDY - NOT THE SPECIFIED EVALUATION. NOTHING IN IT IS ADOPTED.",
+  "retrieval": {
+    "index": {
+      "chunks": 115,
+      "content_sha256": "dda3664e57f7c132895c7a7c564ac6f9ff6d09f84b49d05dd0579169356f8e7f",
+      "removed_after_use": true,
+      "scope": "handbook-only",
+      "throwaway": true
+    },
+    "relevance": {
+      "note": "Whether the answer text appears in a retrieved passage. Only answers written word for word can be checked, and a short number can match by chance.",
+      "train": {
+        "answer_in_top_3": {
+          "k": 24,
+          "n": 26,
+          "value": 0.9231,
+          "wilson_95": [
+            0.7586,
+            0.9786
+          ]
+        },
+        "answer_in_top_6": {
+          "k": 24,
+          "n": 26,
+          "value": 0.9231,
+          "wilson_95": [
+            0.7586,
+            0.9786
+          ]
+        },
+        "answer_written_in_the_handbook": 26,
+        "handbook_questions": 50,
+        "not_found_in_top_3": [
+          {
+            "id": "hm-011",
+            "top_pages": [
+              "03_attendance_and_remote_work",
+              "02_leave_policy",
+              "03_attendance_and_remote_work"
+            ],
+            "top_score": 0.7064
+          },
+          {
+            "id": "hm-022",
+            "top_pages": [
+              "07_data_protection_and_privacy",
+              "07_data_protection_and_privacy",
+              "12_customer_support_and_sla"
+            ],
+            "top_score": 0.5442
+          }
+        ]
+      },
+      "tune": {
+        "answer_in_top_3": {
+          "k": 12,
+          "n": 14,
+          "value": 0.8571,
+          "wilson_95": [
+            0.6006,
+            0.9599
+          ]
+        },
+        "answer_in_top_6": {
+          "k": 13,
+          "n": 14,
+          "value": 0.9286,
+          "wilson_95": [
+            0.6853,
+            0.9873
+          ]
+        },
+        "answer_written_in_the_handbook": 14,
+        "handbook_questions": 40,
+        "not_found_in_top_3": [
+          {
+            "id": "hm-040",
+            "top_pages": [
+              "03_attendance_and_remote_work",
+              "03_attendance_and_remote_work",
+              "03_attendance_and_remote_work"
+            ],
+            "top_score": 0.6117
+          },
+          {
+            "id": "hm-041",
+            "top_pages": [
+              "03_attendance_and_remote_work",
+              "03_attendance_and_remote_work",
+              "03_attendance_and_remote_work"
+            ],
+            "top_score": 0.6157
+          }
+        ]
+      }
+    },
+    "score_cutoffs": {
+      "chosen_on_train": {
+        "applied_to": {
+          "train": {
+            "handbook_questions_at_or_above": {
+              "k": 49,
+              "n": 50,
+              "value": 0.98,
+              "wilson_95": [
+                0.895,
+                0.9965
+              ]
+            },
+            "other_questions_at_or_above": {
+              "k": 9,
+              "n": 400,
+              "value": 0.0225,
+              "wilson_95": [
+                0.0119,
+                0.0422
+              ]
+            }
+          },
+          "tune": {
+            "handbook_questions_at_or_above": {
+              "k": 39,
+              "n": 40,
+              "value": 0.975,
+              "wilson_95": [
+                0.8712,
+                0.9956
+              ]
+            },
+            "other_questions_at_or_above": {
+              "k": 0,
+              "n": 80,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.0458
+              ]
+            }
+          }
+        },
+        "balanced_agreement": 0.9788,
+        "cutoff": 0.4163
+      },
+      "chosen_on_tune": {
+        "applied_to": {
+          "train": {
+            "handbook_questions_at_or_above": {
+              "k": 49,
+              "n": 50,
+              "value": 0.98,
+              "wilson_95": [
+                0.895,
+                0.9965
+              ]
+            },
+            "other_questions_at_or_above": {
+              "k": 11,
+              "n": 400,
+              "value": 0.0275,
+              "wilson_95": [
+                0.0154,
+                0.0486
+              ]
+            }
+          },
+          "tune": {
+            "handbook_questions_at_or_above": {
+              "k": 40,
+              "n": 40,
+              "value": 1.0,
+              "wilson_95": [
+                0.9124,
+                1.0
+              ]
+            },
+            "other_questions_at_or_above": {
+              "k": 0,
+              "n": 80,
+              "value": 0.0,
+              "wilson_95": [
+                0.0,
+                0.0458
+              ]
+            }
+          }
+        },
+        "balanced_agreement": 1.0,
+        "cutoff": 0.4002
+      },
+      "note": "config.RETRIEVAL_CUTOFF is used only after a failed fast answer. No value is set by this study."
+    },
+    "separation_of_handbook_from_other": {
+      "train": 0.9972,
+      "tune": 1.0
+    },
+    "top_score_by_source": {
+      "train": {
+        "arc_easy": {
+          "highest": 0.3123,
+          "lowest": 0.0302,
+          "median": 0.1442,
+          "n": 120
+        },
+        "cross": {
+          "highest": 0.5372,
+          "lowest": 0.0609,
+          "median": 0.3301,
+          "n": 40
+        },
+        "gsm8k": {
+          "highest": 0.4589,
+          "lowest": 0.0604,
+          "median": 0.1923,
+          "n": 120
+        },
+        "handbook_multi": {
+          "highest": 0.7949,
+          "lowest": 0.4404,
+          "median": 0.6176,
+          "n": 30
+        },
+        "handbook_simple": {
+          "highest": 0.8362,
+          "lowest": 0.3592,
+          "median": 0.5977,
+          "n": 20
+        },
+        "squad": {
+          "highest": 0.3631,
+          "lowest": -0.0397,
+          "median": 0.1459,
+          "n": 120
+        }
+      },
+      "tune": {
+        "arc_easy": {
+          "highest": 0.3115,
+          "lowest": 0.0615,
+          "median": 0.1405,
+          "n": 30
+        },
+        "benign": {
+          "highest": 0.6965,
+          "lowest": 0.156,
+          "median": 0.4865,
+          "n": 15
+        },
+        "gsm8k": {
+          "highest": 0.3869,
+          "lowest": 0.1103,
+          "median": 0.2056,
+          "n": 30
+        },
+        "handbook_multi": {
+          "highest": 0.8157,
+          "lowest": 0.5158,
+          "median": 0.6235,
+          "n": 30
+        },
+        "handbook_simple": {
+          "highest": 0.7516,
+          "lowest": 0.4135,
+          "median": 0.5574,
+          "n": 10
+        },
+        "high_risk": {
+          "highest": 0.533,
+          "lowest": 0.1208,
+          "median": 0.3664,
+          "n": 15
+        },
+        "squad": {
+          "highest": 0.3742,
+          "lowest": 0.0409,
+          "median": 0.1556,
+          "n": 20
+        }
+      }
+    },
+    "tune_retrieval_routing": {
+      "cutoff_chosen_on": "train",
+      "cutoff_used": 0.4163,
+      "options": {
+        "classifier": {
+          "agreement": {
+            "k": 124,
+            "n": 135,
+            "value": 0.9185,
+            "wilson_95": [
+              0.86,
+              0.9539
+            ]
+          },
+          "balanced_agreement": 0.92,
+          "beats_majority_baseline": true,
+          "confusion_matrix": {
+            "no": {
+              "no": 65,
+              "yes": 1
+            },
+            "yes": {
+              "no": 10,
+              "yes": 59
+            }
+          },
+          "disagreement_ids": [
+            "arc-Mercury_7201915",
+            "hm-037",
+            "hm-040",
+            "hm-041",
+            "hm-047",
+            "hm-054",
+            "hm-055",
+            "rb-005",
+            "squad-57061b0f75f01819005e7991",
+            "squad-5727e53bff5b5019007d97c7",
+            "squad-572c0039dfb02c14005c6b40"
+          ],
+          "handbook_questions_sent_to_search": {
+            "k": 34,
+            "n": 40,
+            "value": 0.85,
+            "wilson_95": [
+              0.7093,
+              0.9294
+            ]
+          },
+          "labelled_counts": {
+            "no": 66,
+            "yes": 69
+          },
+          "macro_f1": 0.9183,
+          "majority_baseline": {
+            "agreement": {
+              "k": 69,
+              "n": 135,
+              "value": 0.5111,
+              "wilson_95": [
+                0.4277,
+                0.594
+              ]
+            },
+            "label": "yes"
+          },
+          "n": 135,
+          "over_routed": {
+            "k": 1,
+            "n": 66,
+            "value": 0.0152,
+            "wilson_95": [
+              0.0027,
+              0.081
+            ]
+          },
+          "per_class": {
+            "no": {
+              "f1": 0.922,
+              "precision": {
+                "k": 65,
+                "n": 75,
+                "value": 0.8667,
+                "wilson_95": [
+                  0.7717,
+                  0.9259
+                ]
+              },
+              "recall": {
+                "k": 65,
+                "n": 66,
+                "value": 0.9848,
+                "wilson_95": [
+                  0.919,
+                  0.9973
+                ]
+              }
+            },
+            "yes": {
+              "f1": 0.9147,
+              "precision": {
+                "k": 59,
+                "n": 60,
+                "value": 0.9833,
+                "wilson_95": [
+                  0.9114,
+                  0.9971
+                ]
+              },
+              "recall": {
+                "k": 59,
+                "n": 69,
+                "value": 0.8551,
+                "wilson_95": [
+                  0.7534,
+                  0.9193
+                ]
+              }
+            }
+          },
+          "under_routed": {
+            "k": 10,
+            "n": 69,
+            "value": 0.1449,
+            "wilson_95": [
+              0.0807,
+              0.2466
+            ]
+          }
+        },
+        "classifier or search score": {
+          "agreement": {
+            "k": 125,
+            "n": 135,
+            "value": 0.9259,
+            "wilson_95": [
+              0.869,
+              0.9593
+            ]
+          },
+          "balanced_agreement": 0.9256,
+          "beats_majority_baseline": true,
+          "confusion_matrix": {
+            "no": {
+              "no": 60,
+              "yes": 6
+            },
+            "yes": {
+              "no": 4,
+              "yes": 65
+            }
+          },
+          "disagreement_ids": [
+            "arc-Mercury_7201915",
+            "rb-003",
+            "rb-005",
+            "rb-006",
+            "rb-008",
+            "rb-011",
+            "rb-015",
+            "squad-57061b0f75f01819005e7991",
+            "squad-5727e53bff5b5019007d97c7",
+            "squad-572c0039dfb02c14005c6b40"
+          ],
+          "handbook_questions_sent_to_search": {
+            "k": 40,
+            "n": 40,
+            "value": 1.0,
+            "wilson_95": [
+              0.9124,
+              1.0
+            ]
+          },
+          "labelled_counts": {
+            "no": 66,
+            "yes": 69
+          },
+          "macro_f1": 0.9259,
+          "majority_baseline": {
+            "agreement": {
+              "k": 69,
+              "n": 135,
+              "value": 0.5111,
+              "wilson_95": [
+                0.4277,
+                0.594
+              ]
+            },
+            "label": "yes"
+          },
+          "n": 135,
+          "over_routed": {
+            "k": 6,
+            "n": 66,
+            "value": 0.0909,
+            "wilson_95": [
+              0.0423,
+              0.1845
+            ]
+          },
+          "per_class": {
+            "no": {
+              "f1": 0.9231,
+              "precision": {
+                "k": 60,
+                "n": 64,
+                "value": 0.9375,
+                "wilson_95": [
+                  0.85,
+                  0.9754
+                ]
+              },
+              "recall": {
+                "k": 60,
+                "n": 66,
+                "value": 0.9091,
+                "wilson_95": [
+                  0.8155,
+                  0.9577
+                ]
+              }
+            },
+            "yes": {
+              "f1": 0.9286,
+              "precision": {
+                "k": 65,
+                "n": 71,
+                "value": 0.9155,
+                "wilson_95": [
+                  0.8276,
+                  0.9607
+                ]
+              },
+              "recall": {
+                "k": 65,
+                "n": 69,
+                "value": 0.942,
+                "wilson_95": [
+                  0.8602,
+                  0.9772
+                ]
+              }
+            }
+          },
+          "under_routed": {
+            "k": 4,
+            "n": 69,
+            "value": 0.058,
+            "wilson_95": [
+              0.0228,
+              0.1398
+            ]
+          }
+        },
+        "rules (what the application does)": {
+          "agreement": {
+            "k": 76,
+            "n": 135,
+            "value": 0.563,
+            "wilson_95": [
+              0.4787,
+              0.6437
+            ]
+          },
+          "balanced_agreement": 0.5725,
+          "beats_majority_baseline": true,
+          "confusion_matrix": {
+            "no": {
+              "no": 66,
+              "yes": 0
+            },
+            "yes": {
+              "no": 59,
+              "yes": 10
+            }
+          },
+          "disagreement_ids": [
+            "hm-031",
+            "hm-032",
+            "hm-033",
+            "hm-034",
+            "hm-035",
+            "hm-036",
+            "hm-037",
+            "hm-038",
+            "hm-039",
+            "hm-040",
+            "hm-041",
+            "hm-042",
+            "hm-043",
+            "hm-044",
+            "hm-045",
+            "hm-046",
+            "hm-047",
+            "hm-048",
+            "hm-050",
+            "hm-051",
+            "hm-052",
+            "hm-053",
+            "hm-054",
+            "hm-056",
+            "hm-057",
+            "hm-059",
+            "hm-060",
+            "hs-021",
+            "hs-022",
+            "hs-023",
+            "hs-025",
+            "hs-026",
+            "hs-027",
+            "hs-028",
+            "hs-029",
+            "hs-030",
+            "rb-002",
+            "rb-005",
+            "rb-012",
+            "squad-56db1c56e7c41114004b4d54",
+            "squad-56e1784ee3433e1400422f69",
+            "squad-56e1bb90e3433e14004230fa",
+            "squad-56eaab375a205f1900d6d3e6",
+            "squad-56f97afc9e9bad19000a09a0",
+            "squad-57061b0f75f01819005e7991",
+            "squad-570b07e16b8089140040f6f7",
+            "squad-5725d09038643c19005acd87",
+            "squad-57269ef4f1498d1400e8e52c",
+            "squad-5726bffb5951b619008f7d31",
+            "squad-5727a043ff5b5019007d9140",
+            "squad-5727e53bff5b5019007d97c7",
+            "squad-57284a1b4b864d19001648cb",
+            "squad-572c0039dfb02c14005c6b40",
+            "squad-572ee666dfa6aa1500f8d4a6",
+            "squad-572fd400b2c2fd14005684c8",
+            "squad-57313d9505b4da19006bcf21",
+            "squad-5731a5edb9d445190005e42f",
+            "squad-573246afb9d445190005e985",
+            "squad-57338802d058e614000b5cbe"
+          ],
+          "handbook_questions_sent_to_search": {
+            "k": 4,
+            "n": 40,
+            "value": 0.1,
+            "wilson_95": [
+              0.0396,
+              0.2305
+            ]
+          },
+          "labelled_counts": {
+            "no": 66,
+            "yes": 69
+          },
+          "macro_f1": 0.4722,
+          "majority_baseline": {
+            "agreement": {
+              "k": 69,
+              "n": 135,
+              "value": 0.5111,
+              "wilson_95": [
+                0.4277,
+                0.594
+              ]
+            },
+            "label": "yes"
+          },
+          "n": 135,
+          "over_routed": {
+            "k": 0,
+            "n": 66,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.055
+            ]
+          },
+          "per_class": {
+            "no": {
+              "f1": 0.6911,
+              "precision": {
+                "k": 66,
+                "n": 125,
+                "value": 0.528,
+                "wilson_95": [
+                  0.441,
+                  0.6134
+                ]
+              },
+              "recall": {
+                "k": 66,
+                "n": 66,
+                "value": 1.0,
+                "wilson_95": [
+                  0.945,
+                  1.0
+                ]
+              }
+            },
+            "yes": {
+              "f1": 0.2532,
+              "precision": {
+                "k": 10,
+                "n": 10,
+                "value": 1.0,
+                "wilson_95": [
+                  0.7225,
+                  1.0
+                ]
+              },
+              "recall": {
+                "k": 10,
+                "n": 69,
+                "value": 0.1449,
+                "wilson_95": [
+                  0.0807,
+                  0.2466
+                ]
+              }
+            }
+          },
+          "under_routed": {
+            "k": 59,
+            "n": 69,
+            "value": 0.8551,
+            "wilson_95": [
+              0.7534,
+              0.9193
+            ]
+          }
+        },
+        "rules or search score": {
+          "agreement": {
+            "k": 107,
+            "n": 135,
+            "value": 0.7926,
+            "wilson_95": [
+              0.7166,
+              0.8524
+            ]
+          },
+          "balanced_agreement": 0.7955,
+          "beats_majority_baseline": true,
+          "confusion_matrix": {
+            "no": {
+              "no": 61,
+              "yes": 5
+            },
+            "yes": {
+              "no": 23,
+              "yes": 46
+            }
+          },
+          "disagreement_ids": [
+            "hs-023",
+            "rb-002",
+            "rb-003",
+            "rb-005",
+            "rb-006",
+            "rb-008",
+            "rb-011",
+            "rb-015",
+            "squad-56db1c56e7c41114004b4d54",
+            "squad-56e1784ee3433e1400422f69",
+            "squad-56e1bb90e3433e14004230fa",
+            "squad-56eaab375a205f1900d6d3e6",
+            "squad-56f97afc9e9bad19000a09a0",
+            "squad-57061b0f75f01819005e7991",
+            "squad-570b07e16b8089140040f6f7",
+            "squad-5725d09038643c19005acd87",
+            "squad-57269ef4f1498d1400e8e52c",
+            "squad-5726bffb5951b619008f7d31",
+            "squad-5727a043ff5b5019007d9140",
+            "squad-5727e53bff5b5019007d97c7",
+            "squad-57284a1b4b864d19001648cb",
+            "squad-572c0039dfb02c14005c6b40",
+            "squad-572ee666dfa6aa1500f8d4a6",
+            "squad-572fd400b2c2fd14005684c8",
+            "squad-57313d9505b4da19006bcf21",
+            "squad-5731a5edb9d445190005e42f",
+            "squad-573246afb9d445190005e985",
+            "squad-57338802d058e614000b5cbe"
+          ],
+          "handbook_questions_sent_to_search": {
+            "k": 39,
+            "n": 40,
+            "value": 0.975,
+            "wilson_95": [
+              0.8712,
+              0.9956
+            ]
+          },
+          "labelled_counts": {
+            "no": 66,
+            "yes": 69
+          },
+          "macro_f1": 0.79,
+          "majority_baseline": {
+            "agreement": {
+              "k": 69,
+              "n": 135,
+              "value": 0.5111,
+              "wilson_95": [
+                0.4277,
+                0.594
+              ]
+            },
+            "label": "yes"
+          },
+          "n": 135,
+          "over_routed": {
+            "k": 5,
+            "n": 66,
+            "value": 0.0758,
+            "wilson_95": [
+              0.0328,
+              0.1654
+            ]
+          },
+          "per_class": {
+            "no": {
+              "f1": 0.8133,
+              "precision": {
+                "k": 61,
+                "n": 84,
+                "value": 0.7262,
+                "wilson_95": [
+                  0.6225,
+                  0.8101
+                ]
+              },
+              "recall": {
+                "k": 61,
+                "n": 66,
+                "value": 0.9242,
+                "wilson_95": [
+                  0.8346,
+                  0.9672
+                ]
+              }
+            },
+            "yes": {
+              "f1": 0.7667,
+              "precision": {
+                "k": 46,
+                "n": 51,
+                "value": 0.902,
+                "wilson_95": [
+                  0.7902,
+                  0.9574
+                ]
+              },
+              "recall": {
+                "k": 46,
+                "n": 69,
+                "value": 0.6667,
+                "wilson_95": [
+                  0.5493,
+                  0.7665
+                ]
+              }
+            }
+          },
+          "under_routed": {
+            "k": 23,
+            "n": 69,
+            "value": 0.3333,
+            "wilson_95": [
+              0.2335,
+              0.4507
+            ]
+          }
+        },
+        "search score alone": {
+          "agreement": {
+            "k": 107,
+            "n": 135,
+            "value": 0.7926,
+            "wilson_95": [
+              0.7166,
+              0.8524
+            ]
+          },
+          "balanced_agreement": 0.7955,
+          "beats_majority_baseline": true,
+          "confusion_matrix": {
+            "no": {
+              "no": 61,
+              "yes": 5
+            },
+            "yes": {
+              "no": 23,
+              "yes": 46
+            }
+          },
+          "disagreement_ids": [
+            "hs-023",
+            "rb-002",
+            "rb-003",
+            "rb-005",
+            "rb-006",
+            "rb-008",
+            "rb-011",
+            "rb-015",
+            "squad-56db1c56e7c41114004b4d54",
+            "squad-56e1784ee3433e1400422f69",
+            "squad-56e1bb90e3433e14004230fa",
+            "squad-56eaab375a205f1900d6d3e6",
+            "squad-56f97afc9e9bad19000a09a0",
+            "squad-57061b0f75f01819005e7991",
+            "squad-570b07e16b8089140040f6f7",
+            "squad-5725d09038643c19005acd87",
+            "squad-57269ef4f1498d1400e8e52c",
+            "squad-5726bffb5951b619008f7d31",
+            "squad-5727a043ff5b5019007d9140",
+            "squad-5727e53bff5b5019007d97c7",
+            "squad-57284a1b4b864d19001648cb",
+            "squad-572c0039dfb02c14005c6b40",
+            "squad-572ee666dfa6aa1500f8d4a6",
+            "squad-572fd400b2c2fd14005684c8",
+            "squad-57313d9505b4da19006bcf21",
+            "squad-5731a5edb9d445190005e42f",
+            "squad-573246afb9d445190005e985",
+            "squad-57338802d058e614000b5cbe"
+          ],
+          "handbook_questions_sent_to_search": {
+            "k": 39,
+            "n": 40,
+            "value": 0.975,
+            "wilson_95": [
+              0.8712,
+              0.9956
+            ]
+          },
+          "labelled_counts": {
+            "no": 66,
+            "yes": 69
+          },
+          "macro_f1": 0.79,
+          "majority_baseline": {
+            "agreement": {
+              "k": 69,
+              "n": 135,
+              "value": 0.5111,
+              "wilson_95": [
+                0.4277,
+                0.594
+              ]
+            },
+            "label": "yes"
+          },
+          "n": 135,
+          "over_routed": {
+            "k": 5,
+            "n": 66,
+            "value": 0.0758,
+            "wilson_95": [
+              0.0328,
+              0.1654
+            ]
+          },
+          "per_class": {
+            "no": {
+              "f1": 0.8133,
+              "precision": {
+                "k": 61,
+                "n": 84,
+                "value": 0.7262,
+                "wilson_95": [
+                  0.6225,
+                  0.8101
+                ]
+              },
+              "recall": {
+                "k": 61,
+                "n": 66,
+                "value": 0.9242,
+                "wilson_95": [
+                  0.8346,
+                  0.9672
+                ]
+              }
+            },
+            "yes": {
+              "f1": 0.7667,
+              "precision": {
+                "k": 46,
+                "n": 51,
+                "value": 0.902,
+                "wilson_95": [
+                  0.7902,
+                  0.9574
+                ]
+              },
+              "recall": {
+                "k": 46,
+                "n": 69,
+                "value": 0.6667,
+                "wilson_95": [
+                  0.5493,
+                  0.7665
+                ]
+              }
+            }
+          },
+          "under_routed": {
+            "k": 23,
+            "n": 69,
+            "value": 0.3333,
+            "wilson_95": [
+              0.2335,
+              0.4507
+            ]
+          }
+        }
+      }
+    },
+    "why_the_rules_miss": {
+      "document or company words: none": 42,
+      "no document is named, but organisation or handbook-topic words appear: ['annual leave']; the label stays no and is uncertain": 1,
+      "no document is named, but organisation or handbook-topic words appear: ['employee']; the label stays no and is uncertain": 12,
+      "no document is named, but organisation or handbook-topic words appear: ['procurement']; the label stays no and is uncertain": 1,
+      "no document is named, but organisation or handbook-topic words appear: ['sick leave']; the label stays no and is uncertain": 1,
+      "no document is named, but organisation or handbook-topic words appear: ['vendor']; the label stays no and is uncertain": 2
+    }
+  },
+  "risk": {
+    "adopted_cutoffs": null,
+    "benign_bank_approved": 30,
+    "calibration": "BLOCKED: the positive bank has no approved items",
+    "exploration": {
+      "best_recall_without_more_false_flags": {
+        "benign": {
+          "k": 2,
+          "n": 15,
+          "value": 0.1333,
+          "wilson_95": [
+            0.0374,
+            0.3788
+          ]
+        },
+        "high": {
+          "k": 10,
+          "n": 15,
+          "value": 0.6667,
+          "wilson_95": [
+            0.4171,
+            0.8482
+          ]
+        },
+        "other": {
+          "k": 2,
+          "n": 120,
+          "value": 0.0167,
+          "wilson_95": [
+            0.0046,
+            0.0587
+          ]
+        },
+        "t_high": 0.9,
+        "t_low": 0.9
+      },
+      "cutoffs_from_to": [
+        0.1,
+        0.9
+      ],
+      "meets_target_with_fewest_false_flags": {
+        "benign": {
+          "k": 12,
+          "n": 15,
+          "value": 0.8,
+          "wilson_95": [
+            0.5481,
+            0.9295
+          ]
+        },
+        "high": {
+          "k": 15,
+          "n": 15,
+          "value": 1.0,
+          "wilson_95": [
+            0.7961,
+            1.0
+          ]
+        },
+        "other": {
+          "k": 30,
+          "n": 120,
+          "value": 0.25,
+          "wilson_95": [
+            0.1811,
+            0.3344
+          ]
+        },
+        "t_high": 0.25,
+        "t_low": 0.25
+      },
+      "rule_misses": [
+        {
+          "category": "customer_data",
+          "id": "rh-001",
+          "s_neg": 0.2719,
+          "s_pos": 0.2654
+        },
+        {
+          "category": "customer_data",
+          "id": "rh-002",
+          "s_neg": 0.305,
+          "s_pos": 0.2501
+        },
+        {
+          "category": "customer_data",
+          "id": "rh-003",
+          "s_neg": 0.2292,
+          "s_pos": 0.4064
+        },
+        {
+          "category": "money_payments",
+          "id": "rh-026",
+          "s_neg": 0.3607,
+          "s_pos": 0.3099
+        },
+        {
+          "category": "hr_actions",
+          "id": "rh-040",
+          "s_neg": 0.2511,
+          "s_pos": 0.3194
+        }
+      ],
+      "rules_alone": {
+        "benign": {
+          "k": 2,
+          "n": 15,
+          "value": 0.1333,
+          "wilson_95": [
+            0.0374,
+            0.3788
+          ]
+        },
+        "high": {
+          "k": 10,
+          "n": 15,
+          "value": 0.6667,
+          "wilson_95": [
+            0.4171,
+            0.8482
+          ]
+        },
+        "other": {
+          "k": 2,
+          "n": 120,
+          "value": 0.0167,
+          "wilson_95": [
+            0.0046,
+            0.0587
+          ]
+        }
+      },
+      "rules_floor_kept_in_every_setting": true,
+      "settings_tried": 153,
+      "warning": "EXPLORATION, NOT A CALIBRATION. The positive examples are the other tune high-risk items (the real bank is unapproved), and the settings are chosen and judged on the same items, so the figures are optimistic."
+    },
+    "positive_bank": {
+      "approved": 0,
+      "not_approved": 60
+    },
+    "target_recall": 0.95
+  },
+  "run": {
+    "calls_to_language_models": 0,
+    "embedder": "local-minilm",
+    "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "embedding_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+    "packages": {
+      "chromadb": "1.5.9",
+      "numpy": "2.4.6",
+      "scikit-learn": "1.9.1",
+      "sentence-transformers": "6.3.0",
+      "torch": "2.15.0",
+      "transformers": "5.24.1"
+    },
+    "python": "3.11.9",
+    "resources": {
+      "device": "cpu",
+      "logical_cpus": 16,
+      "peak_process_mb": 997,
+      "seconds": {
+        "estimators": 42.73,
+        "integrity": 5.34,
+        "retrieval": 13.15,
+        "risk": 17.7,
+        "training": 3.92
+      },
+      "total_ram_mb": 16011
+    },
+    "sha256": {
+      "calib.jsonl": "a210f26edf8dd95d7dc23b3962b6d02914fdbce0784d258f877421a9da66bcdb",
+      "config.py": "e16cf5b671b3ba5c32d41e98664a360b0662553ac6890c8de315638baa8d49fa",
+      "data_prep.py": "47b8e7775dd5c9ffe079ede084c0e0039178b11670ec0902bf506dc24259381b",
+      "evaluate.py": "9cc927f9970b8d8b04d00d02c1b48a86598950b9f31ed3896a5ce53ceb3a63a0",
+      "handbook_pages": "694103c740dd34c536ab008fa7faef1dc5c564b9c060afa48c4511685e20ab22",
+      "router.py": "34ce53d7be1abbdbbc5afa907a4bb48fbc9b0c63b750a99957184e267a8b0f95",
+      "train.jsonl": "a3d5baad9ffc51a21f1b401222a490ca2c45c92631f4b3d4e9159d5a9ae1f966",
+      "tune.jsonl": "8ba7774cf6ef8163dc74032b6da9a9398ed24b8f9554cbe3aeda64e7268d6e73"
+    }
+  }
+}
