@@ -9,8 +9,9 @@ search** (a temporary copy of the index). **Rehearse once in your own browser
 before recording.**
 
 The specification plans a 3-minute demo (section 12.3). Parts of that plan
-cannot be shown because they are not built: the results page, a verified
-handbook answer, an escalation case taken from real logs, and trace export.
+cannot be shown: a verified handbook answer, an escalation case taken from real
+logs and trace export are not built, and the results page (Streamlit) shows
+"No final results yet" because no final evaluation has been run.
 
 ## Setup and launch
 
@@ -40,8 +41,8 @@ Open http://127.0.0.1:5173.
 - Run all four examples once as a warm-up, then press **Clear history** in the
   left bar, confirm, and reload the page.
 - Keep the browser at 100% zoom, window maximised. Full screen is not needed.
-- Hide notifications. Never show `.env`, `dataeview\`, `data\draft_test\`,
-  `data	est\` or the review sheets.
+- Hide notifications. Never show `.env`, `data\review\`, `data\draft_test\`,
+  `data\test\` or the review sheets.
 
 **To run an example:** press **New conversation**, click a suggestion (it fills
 the box), then press **Enter**. To see how it was produced, open **How this
@@ -208,3 +209,16 @@ Record a backup video after a successful rehearsal.
 - "High-risk requests are blocked" or "always caught".
 - "Six graphs", "image support", or "an escalation from real logs".
 - Any measurement without "development" or "diagnostic".
+
+## Optional: image and audio (Streamlit)
+
+Run `.\.venv\Scripts\streamlit.exe run app.py`, open the Playground and use
+**Image (optional)**. Use a picture of printed, fictional text.
+
+| Upload | Expected |
+|---|---|
+| A png or jpg with printed text | "Image content unverified", the text that was read, `RETURNED_UNVERIFIED` |
+| An mp3 | `UNSUPPORTED_INPUT`: audio is not supported in this build |
+
+> "Offline, Windows reads the printed text and no answer model is called. No
+> image has been sent to a vision model."

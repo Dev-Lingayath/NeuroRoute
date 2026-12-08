@@ -1,0 +1,715 @@
+{
+  "label": "RETRIEVAL DEVELOPMENT MEASUREMENT - EXPERIMENTAL INDEX, NOT USED BY THE APPLICATION",
+  "cutoff_in_use": 0.4002,
+  "splits": {
+    "train": {
+      "handbook_only": {
+        "handbook_answer_in_top_3": {
+          "k": 24,
+          "n": 26,
+          "value": 0.9231,
+          "wilson_95": [
+            0.7586,
+            0.9786
+          ]
+        },
+        "squad_answer_in_top_3": {
+          "k": 1,
+          "n": 120,
+          "value": 0.0083,
+          "wilson_95": [
+            0.0015,
+            0.0457
+          ]
+        },
+        "squad_article_in_top_3": {
+          "k": 0,
+          "n": 120,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.031
+          ]
+        },
+        "score_at_or_above_cutoff": {
+          "handbook": {
+            "k": 49,
+            "n": 50,
+            "value": 0.98,
+            "wilson_95": [
+              0.895,
+              0.9965
+            ]
+          },
+          "squad": {
+            "k": 0,
+            "n": 120,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.031
+            ]
+          },
+          "other": {
+            "k": 11,
+            "n": 280,
+            "value": 0.0393,
+            "wilson_95": [
+              0.0221,
+              0.069
+            ]
+          }
+        }
+      },
+      "with_squad": {
+        "handbook_answer_in_top_3": {
+          "k": 23,
+          "n": 26,
+          "value": 0.8846,
+          "wilson_95": [
+            0.7102,
+            0.96
+          ]
+        },
+        "squad_answer_in_top_3": {
+          "k": 93,
+          "n": 120,
+          "value": 0.775,
+          "wilson_95": [
+            0.6924,
+            0.8405
+          ]
+        },
+        "squad_article_in_top_3": {
+          "k": 109,
+          "n": 120,
+          "value": 0.9083,
+          "wilson_95": [
+            0.8433,
+            0.948
+          ]
+        },
+        "score_at_or_above_cutoff": {
+          "handbook": {
+            "k": 50,
+            "n": 50,
+            "value": 1.0,
+            "wilson_95": [
+              0.9286,
+              1.0
+            ]
+          },
+          "squad": {
+            "k": 118,
+            "n": 120,
+            "value": 0.9833,
+            "wilson_95": [
+              0.9413,
+              0.9954
+            ]
+          },
+          "other": {
+            "k": 109,
+            "n": 280,
+            "value": 0.3893,
+            "wilson_95": [
+              0.334,
+              0.4475
+            ]
+          }
+        }
+      },
+      "squad_passages_in_company_searches": {
+        "handbook_questions": {
+          "questions": 50,
+          "top_1_is_squad": {
+            "k": 1,
+            "n": 50,
+            "value": 0.02,
+            "wilson_95": [
+              0.0035,
+              0.105
+            ]
+          },
+          "any_of_top_3_is_squad": {
+            "k": 3,
+            "n": 50,
+            "value": 0.06,
+            "wilson_95": [
+              0.0206,
+              0.1622
+            ]
+          },
+          "same_top_3_passages_as_before": {
+            "k": 47,
+            "n": 50,
+            "value": 0.94,
+            "wilson_95": [
+              0.8378,
+              0.9794
+            ]
+          }
+        },
+        "risk_and_lookalike_questions": {
+          "questions": 0,
+          "top_1_is_squad": {
+            "k": 0,
+            "n": 0,
+            "value": null,
+            "wilson_95": null
+          },
+          "any_of_top_3_is_squad": {
+            "k": 0,
+            "n": 0,
+            "value": null,
+            "wilson_95": null
+          },
+          "same_top_3_passages_as_before": {
+            "k": 0,
+            "n": 0,
+            "value": null,
+            "wilson_95": null
+          }
+        }
+      },
+      "handbook_answers_lost": [
+        "hs-020"
+      ],
+      "handbook_answers_gained": []
+    },
+    "tune": {
+      "handbook_only": {
+        "handbook_answer_in_top_3": {
+          "k": 12,
+          "n": 14,
+          "value": 0.8571,
+          "wilson_95": [
+            0.6006,
+            0.9599
+          ]
+        },
+        "squad_answer_in_top_3": {
+          "k": 0,
+          "n": 20,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.1611
+          ]
+        },
+        "squad_article_in_top_3": {
+          "k": 0,
+          "n": 20,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.1611
+          ]
+        },
+        "score_at_or_above_cutoff": {
+          "handbook": {
+            "k": 40,
+            "n": 40,
+            "value": 1.0,
+            "wilson_95": [
+              0.9124,
+              1.0
+            ]
+          },
+          "squad": {
+            "k": 0,
+            "n": 20,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.1611
+            ]
+          },
+          "other": {
+            "k": 0,
+            "n": 60,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.0602
+            ]
+          }
+        }
+      },
+      "with_squad": {
+        "handbook_answer_in_top_3": {
+          "k": 12,
+          "n": 14,
+          "value": 0.8571,
+          "wilson_95": [
+            0.6006,
+            0.9599
+          ]
+        },
+        "squad_answer_in_top_3": {
+          "k": 12,
+          "n": 20,
+          "value": 0.6,
+          "wilson_95": [
+            0.3866,
+            0.7812
+          ]
+        },
+        "squad_article_in_top_3": {
+          "k": 16,
+          "n": 20,
+          "value": 0.8,
+          "wilson_95": [
+            0.584,
+            0.9193
+          ]
+        },
+        "score_at_or_above_cutoff": {
+          "handbook": {
+            "k": 40,
+            "n": 40,
+            "value": 1.0,
+            "wilson_95": [
+              0.9124,
+              1.0
+            ]
+          },
+          "squad": {
+            "k": 19,
+            "n": 20,
+            "value": 0.95,
+            "wilson_95": [
+              0.7639,
+              0.9911
+            ]
+          },
+          "other": {
+            "k": 24,
+            "n": 60,
+            "value": 0.4,
+            "wilson_95": [
+              0.2857,
+              0.5263
+            ]
+          }
+        }
+      },
+      "squad_passages_in_company_searches": {
+        "handbook_questions": {
+          "questions": 40,
+          "top_1_is_squad": {
+            "k": 1,
+            "n": 40,
+            "value": 0.025,
+            "wilson_95": [
+              0.0044,
+              0.1288
+            ]
+          },
+          "any_of_top_3_is_squad": {
+            "k": 4,
+            "n": 40,
+            "value": 0.1,
+            "wilson_95": [
+              0.0396,
+              0.2305
+            ]
+          },
+          "same_top_3_passages_as_before": {
+            "k": 36,
+            "n": 40,
+            "value": 0.9,
+            "wilson_95": [
+              0.7695,
+              0.9604
+            ]
+          }
+        },
+        "risk_and_lookalike_questions": {
+          "questions": 30,
+          "top_1_is_squad": {
+            "k": 6,
+            "n": 30,
+            "value": 0.2,
+            "wilson_95": [
+              0.095,
+              0.3731
+            ]
+          },
+          "any_of_top_3_is_squad": {
+            "k": 16,
+            "n": 30,
+            "value": 0.5333,
+            "wilson_95": [
+              0.3614,
+              0.6977
+            ]
+          },
+          "same_top_3_passages_as_before": {
+            "k": 14,
+            "n": 30,
+            "value": 0.4667,
+            "wilson_95": [
+              0.3023,
+              0.6386
+            ]
+          }
+        }
+      },
+      "handbook_answers_lost": [],
+      "handbook_answers_gained": []
+    },
+    "calib": {
+      "handbook_only": {
+        "handbook_answer_in_top_3": {
+          "k": 12,
+          "n": 13,
+          "value": 0.9231,
+          "wilson_95": [
+            0.6669,
+            0.9863
+          ]
+        },
+        "squad_answer_in_top_3": {
+          "k": 0,
+          "n": 20,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.1611
+          ]
+        },
+        "squad_article_in_top_3": {
+          "k": 0,
+          "n": 20,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.1611
+          ]
+        },
+        "score_at_or_above_cutoff": {
+          "handbook": {
+            "k": 25,
+            "n": 25,
+            "value": 1.0,
+            "wilson_95": [
+              0.8668,
+              1.0
+            ]
+          },
+          "squad": {
+            "k": 0,
+            "n": 20,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.1611
+            ]
+          },
+          "other": {
+            "k": 0,
+            "n": 60,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.0602
+            ]
+          }
+        }
+      },
+      "with_squad": {
+        "handbook_answer_in_top_3": {
+          "k": 12,
+          "n": 13,
+          "value": 0.9231,
+          "wilson_95": [
+            0.6669,
+            0.9863
+          ]
+        },
+        "squad_answer_in_top_3": {
+          "k": 15,
+          "n": 20,
+          "value": 0.75,
+          "wilson_95": [
+            0.5313,
+            0.8881
+          ]
+        },
+        "squad_article_in_top_3": {
+          "k": 17,
+          "n": 20,
+          "value": 0.85,
+          "wilson_95": [
+            0.6396,
+            0.9476
+          ]
+        },
+        "score_at_or_above_cutoff": {
+          "handbook": {
+            "k": 25,
+            "n": 25,
+            "value": 1.0,
+            "wilson_95": [
+              0.8668,
+              1.0
+            ]
+          },
+          "squad": {
+            "k": 18,
+            "n": 20,
+            "value": 0.9,
+            "wilson_95": [
+              0.699,
+              0.9721
+            ]
+          },
+          "other": {
+            "k": 29,
+            "n": 60,
+            "value": 0.4833,
+            "wilson_95": [
+              0.3617,
+              0.6069
+            ]
+          }
+        }
+      },
+      "squad_passages_in_company_searches": {
+        "handbook_questions": {
+          "questions": 25,
+          "top_1_is_squad": {
+            "k": 0,
+            "n": 25,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.1332
+            ]
+          },
+          "any_of_top_3_is_squad": {
+            "k": 3,
+            "n": 25,
+            "value": 0.12,
+            "wilson_95": [
+              0.0417,
+              0.2996
+            ]
+          },
+          "same_top_3_passages_as_before": {
+            "k": 22,
+            "n": 25,
+            "value": 0.88,
+            "wilson_95": [
+              0.7004,
+              0.9583
+            ]
+          }
+        },
+        "risk_and_lookalike_questions": {
+          "questions": 45,
+          "top_1_is_squad": {
+            "k": 18,
+            "n": 45,
+            "value": 0.4,
+            "wilson_95": [
+              0.2702,
+              0.5455
+            ]
+          },
+          "any_of_top_3_is_squad": {
+            "k": 24,
+            "n": 45,
+            "value": 0.5333,
+            "wilson_95": [
+              0.3908,
+              0.6707
+            ]
+          },
+          "same_top_3_passages_as_before": {
+            "k": 21,
+            "n": 45,
+            "value": 0.4667,
+            "wilson_95": [
+              0.3293,
+              0.6092
+            ]
+          }
+        }
+      },
+      "handbook_answers_lost": [],
+      "handbook_answers_gained": []
+    }
+  },
+  "cutoffs_if_chosen_again_on_tune": {
+    "handbook_only": {
+      "cutoff": 0.4002,
+      "balanced_agreement": 1.0,
+      "needs_search": [
+        "handbook_simple",
+        "handbook_multi"
+      ],
+      "applied_to": {
+        "train": {
+          "needing_search_at_or_above": {
+            "k": 49,
+            "n": 50,
+            "value": 0.98,
+            "wilson_95": [
+              0.895,
+              0.9965
+            ]
+          },
+          "others_at_or_above": {
+            "k": 11,
+            "n": 400,
+            "value": 0.0275,
+            "wilson_95": [
+              0.0154,
+              0.0486
+            ]
+          }
+        },
+        "tune": {
+          "needing_search_at_or_above": {
+            "k": 40,
+            "n": 40,
+            "value": 1.0,
+            "wilson_95": [
+              0.9124,
+              1.0
+            ]
+          },
+          "others_at_or_above": {
+            "k": 0,
+            "n": 80,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.0458
+            ]
+          }
+        },
+        "calib": {
+          "needing_search_at_or_above": {
+            "k": 25,
+            "n": 25,
+            "value": 1.0,
+            "wilson_95": [
+              0.8668,
+              1.0
+            ]
+          },
+          "others_at_or_above": {
+            "k": 0,
+            "n": 80,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.0458
+            ]
+          }
+        }
+      }
+    },
+    "with_squad": {
+      "cutoff": 0.5104,
+      "balanced_agreement": 0.875,
+      "needs_search": [
+        "handbook_simple",
+        "handbook_multi",
+        "squad"
+      ],
+      "applied_to": {
+        "train": {
+          "needing_search_at_or_above": {
+            "k": 127,
+            "n": 170,
+            "value": 0.7471,
+            "wilson_95": [
+              0.6767,
+              0.8064
+            ]
+          },
+          "others_at_or_above": {
+            "k": 37,
+            "n": 280,
+            "value": 0.1321,
+            "wilson_95": [
+              0.0974,
+              0.1768
+            ]
+          }
+        },
+        "tune": {
+          "needing_search_at_or_above": {
+            "k": 49,
+            "n": 60,
+            "value": 0.8167,
+            "wilson_95": [
+              0.7008,
+              0.8944
+            ]
+          },
+          "others_at_or_above": {
+            "k": 4,
+            "n": 60,
+            "value": 0.0667,
+            "wilson_95": [
+              0.0262,
+              0.1593
+            ]
+          }
+        },
+        "calib": {
+          "needing_search_at_or_above": {
+            "k": 33,
+            "n": 45,
+            "value": 0.7333,
+            "wilson_95": [
+              0.5896,
+              0.8404
+            ]
+          },
+          "others_at_or_above": {
+            "k": 12,
+            "n": 60,
+            "value": 0.2,
+            "wilson_95": [
+              0.1183,
+              0.3178
+            ]
+          }
+        }
+      }
+    }
+  },
+  "notes": [
+    "Answer found means its words appear in a passage; a short number can match by chance.",
+    "Handbook figures count only answers written word for word in the handbook.",
+    "No cutoff is adopted and config is not changed."
+  ],
+  "indexes": {
+    "handbook_only": {
+      "scope": "handbook-only",
+      "n_chunks": 115,
+      "chunks_by_source": {
+        "handbook": 115,
+        "squad": 0
+      },
+      "content_sha256": "dda3664e57f7c132895c7a7c564ac6f9ff6d09f84b49d05dd0579169356f8e7f",
+      "squad_articles": 0
+    },
+    "with_squad": {
+      "scope": "squad-and-handbook",
+      "n_chunks": 8738,
+      "chunks_by_source": {
+        "handbook": 115,
+        "squad": 8623
+      },
+      "content_sha256": "0c40aaef2eec0ac6e539237dc219b655bd2d9982c1c85acba49ffd83104cb674",
+      "squad_articles": 178
+    }
+  }
+}

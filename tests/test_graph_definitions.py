@@ -87,16 +87,24 @@ def test_missing_parts_are_labelled_honestly(name):
         if item.target_node in ("ACCEPTED", "verify"):
             assert item.availability == "needs_component"
     dormant = [e.action for e in graph.edges if e.availability == "dormant"]
-    assert dormant == (["add_retrieval"] if name == "fast" else [])
+    assert dormant == []        # the retrieval cutoff is tuned
 
 
-def test_retrieval_cutoff_wakes_the_dormant_path(configure):
-    configure(RETRIEVAL_CUTOFF=0.5)
-    assert not [e for e in graphs()["fast"].edges
-                if e.availability == "dormant"]
+def test_without_a_cutoff_the_retrieval_path_is_dormant(configure):
+    configure(RETRIEVAL_CUTOFF=None)
+    assert [e.action for e in graphs()["fast"].edges
+            if e.availability == "dormant"] == ["add_retrieval"]
 
 
-def test_live_mode_shows_the_large_model_as_unavailable():
+def test_live_mode_shows_an_approved_large_model_as_active():
+    live = graphs(live=True)
+    for name in FIVE:
+        llm = next(n for n in live[name].nodes if n.id == "llm")
+        assert llm.availability == "active"
+
+
+def test_live_mode_shows_an_unapproved_large_model_as_unavailable(configure):
+    configure(LIVE_DEMO_MODELS=frozenset({config.MODELS["small"]}))
     live = graphs(live=True)
     for name in FIVE:
         llm = next(n for n in live[name].nodes if n.id == "llm")
@@ -129,7 +137,7 @@ def test_high_risk_has_no_unreviewed_way_out():
 # availability: a = active, n = needs_component, d = dormant.
 EXPECTED = {
     "fast": {
-        "nodes": "ACCEPTED:n ERROR:a RETURNED_UNVERIFIED:a calc:a decide:a format:a llm:a route:a to_grounded:n to_reason:a triage:a",
+        "nodes": "ACCEPTED:n ERROR:a RETURNED_UNVERIFIED:a calc:a decide:a format:a llm:a retrieve:n route:a to_grounded:n to_reason:a triage:a",
         "edges": """
 calc>triage a - | after the checks
 decide>ACCEPTED n - | enough evidence, at or above 0.80
@@ -139,12 +147,16 @@ format>calc a - | always
 llm>ERROR a - | the call was blocked or failed
 llm>RETURNED_UNVERIFIED a - | a call, time or step limit was reached
 llm>format a - | a reply arrived
+retrieve>ERROR n - | search unavailable or failed
+retrieve>RETURNED_UNVERIFIED n - | a limit was reached
+retrieve>to_grounded n add_retrieval | a passage reaches the cut-off
+retrieve>to_reason n use_large_model | no passage reaches the cut-off
 route>llm a - | low risk, and the labels select this configuration
 triage>RETURNED_UNVERIFIED a - | no step left for this failure, a limit, or the same request would repeat
 triage>decide a - | no check failed
 triage>llm a reask_strict_format | format problem: ask again, strict format
 triage>llm a reask_with_calculator_results | arithmetic failed: ask again with results
-triage>to_grounded d add_retrieval | answer not found, and search is relevant enough (no cut-off is set)
+triage>retrieve n - | answer not found: test whether handbook search is relevant
 triage>to_reason a use_large_model | answer not found, or empty or refused
 """},
     "grounded": {

@@ -1,0 +1,12 @@
+You are labelling questions for a routing system.
+For each numbered question give two labels.
+reasoning: "simple" if it needs one fact or one step, "multi" if it
+needs several dependent steps or calculations.
+retrieval: "yes" if answering needs information from a document the
+question does not contain (a passage or a company handbook), "no" if
+general knowledge or the question itself is enough.
+Reply with ONLY a JSON list like
+[{"n": 1, "reasoning": "simple", "retrieval": "no"}] with one entry
+per question and nothing else.
+
+Questions:

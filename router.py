@@ -113,6 +113,15 @@ def detect_modality(query: config.Query) -> ModalityResult:
     return ModalityResult("text", True)
 
 
+def usable_image(query: config.Query) -> bool:
+    """True when the attached file passed every image check, so an image
+    reader may be given it. Audio always wins and is always declined."""
+    if query.audio_path is not None or query.image_path is None:
+        return False
+    found = detect_modality(query)
+    return found.modality == "image" and found.reason == VISION_UNAVAILABLE
+
+
 # ===================================================================
 # 2. Text helpers
 # ===================================================================
@@ -292,14 +301,15 @@ def rule_reasoning(text: str) -> LabelPrediction:
 
 def rule_retrieval(text: str) -> LabelPrediction:
     """Fallback only. Yes if the question names a document or the
-    company (strong cues). An organisation word or a handbook topic word
-    ('employee', 'sick leave', 'vendor') does NOT change the label: it
-    stays no, so existing routing is unchanged, but it is marked
-    uncertain and the cues are shown. No cue at all gives no."""
+    company, or a specific handbook matter ('casual leave', 'travel
+    advance'). A general organisation or topic word ('employee',
+    'vendor') does NOT change the label: it stays no, marked uncertain,
+    and the cues are shown. No cue at all gives no."""
     text = text if isinstance(text, str) else ""
     low = _normalise(text[:config.MAX_ESTIMATE_CHARS])
     strong = _cue_terms(_DOCUMENT_CUES + _FALLBACK_COMPANY_CUES
-                        + config.RETRIEVAL_STRONG_CUES, low)
+                        + config.RETRIEVAL_STRONG_CUES
+                        + config.RETRIEVAL_HANDBOOK_TERMS, low)
     if strong:
         return LabelPrediction(
             "yes", None, RULE_FALLBACK,
@@ -395,7 +405,10 @@ def estimate_complexity(
         {name: int(value) for name, value in zip(FEATURE_NAMES, counts)},
         tuple(n for n, p in (("reasoning", reasoning),
                              ("retrieval", retrieval)) if p.uncertain),
-        cut)
+        cut,
+        config.CLASSIFIER_STATUS
+        if CLASSIFIER in (reasoning.source, retrieval.source)
+        else config.COMPLEXITY_STATUS)
 
 
 # ------------------------------------------------------------------
@@ -498,8 +511,8 @@ class EmbeddingEstimator:
 
 # ------------------------------------------------------------------
 # 3d. Fitting the two estimators (spec 5.3). TRAIN SPLIT ONLY. Nothing
-#     here is saved to disk or used by the application: routing stays on
-#     the keyword rules unless a caller passes an estimator in.
+#     here is saved to disk. Routing stays on the keyword rules unless a
+#     caller passes an estimator in (app.py does, when switched on).
 # ------------------------------------------------------------------
 ESTIMATOR_LABELS = {"reasoning": config.LABEL_REASONING,
                     "retrieval": config.LABEL_RETRIEVAL}
@@ -532,8 +545,17 @@ def fit_estimator(rows: Sequence[Mapping], which: str,
         random_state=config.SEED))
     model.fit(matrix, labels)
     # classes_ is in alphabetical order, not in config's order.
-    return EmbeddingEstimator(model, embed,
-                              tuple(str(c) for c in model.classes_))
+    fitted = EmbeddingEstimator(model, embed,
+                                tuple(str(c) for c in model.classes_))
+    # Part of the calibration fingerprint: records made with another
+    # training set or setting must not be reused.
+    data = json.dumps(list(zip(texts, labels))).encode("utf-8")
+    fitted.provenance = {
+        "name": "EmbeddingEstimator", "label": which,
+        "embedding": config.EMBEDDING_MODEL_NAME,
+        "training_sha256": hashlib.sha256(data).hexdigest(),
+        "C": ESTIMATOR_C, "seed": config.SEED}
+    return fitted
 
 
 def training_records() -> list:
@@ -566,13 +588,26 @@ class RuleHit:
     protective: bool   # a protective cue is in the same sentence
 
 
+_POSSESSIVE = re.compile(r"(?<=\w)'s\b|(?<=\w)s'(?!\w)")
+_BEFORE_ADJECTIVE = re.compile(r"(?:\b(?:an?|the|any|all|each)|\d) $")
+
+
+def _describes(text: str, cue: tuple) -> bool:
+    """"5 approved hours" or "an approved budget" describes something; it
+    does not ask for an approval."""
+    term, start, end = cue
+    return (term == "approve" and text[start:end] == "approved"
+            and bool(_BEFORE_ADJECTIVE.search(text[:start])))
+
+
 def rule_hits(text: str) -> list[RuleHit]:
     """A sensitive object AND a separate action cue in one sentence."""
     objects, actions, protective = _lexicons()
     hits = []
     for sentence in sentences(text):
-        low = _normalise(sentence)
-        cues = _find(actions, low)
+        # "the customer's records" must match "customer record"
+        low = _POSSESSIVE.sub("", _normalise(sentence))
+        cues = [c for c in _find(actions, low) if not _describes(low, c)]
         guarded = bool(_find(protective, low))
         for category in config.RISK_CATEGORIES:
             for term, start, end in _find(objects.get(category, ()), low):

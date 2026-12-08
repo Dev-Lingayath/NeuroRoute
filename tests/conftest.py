@@ -215,7 +215,9 @@ def sandbox(configure, tmp_path):
     configure(CACHE_DB_PATH=tmp_path / "cache.db",
               CALLS_DB_PATH=tmp_path / "neuroroute.db",
               MODELS=TEST_MODELS, PRICES=TEST_PRICES,
-              MIN_REQUEST_INTERVAL_S=0.0)
+              MIN_REQUEST_INTERVAL_S=0.0,
+              # restored after the test, even if a live session sets them
+              LIVE_ATTEMPT_LIMITS=None, LIVE_ATTEMPT_TOTAL=None)
 
 
 @pytest.fixture

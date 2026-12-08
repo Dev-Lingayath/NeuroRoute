@@ -179,7 +179,7 @@ def test_the_study_reports_each_part_and_adopts_nothing(world):
         "answer_written_in_the_handbook"] == 8
     assert got["risk"]["adopted_cutoffs"] is None
     # production is as it was
-    assert config.RETRIEVAL_CUTOFF is None
+    assert config.RETRIEVAL_CUTOFF == 0.4002     # set by hand, not by this
     assert config.SIMILARITY_ENABLED is False
     assert router.route(config.Query(
         "q", TEXTS["squad"].format(1))) == before

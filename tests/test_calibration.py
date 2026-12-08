@@ -132,7 +132,8 @@ def test_every_passing_stage_is_recorded(setup, enabled):
     assert trace.totals["mode"] == "calibration"
 
 
-def test_failed_stage_is_not_recorded(setup, enabled):
+def test_failed_stage_is_not_recorded(setup, enabled, configure):
+    configure(RETRIEVAL_CUTOFF=None)    # the large-model path
     _, stages = go(setup("ANSWER: NOT_FOUND", PLAIN, GROUNDED, verdict()))
     assert stages[0]["group"] == "reason|after:use_large_model|all_pass"
 

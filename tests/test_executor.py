@@ -13,7 +13,7 @@ import executor
 P1 = executor.Passage("hb-1", "Visitors wear a badge. Staff escort them.",
                       0.9)
 PLAIN = "ANSWER: Blue"
-GROUNDED = "ANSWER: Yes\nSTATEMENT: Visitors wear a badge."
+GROUNDED = "ANSWER: A badge\nSTATEMENT: Visitors wear a badge."
 
 
 def verdict(**changes):
@@ -57,10 +57,15 @@ def nli_sequence(*scores):
 def setup(make_client, live, configure, fake_backend):
     """A real LLMClient wired to the FAKE backend. Live mode is switched
     on only for the two fake model names, inside this one test."""
-    live(APPROVED_LIVE_MODELS=frozenset({"fake-small", "fake-large"}),
+    live(APPROVED_LIVE_MODELS=frozenset({"fake-small", "fake-large",
+                                         "fake-verifier"}),
          DAILY_CALL_CAP=100)
+    # The reviewer is a third model: a model may not review its own answer
+    # (tests/test_verification.py covers the shared-model case).
     configure(MODELS={"small": "fake-small", "large": "fake-large",
-                      "verifier": "fake-large"})
+                      "verifier": "fake-verifier"})
+    configure(PRICES={**config.PRICES,
+                      "fake-verifier": config.PRICES["fake-large"]})
 
     def _setup(*script, **components):
         fake_backend.script[:] = list(script)
@@ -89,7 +94,7 @@ def execution(components, graph_name, text="Do visitors wear badges?"):
      ["retrieve", "llm", "nli"], "pass"),
     ("grounded_reason", [GROUNDED], ["fake-large"],
      ["retrieve", "llm", "nli"], "pass"),
-    ("safe", [GROUNDED, verdict()], ["fake-large", "fake-large"],
+    ("safe", [GROUNDED, verdict()], ["fake-large", "fake-verifier"],
      ["retrieve", "llm", "nli", "verify"], "pass")])
 def test_each_graph_runs_its_steps(setup, fake_backend, name, script,
                                    models, nodes, nli_status):
@@ -138,7 +143,8 @@ def test_missing_retriever_raises(setup):
     (nli(0.1, float("nan")), "A claim.", "unavailable"),   # invalid output
     (nli(), None, "unsupported"),
     (nli(), "One. Two. Three. Four.", "unsupported")])
-def test_nli_failures(scorer, statement, code):
+def test_nli_failures(monkeypatch, scorer, statement, code):
+    monkeypatch.setattr(config, "NLI_RELEVANCE", False)   # score rules only
     result = executor.check_nli(statement, [P1], scorer)
     assert (result.status, result.detail["code"]) == ("fail", code)
 

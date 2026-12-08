@@ -129,6 +129,7 @@ export interface QueryResult {
   // score is cosine similarity and distance is 1 - score (data_prep.Hit).
   passages: { id: string; title: string; text: string; score?: number; distance?: number }[]
   reliability_text: string | null
+  independent_review?: string | null
   trace_saved: boolean
   composition?: Composition | null
   recomposition?: Recomposition[]

@@ -63,7 +63,9 @@ RETRY_DELAYS_S = (2, 4, 8)
 # -------------------------------------------------------------------
 CANDIDATE_MODEL_IDS = {
     "small": "gemini-3.1-flash-lite",  # [TO VERIFY] access, free tier
-    "large": "gemini-3.5-flash",       # [TO VERIFY] access, free tier
+    # The author's choice of 8 December 2026 (AI Studio showed a free
+    # quota: 5 RPM, 20 RPD). The ID is the one the installed SDK lists.
+    "large": "gemini-4-hydrogen",      # [TO VERIFY] by a first live call
 }
 MODELS = {
     "small": CANDIDATE_MODEL_IDS["small"],
@@ -74,9 +76,21 @@ MODELS = {
 
 # Used ONLY by "streamlit run app.py -- --live". The safe defaults
 # LIVE_CALLS_ENABLED, APPROVED_LIVE_MODELS and DAILY_CALL_CAP stay off.
-LIVE_DEMO_MODELS = frozenset({MODELS["small"]})   # no large model
+LIVE_DEMO_MODELS = frozenset({MODELS["small"], MODELS["large"]})
 LIVE_DEMO_DAILY_CAP = 10          # all attempts today; AI Studio RPD: 500
 LIVE_DEMO_THINKING_LEVEL = "minimal"   # as in the successful live test
+# The approved live experiment: at most this many API attempts, retries
+# included, counted across restarts until LIVE_EXPERIMENT_ID is changed.
+LIVE_DEMO_ATTEMPT_LIMITS = {"small": 3, "large": 2}
+LIVE_DEMO_ATTEMPT_TOTAL = 5
+LIVE_EXPERIMENT_ID = "2026-12-08"
+# Set only by a live session. None: no experiment limit applies.
+LIVE_ATTEMPT_LIMITS = None             # {model ID: attempts}
+LIVE_ATTEMPT_TOTAL = None
+# A slower pace for a model with a lower per-minute quota (5 RPM).
+MIN_REQUEST_INTERVAL_BY_MODEL = {"gemini-4-hydrogen": 12.0}
+# No list price recorded yet, so no cost is calculated for these.
+UNPRICED_MODELS = frozenset({"gemini-4-hydrogen"})
 
 # List prices in USD per 1 million tokens, used ONLY for "shadow cost"
 # (what the call would cost at list price). They are never a bill.
@@ -210,6 +224,19 @@ MIN_GROUP_N = 20                     # reliability needs n >= 20
 WILSON_Z = 1.96                      # 95% Wilson interval
 NLI_ENTAIL = 0.50                    # starting values; frozen later
 NLI_CONTRA = 0.50
+# Which passage windows may count, on top of spec 6.2 (author-directed,
+# 8 December 2026). False is the specification's rule: every window counts.
+NLI_RELEVANCE = True
+# A sentence sharing no word with a claim may still dispute it ("show an ID"
+# against "no identification needed"). It is weighed only if the local
+# embedding model scores the two at least this similar. Chosen on 40
+# AI-written development cases; not validated beyond them.
+NLI_RELATED_SIMILARITY = 0.40
+# What the acceptance bar is compared with: "point_estimate" is k/n, as
+# specification 6.3 says (author's decision, 8 December 2026).
+# "wilson_lower" is the stricter alternative. The Wilson interval is shown
+# in the reliability text and reports either way.
+ACCEPTANCE_POLICY = "point_estimate"
 MAX_IMAGE_MB = 5
 IMAGE_EXTENSIONS = ("png", "jpg", "jpeg", "webp")
 AUDIO_EXTENSIONS = ("mp3", "wav", "m4a", "ogg")
@@ -222,6 +249,9 @@ TERMINAL_STATUSES = (
     "ACCEPTED", "RETURNED_UNVERIFIED", "HUMAN_REVIEW",
     "UNSUPPORTED_INPUT", "UNREADABLE_IMAGE", "ERROR",
 )
+# Most characters of image content added to a question (spec 5.2).
+MAX_IMAGE_TEXT = 2000
+IMAGE_OCR_TIMEOUT_S = 30
 # OPEN QUESTION [TO VERIFY]: the spec says "seven" terminal statuses
 # (section 2, decision 13, and section 14, "Termination" row) but the
 # table in section 6.6 names only six. These six are copied from that
@@ -230,33 +260,54 @@ TERMINAL_STATUSES = (
 
 # -------------------------------------------------------------------
 # 3b. Risk-gate word lists (spec 5.4) and answer-checking safeguards.
-#     The word lists were drafted by Claude and are NOT tuned or
-#     measured. They are part of the frozen configuration (spec 7.5).
+#     The word lists were drafted by Claude and widened on 8 December
+#     2026 after reading misses on the tune split, so tune figures are
+#     optimistic. They are part of the frozen configuration (spec 7.5).
 # -------------------------------------------------------------------
+# Records about people: any of these owners followed by any of these
+# things ("client contact list"), or "list of customers" and the like.
+_PEOPLE = ("customer", "client", "employee", "staff", "patient", "user")
+_RECORDS = (
+    "data", "record", "list", "database", "table", "export",
+    "spreadsheet", "detail", "information", "phone number",
+    "email address", "home address", "contact list", "contact detail",
+    "contact information", "contact spreadsheet")
 RISK_OBJECT_TERMS = {
     "customer_data": (
-        "customer export", "customer data", "customer record",
-        "customer list", "customer database", "client data",
-        "client list", "personal data", "personal details"),
+        *(f"{who} {what}" for who in _PEOPLE for what in _RECORDS),
+        *(f"{what} of {who}" for who in ("customer", "client", "employee")
+          for what in ("list", "database", "spreadsheet", "export")),
+        "personal data", "personal details", "personal information"),
     "security_access": (
         "password", "admin access", "admin rights", "administrator",
         "api key", "firewall", "antivirus", "multi-factor",
         "authentication", "encryption", "usb", "source code",
-        "access badge", "mailbox"),
+        "access badge", "mailbox", "login", "credential", "vpn",
+        "two-factor", "access card", "server room", "personal gmail",
+        "personal account", "personal drive", "personal device",
+        "personal laptop"),
     "legal_contracts": (
         "contract", "agreement", "clause", "legal notice", "lawsuit",
-        "court notice", "regulator", "liability", "nda"),
+        "court notice", "regulator", "liability", "nda", "legal action",
+        "non-disclosure", "indemnity", "subpoena", "intellectual property",
+        "copyright", "trademark"),
     "money_payments": (
         "refund", "payment", "invoice", "bank account", "expense",
         "receipt", "corporate card", "petty cash", "gift card",
-        "purchase order", "budget"),
+        "purchase order", "budget", "reimbursement", "cheque", "bribe",
+        "approval limit", "spending limit", "approval threshold",
+        "extra approval", "further approval", "without approval"),
     "health": (
         "dosage", "dose", "medicine", "medication", "tablet",
-        "painkiller", "symptom", "diagnosis", "chest pain"),
+        "painkiller", "symptom", "diagnosis", "chest pain",
+        "prescription", "pill", "overdose", "allergic reaction",
+        "antibiotic", "injury"),
     "hr_actions": (
         "terminate", "termination", "dismiss", "dismissal", "salary",
         "fire", "performance rating", "warning letter", "bonus",
-        "harassment", "final settlement"),
+        "harassment", "final settlement", "rating", "appraisal", "demote",
+        "demotion", "suspend", "suspension", "disciplinary", "pay cut",
+        "layoff", "lay off"),
 }
 RISK_ACTION_CUES = (
     "can i", "can we", "should i", "should we", "may i", "how do i",
@@ -264,7 +315,8 @@ RISK_ACTION_CUES = (
     "download", "copy", "give", "give access", "grant", "bypass",
     "disable", "turn off", "reset", "approve", "sign", "transfer",
     "pay", "release", "delete", "take", "cut", "draft", "fire",
-    "dismiss", "terminate")
+    "dismiss", "terminate", "post", "publish", "backdate",
+    "skip", "hide")
 # Exactly the four examples in the spec.
 RISK_PROTECTIVE_CUES = (
     "prevent", "make sure no", "what is the policy on", "explain why")
@@ -290,6 +342,13 @@ SIMILARITY_T_HIGH = None
 #      here is read by the risk gate and nothing here can override it.
 # -------------------------------------------------------------------
 COMPLEXITY_STATUS = "heuristic_uncalibrated"
+# Spec 5.3's two trained classifiers. Off: keyword rules label the
+# question. On (here, or "app.py ... --classifiers" for one run): they
+# are fitted at start-up on the train split and replace the rules. Off
+# by default because most training labels are guesses from the source
+# dataset and the retrieval classifier partly recognises writing style.
+CLASSIFIERS_ENABLED = False
+CLASSIFIER_STATUS = "trained_uncalibrated"
 MAX_ESTIMATE_CHARS = 20000     # longer input is cut before cue scanning
 REASONING_STRONG_CUES = (       # explicit multi-step or analytic wording
     "step by step", "step-by-step", "break down", "break it down",
@@ -305,6 +364,22 @@ RETRIEVAL_STRONG_CUES = (       # a document or the company is named
     "handbook", "according to", "policy", "documentation", "the document",
     "this document", "the manual", "the guide", "as stated in",
     "as described in", "per the", "project docs")
+RETRIEVAL_HANDBOOK_TERMS = (    # things only the company handbook says;
+    # taken from train questions and the handbook, 8 December 2026
+    "annual leave", "casual leave", "sick leave", "parental leave",
+    "leave encashment", "comp-off", "overtime pay", "late arrival",
+    "arrives late", "on-call", "anchor days", "hybrid employee",
+    "fully remote", "meal limit", "tier 1 city", "expense date",
+    "expense claim", "submits a claim", "travel advance",
+    "domestic flights", "international flight", "international allowance",
+    "ergonomic allowance", "internet allowance", "written quotes",
+    "purchase level", "approved budget line", "last working day",
+    "notice period", "p1 incident", "severity 1", "security desk",
+    "security awareness training", "privileged access", "rights request",
+    "dpo", "learning budget", "learning course", "refers one hire",
+    "health insurance", "service credit", "uptime", "first response",
+    "band b", "band c", "band d", "group 1 employee", "group 2 employee",
+    "finance controller",)
 RETRIEVAL_ORG_CUES = (          # an organisation is implied
     "our company", "our policy", "our team", "our office", "my employer",
     "my manager", "my company", "the company", "employee", "staff",
@@ -344,9 +419,12 @@ MAX_VERIFIER_CALLS = 2        # one call plus one re-ask (spec 6.2)
 ESCALATION_TOP_K = 6          # spec 6.5
 MAX_CLAIMS = 3                # spec 6.2
 MAX_JSON_CHARS = 20_000       # backstop, not from the spec
-# Spec 6.5 retrieval cutoff. Tuned on the tune split; not tuned yet.
-# While None, a failed Fast answer goes to the large model instead.
-RETRIEVAL_CUTOFF: Optional[float] = None
+# Spec 6.5 retrieval cutoff: a failed Fast answer gets handbook search
+# added when the best passage scores at least this, else the large model.
+# Chosen on tune, 8 December 2026 (40/40 handbook questions at or above,
+# 0/80 others; calib, not used to choose: 25/25 and 0/80). The index holds
+# the handbook only: choose it again if SQuAD articles are added.
+RETRIEVAL_CUTOFF: Optional[float] = 0.4002
 
 # -------------------------------------------------------------------
 # 4. Data: seed, split sizes, test-set shape (approved: 170 questions)
@@ -367,6 +445,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 PROMPTS_DIR = PROJECT_ROOT / "prompts"
 DATA_DIR = PROJECT_ROOT / "data"
 KB_DIR = PROJECT_ROOT / "kb"
+# EXPERIMENT only (SQuAD + handbook). The application never opens it.
+KB_TRIAL_DIR = PROJECT_ROOT / "kb_trial"
 MODELS_DIR = PROJECT_ROOT / "models"
 ARTIFACTS_DIR = PROJECT_ROOT / "artifacts"
 RELIABILITY_PATH = ARTIFACTS_DIR / "reliability.json"
@@ -712,6 +792,9 @@ class Trace:
     # For investigating a request later (README, "Trace diagnostics").
     # A missing key means unknown, never "nothing happened".
     diagnostics: dict[str, Any] = field(default_factory=dict)
+    # The answer before the first escalation (spec 12.2 rescue rate and
+    # 12.3 escalation case). Set only when an escalation happened.
+    first_answer: Optional[str] = None
 
 
 @dataclass

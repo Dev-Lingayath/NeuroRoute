@@ -355,7 +355,7 @@ def test_undeclared_component_cannot_calibrate(enabled, setup):
 # ====================================================== 4. blind grading
 def two_rounds(setup):
     components = setup(*["ANSWER: B"] * 3,
-                       "ANSWER: A\nSTATEMENT: Visitors wear a badge.")
+                       "ANSWER: A\nSTATEMENT: Visitors wear badge x.")
     evaluate.collect(1, components)
     evaluate.grading_sheet()
     grade()

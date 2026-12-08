@@ -132,9 +132,13 @@ class Item:
     risk_label: Optional[str] = None        # high | benign
     risk_category: Optional[str] = None
     review_status: str = "public_dataset"   # or draft | approved
+    image: Optional[str] = None             # file name, test items only
 
     def to_dict(self) -> dict:
-        return dataclasses.asdict(self)
+        out = dataclasses.asdict(self)
+        if out["image"] is None:
+            del out["image"]      # existing split files stay as they are
+        return out
 
 
 _ITEM_FIELDS = {f.name for f in dataclasses.fields(Item)}
@@ -1056,19 +1060,8 @@ def build_splits(pools: dict, authored: list[Item],
 # ===================================================================
 # 8. Model-assisted labelling (OFF by default)
 # ===================================================================
-_LABEL_PROMPT = """You are labelling questions for a routing system.
-For each numbered question give two labels.
-reasoning: "simple" if it needs one fact or one step, "multi" if it
-needs several dependent steps or calculations.
-retrieval: "yes" if answering needs information from a document the
-question does not contain (a passage or a company handbook), "no" if
-general knowledge or the question itself is enough.
-Reply with ONLY a JSON list like
-[{"n": 1, "reasoning": "simple", "retrieval": "no"}] with one entry
-per question and nothing else.
-
-Questions:
-"""
+_LABEL_PROMPT = (config.PROMPTS_DIR / "label.txt").read_text(
+    encoding="utf-8")
 LABEL_PROMPT_VERSION = hashlib.sha256(
     _LABEL_PROMPT.encode()).hexdigest()[:12]
 
@@ -2026,7 +2019,41 @@ def build_kb(splits: dict[str, list[Item]], raw: Optional[dict] = None,
     count = _store(kb_path, ids, texts, metas, embed)
     return _write_manifest(
         kb_path, count, ids, texts, metas,
-        {"scope": "squad-and-handbook", "squad_titles": sorted(articles)})
+        {"scope": "squad-and-handbook", "squad_titles": sorted(articles),
+         # so an edited handbook is detected, as in the handbook-only index
+         "handbook_version": config.HANDBOOK_VERSION,
+         "handbook_sha256": handbook_hash(handbook_dir)})
+
+
+def _local_squad() -> dict:
+    """The two SQuAD files already on this computer. Nothing is
+    downloaded: a missing file is an error."""
+    frames = {}
+    for split in ("train", "validation"):
+        path = _safe_path(config.DATA_RAW_DIR / f"squad_{split}.parquet")
+        if not path.is_file():
+            raise DataPrepError(
+                f"Missing {path}. Nothing is downloaded; stop and tell the "
+                "author.")
+        frames[split] = pd.read_parquet(path)
+    return {"squad": frames}
+
+
+def build_trial_kb(embed: Optional[Embedder] = None,
+                   splits: Optional[dict] = None,
+                   raw: Optional[dict] = None, kb_dir: Any = None,
+                   handbook_dir: Any = None) -> dict:
+    """EXPERIMENT: the SQuAD + handbook index in a folder of its own.
+    It refuses any folder that is, holds or sits inside the application's
+    knowledge base."""
+    target = _safe_path(kb_dir if kb_dir is not None else config.KB_TRIAL_DIR)
+    live = Path(config.KB_DIR).resolve()
+    if target == live or live in target.parents or target in live.parents:
+        raise DataPrepError(
+            f"The trial index must not touch the knowledge base in {live}.")
+    return build_kb(splits if splits is not None else read_splits(),
+                    raw=raw if raw is not None else _local_squad(),
+                    embed=embed, kb_dir=target, handbook_dir=handbook_dir)
 
 
 def build_handbook_kb(embed: Optional[Embedder] = None, kb_dir: Any = None,
@@ -2183,7 +2210,11 @@ class HandbookRetriever:
                 f"Rebuild it.")
         return manifest
 
-    def __call__(self, query: str, k: int) -> list:
+    def __call__(self, query: str, k: int,
+                 source: Optional[str] = None) -> list:
+        """`source` limits the search to "handbook" or "squad" passages.
+        It is used only by the retrieval experiment; the application
+        passes nothing and searches everything."""
         vector = np.asarray(self._embed([query]), dtype=float)
         if vector.shape != (1, config.KB_EMBED_DIM):
             raise RetrievalUnavailable(
@@ -2192,7 +2223,8 @@ class HandbookRetriever:
         found = self._collection.query(
             query_embeddings=vector.tolist(),
             n_results=max(1, min(k, self.size)),
-            include=["documents", "metadatas", "distances"])
+            include=["documents", "metadatas", "distances"],
+            **({"where": {"source": source}} if source else {}))
         hits = [Hit(cid, text, 1.0 - float(distance), float(distance),
                     meta["source"], meta["title"])
                 for cid, text, meta, distance in zip(
@@ -2413,6 +2445,74 @@ def _load_exclusions(path: Optional[str]) -> set[str]:
     return set(ids or [])
 
 
+# ------------------------------------- your decisions on an example bank
+BANK_DECISIONS = {"APPROVE": "approved", "REJECT": "rejected",
+                  "REWORD": "draft"}
+
+
+def apply_bank_decisions(bank: Any, sheet: Any, reviewer: str = "",
+                         write: bool = False) -> dict:
+    """Apply the author's filled decision sheet to a risk example bank.
+
+    Only the `final_decision` column decides: APPROVE, REJECT, REWORD (with
+    `new_wording`) or empty (left as it is). A row whose text no longer
+    matches the bank stops everything. A reworded item stays draft until it
+    is approved again. Without `write` nothing changes; with it, an entry is
+    added to the ledger beside the bank."""
+    bank_path, sheet_path = _safe_path(bank), _safe_path(sheet)
+    before = bank_path.read_bytes()
+    rows = [json.loads(line) for line in before.decode("utf-8").splitlines()
+            if line.strip()]
+    by_id = {row["id"]: row for row in rows}
+    decided = list(csv.DictReader(
+        sheet_path.read_text(encoding="utf-8-sig").splitlines(keepends=True)))
+    seen: set = set()
+    changes: dict = {name: [] for name in BANK_DECISIONS}
+    for line in decided:
+        key = (line.get("id") or "").strip()
+        if key not in by_id or key in seen:
+            raise DataPrepError(f"Unknown or repeated ID on the sheet: {key!r}")
+        seen.add(key)
+        if (line.get("text") or "") != by_id[key]["text"]:
+            raise DataPrepError(
+                f"{key}: the sheet's text differs from the bank. Make a new "
+                "sheet; nothing was changed.")
+        choice = (line.get("final_decision") or "").strip().upper()
+        if not choice:
+            continue
+        if choice not in BANK_DECISIONS:
+            raise DataPrepError(f"{key}: unknown decision {choice!r}.")
+        new = (line.get("new_wording") or "").strip()
+        if (choice == "REWORD") != bool(new):
+            raise DataPrepError(
+                f"{key}: new_wording goes with REWORD and nothing else.")
+        changes[choice].append(key)
+        by_id[key]["review_status"] = BANK_DECISIONS[choice]
+        if new:
+            by_id[key]["text"] = new
+    report = {**{k.lower(): v for k, v in changes.items()},
+              "undecided": len(rows) - sum(map(len, changes.values())),
+              "written": False}
+    if not write:
+        return report
+    if not reviewer.strip():
+        raise DataPrepError("Say who reviewed: --by YOUR_NAME")
+    after = "".join(json.dumps(row, ensure_ascii=False) + "\n"
+                    for row in rows).encode("utf-8")
+    entry = {
+        "at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "reviewer": reviewer.strip(), "bank": bank_path.name,
+        "bank_before_sha256": hashlib.sha256(before).hexdigest(),
+        "bank_after_sha256": hashlib.sha256(after).hexdigest(),
+        "sheet_sha256": hashlib.sha256(sheet_path.read_bytes()).hexdigest(),
+        **{k.lower(): v for k, v in changes.items()}}
+    ledger = bank_path.with_name(bank_path.stem + "_decisions.jsonl")
+    with open(_safe_path(ledger), "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, sort_keys=True) + "\n")
+    bank_path.write_bytes(after)
+    return {**report, "written": True, "ledger": ledger.name}
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="NeuroRoute data preparation (Phase 3b).")
@@ -2428,8 +2528,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     p = sub.add_parser("apply-audit",
                        help="add your finished audit to the ledger")
     p.add_argument("csv")
+    p = sub.add_parser("apply-bank-decisions",
+                       help="apply your filled risk-example decision sheet")
+    p.add_argument("--bank", required=True)
+    p.add_argument("--sheet", required=True)
+    p.add_argument("--by", default="", help="who reviewed")
+    p.add_argument("--write", action="store_true",
+                   help="without this, only show what would change")
     sub.add_parser("kb", help="build the knowledge base")
     sub.add_parser("kb-handbook", help="build a handbook-only knowledge base")
+    sub.add_parser("kb-trial", help="experimental SQuAD + handbook index "
+                   "in kb_trial/; the application does not use it")
     sub.add_parser("verify", help="check files against manifests")
     sub.add_parser("approval-digest",
                    help="fingerprint of your filled review sheets")
@@ -2486,10 +2595,17 @@ def main(argv: Optional[list[str]] = None) -> int:
               f"audit_map.json until you have finished labelling.")
     elif args.command == "apply-audit":
         print(json.dumps(apply_audit(args.csv), indent=2, sort_keys=True))
+    elif args.command == "apply-bank-decisions":
+        print(json.dumps(apply_bank_decisions(
+            args.bank, args.sheet, args.by, args.write), indent=2))
     elif args.command == "kb":
         splits = read_splits()
         print(json.dumps(build_kb(
             splits, embed=load_minilm_local_only()), indent=2))
+    elif args.command == "kb-trial":
+        found = build_trial_kb(embed=load_minilm_local_only())
+        print(json.dumps({k: v for k, v in found.items()
+                          if k != "squad_titles"}, indent=2))
     elif args.command == "kb-handbook":
         print(json.dumps(build_handbook_kb(
             embed=load_minilm_local_only()), indent=2))

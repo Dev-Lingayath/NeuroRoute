@@ -33,6 +33,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -512,6 +513,8 @@ class Components:
     reliability_path: Optional[Path] = None
     clock: Callable[[], float] = time.monotonic
     allow_simulated_verification: bool = False
+    # None means no image can be read, so images are refused.
+    image_reader: Optional[Any] = None
 
 
 # ===================================================================
@@ -646,8 +649,11 @@ class LocalNLI:
     load is remembered, not retried."""
 
     def __init__(self, loader: Optional[Callable[[Path], Any]] = None,
-                 folder: Any = None):
+                 folder: Any = None,
+                 embedder_loader: Optional[Callable[[], Callable]] = None):
         self._loader = loader
+        self._embedder_loader = embedder_loader
+        self._embed: Any = None
         self.folder = Path(folder) if folder is not None else (
             Path(config.MODELS_DIR)
             / ("models--" + config.NLI_MODEL_NAME.replace("/", "--"))
@@ -677,7 +683,9 @@ class LocalNLI:
                 return
             if self.load_error is None:
                 try:
-                    self._model = self._load()
+                    model = self._load()
+                    self._embed = self._load_embedder()
+                    self._model = model
                     return
                 except NLIUnavailable as exc:
                     self.load_error = str(exc)
@@ -697,6 +705,26 @@ class LocalNLI:
         model = (self._loader or _load_cross_encoder)(self.folder)
         _check_labels(model.model.config.id2label)   # what really loaded
         return model
+
+    def _load_embedder(self) -> Any:
+        """The embedding model already used for search. With a stand-in
+        evidence model there is none unless one is given too."""
+        if self._embedder_loader is not None:
+            return self._embedder_loader()
+        if self._loader is not None:
+            return None
+        import data_prep
+
+        return data_prep.load_minilm_local_only()
+
+    def similarity(self, first: str, second: str) -> Optional[float]:
+        """Cosine similarity of two sentences, or None without a model."""
+        self.load()
+        if self._embed is None:
+            return None
+        with self._lock:
+            a, b = self._embed([first, second])
+        return float(sum(x * y for x, y in zip(a, b)))
 
     def __call__(self, premise: str, claim: str) -> tuple:
         self.load()
@@ -728,12 +756,305 @@ def _claim_label(contradiction: float, entailment: float) -> str:
     return "entailment" if entailment >= config.NLI_ENTAIL else "neutral"
 
 
+# The evidence is compared with the STATEMENT sentences. A short answer
+# ("21 days", "No") is not a claim the model can judge alone, so the ANSWER
+# must also be tied to the statement. Both steps fail closed.
+_FILLER = frozenset("a an and are as at be by each for from in is it its of "
+                    "on or per that the their there this to was were with".split())
+_YES_NO = re.compile(r"^\s*(yes|no)\b", re.IGNORECASE)
+
+
+def _content_words(text: str) -> set:
+    """Lower-case words without filler; a plural "s" is ignored."""
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w
+            for w in words if w not in _FILLER}
+
+
+def spoken_answer(answer: str, question: str) -> str:
+    """An option letter replaced by that option's text, if the question
+    lists it ("B. a badge"). Anything else is returned unchanged."""
+    letter = _LETTER.match((answer or "").strip())
+    if letter:
+        option = re.search(rf"(?m)^\s*{letter.group(1)}[.)]\s+(.+)$",
+                           question or "")
+        if option:
+            return option.group(1).strip()
+    return answer
+
+
+def answer_matches_statement(answer: str,
+                             statement: str) -> Optional[tuple]:
+    """None if every number and word of the answer is in the statement,
+    else (code, reason). It compares wording only, not meaning."""
+    value = (answer or "").strip().rstrip(".")
+    if not value:
+        return "answer_unverifiable", "there is no answer to compare"
+    if _YES_NO.match(value) or _LETTER.match(value):
+        return ("answer_unverifiable", "a yes/no or option-letter answer "
+                "cannot be matched to the statement")
+    numbers_said = numbers_in(statement)
+    if any(not any(_close(n, m) for m in numbers_said)
+           for n in numbers_in(value)):
+        return "answer_mismatch", "a number in the answer is not in the statement"
+    if not _content_words(value) <= _content_words(statement):
+        return "answer_mismatch", "words in the answer are not in the statement"
+    if not _content_words(value) and not numbers_in(value):
+        return "answer_unverifiable", "the answer holds nothing to compare"
+    return None
+
+
+# Words that never say what a sentence is about.
+_MODALS = frozenset("must may might shall should can could will would".split())
+_PERIODS = {"annually": "year", "yearly": "year", "annum": "year",
+            "monthly": "month", "weekly": "week", "daily": "day",
+            "hourly": "hour"}
+# Sharing ONE of these and nothing else is not sharing a subject: a number
+# of days or characters can be about anything.
+_UNITS = frozenset("second minute hour day week month year character percent "
+                   "rupee dollar".split())
+
+
+def _topic_words(text: str) -> list:
+    """Content words in order: lower case, no filler or modal verbs, no
+    numbers, no possessive or plural "s"; "annually" reads as "year"."""
+    words = re.findall(r"[^\W\d_]+", re.sub(r"['\u2019]s\b", "", text.lower()))
+    words = [w[:-1] if len(w) > 3 and w.endswith("s") else w
+             for w in words if w not in _FILLER and w not in _MODALS]
+    return [_PERIODS.get(w, w) for w in words]
+
+
+def _only_a_unit_shared(claim: str, sentence: str) -> bool:
+    shared = set(_topic_words(claim)) & set(_topic_words(sentence))
+    return len(shared) == 1 and shared <= _UNITS
+
+
+def window_relevance(claim: str, window: str) -> tuple:
+    """(level, direct). "unrelated": no topic word in common. "relevant":
+    one sentence of the window keeps every pair of neighbouring topic
+    words of the claim. Anything else is "ambiguous". direct: that
+    sentence also holds every number of the claim."""
+    wanted = _topic_words(claim)
+    if not wanted:
+        return "ambiguous", False
+    if not set(wanted) & set(_topic_words(window)):
+        return "unrelated", False
+    pairs = set(zip(wanted, wanted[1:]))
+    level, direct = "ambiguous", False
+    for sentence in router.sentences(window):
+        found = _topic_words(sentence)
+        if not (pairs <= set(zip(found, found[1:]))
+                and set(wanted) <= set(found)):
+            continue
+        level = "relevant"
+        said = numbers_in(sentence)
+        direct = direct or all(any(_close(n, m) for m in said)
+                               for n in numbers_in(claim))
+    return level, direct
+
+
+# The same quantity written two ways ("120 minutes", "2 hours") misleads the
+# evidence model, so the passage is restated in the claim's own words. Only
+# EQUAL quantities are touched. "working days" never match.
+_WORD_NUMBERS = {w: n for n, w in enumerate(
+    "one two three four five six seven eight nine ten eleven twelve "
+    "thirteen fourteen fifteen sixteen seventeen eighteen nineteen "
+    "twenty".split(), 1)}
+_WORD_NUMBERS.update({"thirty": 30, "sixty": 60, "ninety": 90})
+_UNIT_SIZE = {"second": ("s", 1), "minute": ("s", 60), "hour": ("s", 3600),
+              "day": ("s", 86400), "week": ("s", 604800),
+              "month": ("m", 1), "year": ("m", 12)}
+_QUANTITY = re.compile(
+    rf"(?<![\d.,])\b(\d+(?:\.\d+)?|{'|'.join(_WORD_NUMBERS)})[\s-]+"
+    rf"({'|'.join(_UNIT_SIZE)})s?\b", re.IGNORECASE)
+_CLOCK = re.compile(
+    r"(?<![\d.:])\b(?:([01]?\d|2[0-3]):([0-5]\d)(?:\s*([ap])\.?m\b)?"
+    r"|(1[0-2]|0?[1-9])\s*([ap])\.?m\b)", re.IGNORECASE)
+
+
+def _amount(match: re.Match) -> tuple:
+    number, unit = match.group(1).lower(), match.group(2).lower()
+    dimension, size = _UNIT_SIZE[unit]
+    value = _WORD_NUMBERS.get(number)
+    return dimension, size * (float(number) if value is None else value)
+
+
+def _clock(match: re.Match) -> tuple:
+    hour = int(match.group(1) or match.group(4))
+    half = (match.group(3) or match.group(5) or "").lower()
+    if half:
+        hour = hour % 12 + (12 if half == "p" else 0)
+    return "clock", hour * 60 + int(match.group(2) or 0)
+
+
+def _restate(text: str, claim: str) -> str:
+    for pattern, key in ((_QUANTITY, _amount), (_CLOCK, _clock)):
+        said = {key(m): m.group(0) for m in pattern.finditer(claim)}
+        if said:
+            text = pattern.sub(
+                lambda m: said.get(key(m), m.group(0)), text)
+    return text
+
+
+_CALENDAR = frozenset(
+    "january february march april may june july august september october "
+    "november december monday tuesday wednesday thursday friday saturday "
+    "sunday".split())
+
+
+def _names(text: str) -> set:
+    """Capitalised words inside a sentence: places, products, teams."""
+    found = set()
+    for sentence in router.sentences(text):
+        for word in re.findall(r"[^\W\d_]+", sentence)[1:]:
+            low = word.lower()
+            if (len(word) > 2 and word[0].isupper() and word[1:].islower()
+                    and low not in _CALENDAR and low not in _FILLER):
+                found.add(low)
+    return found
+
+
+def _other_name(claim: str, window: str) -> bool:
+    """True if the claim names something the window does not mention, and
+    the window names something else (Pune against Mumbai)."""
+    wanted = _names(claim)
+    mentioned = set(re.findall(r"[^\W\d_]+", window.lower()))
+    return bool(wanted) and not wanted & mentioned and bool(_names(window))
+
+
+def _reworded_dispute(claim: str, window: str, ask: Callable,
+                      similarity: Callable) -> tuple:
+    """For a window sharing no word with the claim: (score, both ways).
+    Only sentences the embedding model finds related are weighed."""
+    worst, both = 0.0, False
+    for sentence in router.sentences(window):
+        close = similarity(sentence, claim)
+        if close is None or close < config.NLI_RELATED_SIMILARITY:
+            continue
+        there = ask(sentence, claim)[0]
+        back = ask(claim, sentence)[0]
+        worst = max(worst, there, back)
+        both = both or min(there, back) >= config.NLI_CONTRA
+    return worst, both
+
+
+class _InvalidScores(Exception):
+    """The evidence model returned something that is not probabilities."""
+
+
+def _two_way(claim: str, window: str, ask: Callable, label: int) -> bool:
+    """True if one sentence of the window and the claim contradict (label 0)
+    or entail (label 1) EACH OTHER. A real restatement or denial holds in
+    both directions; a sentence about a neighbouring matter usually does
+    not. A denial must also share more than a unit of measure with the
+    claim, and support must hold the claim's numbers."""
+    limit = config.NLI_CONTRA if label == 0 else config.NLI_ENTAIL
+    topic = set(_topic_words(claim))
+    for sentence in router.sentences(window):
+        if topic and not topic & set(_topic_words(sentence)):
+            continue
+        if label == 0 and _only_a_unit_shared(claim, sentence):
+            continue
+        if label == 1:
+            said = numbers_in(sentence)
+            if not all(any(_close(n, m) for m in said)
+                       for n in numbers_in(claim)):
+                continue
+        if (ask(sentence, claim)[label] >= limit
+                and ask(claim, sentence)[label] >= limit):
+            return True
+    return False
+
+
+def _judge_windows(claim: str, windows: list, pairs: list, ask: Callable,
+                   strict: bool = False,
+                   similarity: Optional[Callable] = None) -> dict:
+    """The scores of one claim, and the disagreements it cannot settle.
+
+    Support comes only from a window sharing a content word with the claim
+    and naming nothing else. A disagreement is one of three things:
+    - counted: it contradicts the claim;
+    - unresolved: it may, so the claim can be neither passed nor called
+      contradicted. That is a one-way disagreement next to a clear
+      statement of the claim (counted instead when the risk is high), one
+      about a differently named thing, or a one-way one in other words;
+    - nothing: the window is not about the claim."""
+    if config.NLI_RELEVANCE:
+        levels = [window_relevance(claim, w["text"]) for w in windows]
+    else:
+        levels = [("relevant", False)] * len(windows)
+    related = [i for i, (level, _) in enumerate(levels) if level != "unrelated"]
+    elsewhere = [i for i in related if config.NLI_RELEVANCE
+                 and _other_name(claim, windows[i]["text"])]
+    usable = [i for i in related if i not in elsewhere]
+    against = {i: pairs[i][0] for i in usable}
+    unresolved = [i for i in elsewhere if pairs[i][0] >= config.NLI_CONTRA]
+    disputed = [i for i in usable if pairs[i][0] >= config.NLI_CONTRA]
+    direct = False
+    if config.NLI_RELEVANCE and not strict and disputed:
+        supporting = [i for i in usable if pairs[i][1] >= config.NLI_ENTAIL]
+        direct = (any(levels[i][1] for i in supporting)        # same words
+                  or any(_two_way(claim, windows[i]["text"], ask, 1)
+                         for i in supporting))                 # paraphrase
+    for i in disputed:
+        if (direct and levels[i][0] != "relevant"
+                and not _two_way(claim, windows[i]["text"], ask, 0)):
+            unresolved.append(i)
+            del against[i]
+    if similarity is not None:
+        for i, (level, _) in enumerate(levels):
+            if level != "unrelated":
+                continue
+            score, both = _reworded_dispute(claim, windows[i]["text"], ask,
+                                            similarity)
+            if score < config.NLI_CONTRA:
+                continue
+            if both or strict:
+                against[i] = score
+            else:
+                unresolved.append(i)
+    support = max(usable, key=lambda i: pairs[i][1], default=None)
+    contra = max(against, key=against.get, default=None)
+    contradiction = 0.0 if contra is None else against[contra]
+    entailment = 0.0 if support is None else pairs[support][1]
+    return {
+        "claim": claim, "contradiction": contradiction,
+        "entailment": entailment,
+        # From the window that supports the claim best.
+        "neutral": None if support is None else pairs[support][2],
+        "label": _claim_label(contradiction, entailment),
+        # One window supports it and one contradicts it. This does not say
+        # which is right, so it still cannot pass.
+        "conflicting_evidence": (contradiction >= config.NLI_CONTRA
+                                 and entailment >= config.NLI_ENTAIL),
+        "entailment_window": support, "contradiction_window": contra,
+        "stated_directly": direct,
+        "windows_unrelated": len(windows) - len(related),
+        "unresolved": len(unresolved),
+        "unresolved_windows": sorted(unresolved)}
+
+
+# Shown with every pass, so it is never read as a proof.
+EVIDENCE_SCREEN_PASS = ("evidence screening only: a retrieved passage "
+                        "supports the statement; this does not show the "
+                        "answer is correct")
+
+
 def check_nli(statement: Optional[str], passages: list,
-              scorer: Optional[NLIScorer]) -> config.CheckResult:
+              scorer: Optional[NLIScorer], answer: Optional[str] = None,
+              question: str = "",
+              strict: bool = False) -> config.CheckResult:
     """Every claim must be entailed and none contradicted. A missing
     scorer, statement or passage is a FAIL, never "n/a", so an unchecked
     answer cannot be accepted. A scorer that fails or returns anything but
-    probabilities makes the check "unavailable"."""
+    probabilities makes the check "unavailable".
+
+    With `answer` (the graph always passes it) the ANSWER must also agree
+    with the statement: the model must not find it contradicted. A short
+    answer's words and numbers must be in the statement; a full sentence may
+    instead be entailed by it. Without `answer` only the
+    statement is judged, as in the 30-pair diagnostic. The scores are model
+    outputs, not the chance that the answer is correct."""
     def fail(code: str, reason: str, **detail: Any) -> config.CheckResult:
         return _result("nli", FAIL, code, reason, **detail)
 
@@ -747,29 +1068,26 @@ def check_nli(statement: Optional[str], passages: list,
     if len(claims) > config.MAX_CLAIMS:
         return fail("unsupported", "more claims than can be checked")
     scored = []
+    seen: dict = {}
+
+    def ask(premise: str, claim: str) -> tuple:
+        if (premise, claim) not in seen:
+            found = _probabilities(scorer(premise, claim))
+            if found is None:
+                raise _InvalidScores
+            seen[(premise, claim)] = found
+        return seen[(premise, claim)]
+
     try:
+        similarity = getattr(scorer, "similarity", None)
         for claim in claims:
-            pairs = [_probabilities(scorer(w["text"], claim))
-                     for w in windows]
-            if any(p is None for p in pairs):
-                return fail("unavailable", "the evidence model returned "
-                            "invalid output", error="invalid_output")
-            against = max(range(len(pairs)), key=lambda i: pairs[i][0])
-            support = max(range(len(pairs)), key=lambda i: pairs[i][1])
-            contradiction, entailment = pairs[against][0], pairs[support][1]
-            scored.append({
-                "claim": claim, "contradiction": contradiction,
-                "entailment": entailment,
-                # From the window that supports the claim best.
-                "neutral": pairs[support][2],
-                "label": _claim_label(contradiction, entailment),
-                # One window supports it and one contradicts it. This
-                # does not say which is right, so it still cannot pass.
-                "conflicting_evidence": (
-                    contradiction >= config.NLI_CONTRA
-                    and entailment >= config.NLI_ENTAIL),
-                "entailment_window": support,
-                "contradiction_window": against})
+            said = [{**w, "text": _restate(w["text"], claim)} for w in windows]
+            pairs = [ask(w["text"], claim) for w in said]
+            scored.append(_judge_windows(claim, said, pairs, ask, strict,
+                                         similarity))
+    except _InvalidScores:
+        return fail("unavailable", "the evidence model returned invalid "
+                    "output", error="invalid_output")
     except NLIUnavailable as exc:
         return fail("unavailable", f"evidence model unavailable: {exc}",
                     error="NLIUnavailable")
@@ -788,7 +1106,65 @@ def check_nli(statement: Optional[str], passages: list,
                     conflicting_evidence=conflict, **detail)
     if any(not s["entailment"] >= config.NLI_ENTAIL for s in scored):
         return fail("unsupported", "a claim is not entailed", **detail)
-    return _result("nli", PASS, **detail)
+
+    def passed() -> config.CheckResult:
+        # Supported, and nothing counts against it. A disagreement that
+        # could not be settled still stops the pass.
+        open_ones = sum(s["unresolved"] for s in scored)
+        if open_ones:
+            return fail("uncertain", "supported, but passages that may "
+                        f"disagree could not be resolved: {open_ones}",
+                        **detail)
+        return _result("nli", PASS, reason=EVIDENCE_SCREEN_PASS, **detail)
+
+    if answer is None:
+        return passed()
+
+    # The statement is supported. Now the answer. The composed sentence holds
+    # the question, so it is used for scoring only and never stored.
+    answer = spoken_answer(answer, question)
+    value = answer.strip().rstrip(".")
+    sentence = len(value.split()) >= 4        # a claim in its own right
+    if value and sentence:
+        try:
+            direct = _probabilities(scorer(statement, f"{value}."))
+        except Exception as exc:  # noqa: BLE001 - type name only
+            return fail("unavailable", "the evidence model failed",
+                        error=type(exc).__name__)
+        if direct is None:
+            return fail("unavailable", "the evidence model returned "
+                        "invalid output", error="invalid_output")
+        detail["answer_entailment"] = direct[1]
+        detail["answer_contradiction"] = direct[0]
+        if direct[0] >= config.NLI_CONTRA:
+            return fail("contradiction",
+                        "the answer contradicts its own statement",
+                        conflicting_evidence=False, **detail)
+        said = numbers_in(statement or "")
+        if direct[1] >= config.NLI_ENTAIL and all(
+                any(_close(n, m) for m in said) for n in numbers_in(value)):
+            return passed()
+        # otherwise only the stricter wording rule can still confirm it
+    if answer.strip() and not sentence:
+        try:
+            composed = _probabilities(scorer(
+                statement, f'The answer to the question "{question}" is '
+                           f'{answer.strip().rstrip(".")}.'))
+        except Exception as exc:  # noqa: BLE001 - type name only, fail closed
+            return fail("unavailable", "the evidence model failed",
+                        error=type(exc).__name__)
+        if composed is None:
+            return fail("unavailable", "the evidence model returned "
+                        "invalid output", error="invalid_output")
+        detail["answer_contradiction"] = composed[0]
+        if composed[0] >= config.NLI_CONTRA:
+            return fail("contradiction",
+                        "the answer contradicts its own statement",
+                        conflicting_evidence=False, **detail)
+    problem = answer_matches_statement(answer, statement or "")
+    if problem:
+        return fail(problem[0], problem[1], **detail)
+    return passed()
 
 
 # ===================================================================
@@ -1128,6 +1504,7 @@ class Execution:
         self.started = components.clock()
         self.calls = 0
         self.verifier_calls = 0
+        self.answer_model: Optional[str] = None   # None: a tool answered
         self.unreadable = 0          # unreadable replies in this verify node
         self.last_nodes: list = []   # the node list walked most recently
         self.passages: list = []
@@ -1421,6 +1798,19 @@ class Execution:
         if self.c.verifier is None:
             return _result("verifier", FAIL, "unavailable",
                            "no verifier is available")
+        refused = None
+        if reviews_itself(self.c.verifier, self.answer_model):
+            refused = ("self_review", "the verifier model wrote this answer, "
+                       "so it may not review it")
+        elif not self.passages:
+            refused = ("no_evidence", "there are no passages to review against")
+        if refused:         # no call is made and nothing is spent
+            result = _result("verifier", FAIL, *refused,
+                             kind=self.c.verifier.kind)
+            self.trace.steps.append(config.Step(node="verify", detail={
+                "kind": self.c.verifier.kind, "status": result.status,
+                "code": refused[0], "needs_owner": None}))
+            return result
         template, digest = _template("verifier")
         ids = {p.id for p in self.passages}
         result = _result("verifier", FAIL, "unreadable", "not run")
@@ -1611,6 +2001,7 @@ def _node_calc_tool(run: Execution, walk: Walk, node: config.GraphNode,
         output["error"] = detail["error"]
         return NodeResult(config.NODE_FAILED, output, error=detail["error"],
                           abort=ToolFailed(detail["error"]))
+    run.answer_model = None
     run._accept_answer(walk, f"ANSWER: {_format_number(detail['value'])}")
     return NodeResult(output=output)
 
@@ -1627,6 +2018,7 @@ def _node_llm(run: Execution, walk: Walk, node: config.GraphNode,
                           reason="identical call already made", stop=True)
     run.sent.add((key, prompt))
     text = run.llm(key, prompt, digest, rec=rec)
+    run.answer_model = config.MODELS.get(key)     # who wrote this answer
     run._accept_answer(walk, text)
     return NodeResult(output=rec["output"])
 
@@ -1654,8 +2046,12 @@ def _node_nli_check(run: Execution, walk: Walk, node: config.GraphNode,
     rec["input"] = {"passages": len(run.passages)}
     run._guard()
     start = time.perf_counter()
-    result = check_nli(parse_template(walk.answer).statement,
-                       run.passages, run.c.nli)
+    parsed = parse_template(walk.answer)
+    # Two ANSWER: lines are no single answer: none of them can be confirmed.
+    answer = parsed.answer if len(parsed.answers) == 1 else ""
+    result = check_nli(parsed.statement, run.passages, run.c.nli,
+                       answer or "", run.query.text,
+                       run.initial_state.high_risk)
     record = {"result": result.status, "code": result.detail.get("code")}
     # Kept on the step too, so an earlier attempt is not lost when its
     # check result is replaced.
@@ -2141,6 +2537,19 @@ ADD_CHECK = "ESCALATE_ADD_CHECK"
 ESCALATE_OR_STOP = "ESCALATE_OR_STOP"
 
 
+def acceptance_figure(reliability: config.Reliability) -> float:
+    """What the bar is compared with, by config.ACCEPTANCE_POLICY. An
+    unknown policy accepts nothing."""
+    k, n = reliability.k, reliability.n
+    if n <= 0:
+        return 0.0
+    if config.ACCEPTANCE_POLICY == "wilson_lower":
+        return wilson(k, n)[0]
+    if config.ACCEPTANCE_POLICY == "point_estimate":
+        return k / n
+    return 0.0
+
+
 def decide(checks: Mapping, high_risk: bool,
            reliability: config.Reliability, escalations_used: int,
            max_escalations: int, stronger_available: bool) -> str:
@@ -2154,7 +2563,7 @@ def decide(checks: Mapping, high_risk: bool,
             return REVIEW          # never accept on thin evidence
         return ADD_CHECK if can_add else UNVERIFIED
     bar = config.BARS["high" if high_risk else "low"]
-    if reliability.k / reliability.n >= bar:
+    if acceptance_figure(reliability) >= bar:
         return REVIEW if high_risk and not verified else ACCEPTED
     if can_add:
         return ADD_CHECK
@@ -2177,7 +2586,11 @@ def failure_key(checks: Mapping) -> Optional[str]:
         return "calculator"
     if code("nli"):
         known = {"contradiction": "nli_contradiction",
-                 "unavailable": "nli_unavailable"}
+                 "unavailable": "nli_unavailable",
+                 # a yes/no answer cannot be confirmed however much is
+                 # searched, so no further calls are spent on it
+                 "answer_unverifiable": "nli_unverifiable",
+                 "uncertain": "nli_uncertain"}
         return known.get(code("nli"), "nli_unsupported")
     if code("verifier"):
         return "verifier"
@@ -2201,7 +2614,8 @@ def next_escalation(failure: str, state: State, checks: Mapping,
                     top_score: Optional[float]) -> Optional[Plan]:
     """The one step that targets this failure, or None to stop. Each
     kind of failure is tried at most once."""
-    if failure in used or failure in ("verifier", "nli_unavailable"):
+    if failure in used or failure in ("verifier", "nli_unavailable",
+                                      "nli_unverifiable", "nli_uncertain"):
         return None
     if failure.startswith("format"):
         small = state.model == "small"
@@ -2475,12 +2889,21 @@ def _evidence_ready(c: Components) -> bool:
     return c.nli is not None and getattr(c.nli, "load_error", None) is None
 
 
+def reviews_itself(verifier: Any, answer_model: Optional[str]) -> bool:
+    """True if a model-based verifier would be the model that answered."""
+    return (bool(getattr(verifier, "uses_model_call", False))
+            and answer_model is not None
+            and config.MODELS.get("verifier") == answer_model)
+
+
 def _stronger_available(state: State, c: Components) -> bool:
     if state.use_tool:      # a computed result gains nothing from a model
         return False
     if not state.use_retrieval:
         return c.retriever is not None and _evidence_ready(c)
-    return not state.use_verifier and c.verifier is not None
+    return (not state.use_verifier and c.verifier is not None
+            and not reviews_itself(c.verifier,
+                                   config.MODELS.get(state.model)))
 
 
 def _drive(run: Execution, state: State,
@@ -2503,6 +2926,8 @@ def _drive(run: Execution, state: State,
         return REVIEW if current.high_risk else UNVERIFIED
 
     def log_escalation(failure: str, action: str, checks: Mapping) -> None:
+        if not trace.escalations:      # still the first attempt's
+            trace.first_answer = trace.answer
         trace.escalations.append({
             "n": len(trace.escalations) + 1, "reason": failure,
             "action": action,
@@ -2600,8 +3025,10 @@ def _drive(run: Execution, state: State,
                     replan(failure, checks)       # records the stop
                     return stop(failed_status(), "escalation_limit")
                 score = None
-                if failure == "format_not_found" and not (
-                        current.use_retrieval) and c.retriever:
+                # only the small model can gain search (spec 6.5)
+                if (failure == "format_not_found" and current.model == "small"
+                        and not current.use_retrieval and c.retriever
+                        and _evidence_ready(c)):
                     if config.RETRIEVAL_CUTOFF is not None:
                         found = run.retrieve(current.search_text,
                                              current.top_k)
@@ -2938,6 +3365,40 @@ def _complete_node_runs(trace: config.Trace, outcome: Outcome,
         for n in final_nodes]
 
 
+INDEPENDENT_REVIEW = {
+    "not_in_pathway": "No reviewer is part of this pathway.",
+    "unavailable": "Independent review unavailable: no reviewer is set up.",
+    "self_review": ("Independent review unavailable: the only reviewer "
+                    "model also wrote the answer."),
+    "not_run": "The reviewer was not run.",
+    "simulated": ("Simulated reviewer (offline stand-in). This is not "
+                  "independent verification."),
+    "separate_model": ("Reviewed by a model other than the one that wrote "
+                       "the answer. It can still share its mistakes."),
+}
+
+
+def independent_review(trace: config.Trace, verifier: Any) -> str:
+    """Which of INDEPENDENT_REVIEW describes this run's review."""
+    check = trace.checks.get("verifier")
+    if check is None or check.status == NA:
+        # A planned review that never happened is not "not planned".
+        planned = trace.graph is not None and any(
+            n.kind == "verify" for n in trace.graph.nodes)
+        return "not_run" if planned else "not_in_pathway"
+    code = check.detail.get("code")
+    if verifier is None or code == "unavailable":
+        return "unavailable"
+    if code == "self_review":
+        return "self_review"
+    if not any(s.node == "verify" and s.detail.get("code") != "no_evidence"
+               for s in trace.steps):
+        return "not_run"
+    if getattr(verifier, "kind", "") == "simulated":
+        return "simulated"
+    return "separate_model"
+
+
 def _finish(trace: config.Trace, outcome: Outcome,
             execution: Optional[Execution], components: Components,
             started: float, mode: str,
@@ -2971,8 +3432,11 @@ def _finish(trace: config.Trace, outcome: Outcome,
         "cached_calls": sum(s.cached for s in llm_steps),
         "verifier_calls": execution.verifier_calls if execution else 0,
         "verifier_kind": getattr(components.verifier, "kind", "none"),
+        "independent_review": independent_review(trace, components.verifier),
         "escalations": len(trace.escalations),
         "shadow_usd": sum(s.shadow_usd for s in llm_steps),
+        # Calls with no list price: shadow_usd above leaves them out.
+        "unpriced_calls": sum("cost" in s.detail for s in llm_steps),
         "ms": (time.perf_counter() - started) * 1000.0})
     if execution is not None:
         _complete_node_runs(trace, outcome, execution)
@@ -3015,6 +3479,172 @@ def _announce(events: EventSink, trace: config.Trace) -> None:
                 order=list(graph.steps), node_count=len(graph.nodes))
 
 
+# ===================================================================
+# Image input (spec 5.2): a prefix stage before routing. What is read
+# from a picture is never verified, so an image answer is never ACCEPTED.
+# ===================================================================
+class ImageReaderUnavailable(RuntimeError):
+    """No working image reader on this computer."""
+
+
+@dataclass(frozen=True)
+class ImageRead:
+    content: Optional[str]          # None: nothing usable was read
+    calls: int = 0                  # model calls spent
+    steps: tuple = ()
+
+
+def _image_content(reply: Any) -> Optional[str]:
+    """The text of one reading, or None if it is unusable."""
+    if not isinstance(reply, dict) or reply.get("readable") is not True:
+        return None
+    parts = [reply.get(k) for k in ("extracted_text", "description")]
+    text = " ".join(p.strip() for p in parts
+                    if isinstance(p, str) and p.strip())
+    return " ".join(text.split())[:config.MAX_IMAGE_TEXT] or None
+
+
+class ModelImageReader:
+    """The specified route: one vision-model call returning JSON, asked
+    again once if unreadable. Live calls need approval like any other; no
+    image has been sent to a real model."""
+
+    kind = "vision_model"
+    label = "[Image content, model-extracted, unverified]: "
+
+    def read(self, path: str, llm: Any, request_id: str) -> ImageRead:
+        template, digest = _template("vision")
+        steps = []
+        for instruction in ("", "Your last reply was not valid. Return "
+                                "only the JSON object."):
+            reply, step = llm.call(
+                "vision", _fill(template, instruction=instruction),
+                image_path=path, max_tokens=config.MAX_TOKENS["answer"],
+                request_id=request_id, prompt_version=digest)
+            step.node = "vision_extract"
+            steps.append(step)
+            parsed = parse_json(reply)
+            if parsed is not None:
+                return ImageRead(_image_content(parsed), len(steps),
+                                 tuple(steps))
+        return ImageRead(None, len(steps), tuple(steps))
+
+
+# Windows' own text recognition. The path arrives in an environment
+# variable, so no part of it is ever read as code.
+_OCR_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
+$null = [Windows.Media.Ocr.OcrEngine,Windows.Media.Ocr,ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+$task = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+  $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Wait-For($op, [Type]$type) {
+  $t = $task.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(); $t.Result }
+$file = Wait-For ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:NEUROROUTE_IMAGE)) ([Windows.Storage.StorageFile])
+$stream = Wait-For ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$decoder = Wait-For ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+$bitmap = Wait-For ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if ($null -eq $engine) { exit 3 }
+$result = Wait-For ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+[Console]::Out.Write((($result.Lines | ForEach-Object { $_.Text }) -join "`n"))
+"""
+
+
+class LocalOCR:
+    """Text recognition built into Windows: offline, free, no download. It
+    reads printed text only and understands nothing about the picture."""
+
+    kind = "local_ocr"
+    label = "[Image content, machine-read, unverified]: "
+
+    def read(self, path: str, llm: Any, request_id: str) -> ImageRead:
+        if os.name != "nt":
+            raise ImageReaderUnavailable("Windows text recognition only")
+        try:
+            done = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive",
+                 "-Command", _OCR_SCRIPT],
+                env={**os.environ,
+                     "NEUROROUTE_IMAGE": str(Path(path).resolve())},
+                capture_output=True, timeout=config.IMAGE_OCR_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ImageReaderUnavailable(type(exc).__name__) from None
+        if done.returncode != 0:
+            raise ImageReaderUnavailable(f"exit {done.returncode}")
+        text = done.stdout.decode("utf-8", errors="replace")
+        return ImageRead(_image_content(
+            {"readable": True, "extracted_text": text}))
+
+
+@contextlib.contextmanager
+def temporary_upload(name: str, data: bytes):
+    """A path for uploaded bytes, deleted on leaving the block. Only the
+    extension is taken from the uploaded name, and only a known one."""
+    suffix = Path(name).suffix.lower()
+    if suffix.lstrip(".") not in (config.IMAGE_EXTENSIONS
+                                  + config.AUDIO_EXTENSIONS):
+        suffix = ".bin"
+    with tempfile.TemporaryDirectory(prefix="neuroroute-upload-") as folder:
+        path = Path(folder) / f"upload{suffix}"
+        path.write_bytes(data)
+        yield str(path)
+
+
+def _read_image(query: config.Query, components: Components,
+                trace: config.Trace) -> tuple:
+    """(query to route, Outcome or None). Records what happened without
+    storing the text that was read."""
+    reader = components.image_reader
+    record = {"reader": reader.kind, "content": "unverified", "chars": 0,
+              "calls": 0}
+    trace.totals["image"] = record
+    started = time.perf_counter()
+    try:
+        found = reader.read(query.image_path, components.llm,
+                            trace.request_id)
+    except ImageReaderUnavailable:
+        return query, Outcome("UNSUPPORTED_INPUT",
+                              "no image reader is available here")
+    except Exception as exc:  # noqa: BLE001 - fail closed, type only
+        return query, Outcome(ERROR, f"image_error:{type(exc).__name__}")
+    trace.steps.extend(found.steps or (config.Step(
+        node="vision_extract",
+        ms=(time.perf_counter() - started) * 1000.0),))
+    record.update(calls=found.calls, chars=len(found.content or ""))
+    if found.content is None:
+        return query, Outcome("UNREADABLE_IMAGE", "image_not_readable")
+    text = f"{(query.text or '').strip()}\n{reader.label}{found.content}"
+    return config.Query(query.id, text.strip(),
+                        profile=query.profile), None
+
+
+def _image_decision(routed: Any, text: str, components: Components) -> Any:
+    """Check an image request's risk again, with the
+    question and the picture's content read as ONE sentence: "can I send
+    this?" and what "this" is arrive separately. It can only raise risk."""
+    changes: dict = {}
+    if routed.decision.risk != "high":
+        joined = " ".join(re.sub(r"[.!?]+(?=\s|$)", " ", text).split())
+        found = router.risk_gate(joined, components.similarity,
+                                 rules_floor=True)
+        if found.risk == "high":
+            changes.update(risk="high", risk_category=found.category,
+                           risk_layer=found.layer, s_pos=found.s_pos,
+                           s_neg=found.s_neg)
+            routed = dataclasses.replace(routed, risk=found)
+    return dataclasses.replace(
+        routed, decision=dataclasses.replace(routed.decision, **changes))
+
+
+class _StopBeforeRouting(Exception):
+    """The image stage already settled the outcome."""
+
+
 def run(query: config.Query, components: Components,
         profile: str = config.DEFAULT_PROFILE,
         table: Optional[Mapping] = None,
@@ -3033,21 +3663,36 @@ def run(query: config.Query, components: Components,
     events = EventSink(observer, log=trace.events)
     execution: Optional[Execution] = None
     try:
+        asked, image_outcome, is_image = query, None, False
+        if (components.image_reader is not None
+                and router.usable_image(query)):
+            asked, image_outcome = _read_image(query, components, trace)
+            is_image = True
         try:
+            if image_outcome is not None:
+                raise _StopBeforeRouting
             routed = router.route_with_explanation(
-                query, components.reasoning_estimator,
+                asked, components.reasoning_estimator,
                 components.retrieval_estimator, components.similarity,
                 rules_floor=True)
+            if is_image:
+                routed = _image_decision(routed, asked.text, components)
             if dynamic and table is None:
-                graph = router.compose_dynamic(routed.decision, query.text,
+                graph = router.compose_dynamic(routed.decision, asked.text,
                                                profile)
             else:
                 graph = router.compose(routed.decision, profile, table)
+        except _StopBeforeRouting:
+            outcome = image_outcome
         except router.UnsupportedInputError as exc:
             outcome = Outcome("UNSUPPORTED_INPUT", exc.reason)
         except Exception as exc:  # noqa: BLE001 - fail closed
             outcome = Outcome(ERROR, f"routing_error:{type(exc).__name__}")
         else:
+            if is_image:
+                routed = dataclasses.replace(
+                    routed, decision=dataclasses.replace(routed.decision,
+                                                         modality="image"))
             trace.decision, trace.graph = routed.decision, graph
             trace.totals["composition"] = {
                 "mode": graph.composition,
@@ -3058,14 +3703,19 @@ def run(query: config.Query, components: Components,
             trace.steps.append(config.Step(node="route",
                                            detail=routed.explain()))
             _announce(events, trace)
-            state = State.from_graph(graph, query.text.strip())
-            execution = Execution(components, graph, query, trace, expect,
+            state = State.from_graph(graph, asked.text.strip())
+            execution = Execution(components, graph, asked, trace, expect,
                                   events)
+            if is_image:        # the reading spends the same call budget
+                execution.calls = trace.totals["image"]["calls"]
             outcome = _drive(execution, state,
                              routed.decision.reasoning == "multi")
             if outcome.state is None:
                 outcome.state = state
             outcome = _enforce_high_risk(outcome, trace.checks, components)
+            if is_image and outcome.status == ACCEPTED:
+                outcome.status = REVIEW if state.high_risk else UNVERIFIED
+                outcome.reason = "image_content_unverified"
 
         return _finish(trace, outcome, execution, components, started,
                        "normal", events)
@@ -3079,8 +3729,9 @@ def describe_trace(trace: config.Trace) -> str:
     final = trace.totals.get("final_graph")
     lines = [f"Status: {trace.status} ({trace.totals.get('reason')})"]
     if trace.graph is not None:
+        prefix = "Image -> " if trace.totals.get("image") else ""
         lines.append(
-            f"Selected: {config.display_name(trace.graph.name)}")
+            f"Selected: {prefix}{config.display_name(trace.graph.name)}")
     if final:
         lines.append(f"Final path: {config.display_name(final)}")
     if trace.steps:
@@ -3123,11 +3774,23 @@ def run_baseline(query: config.Query, components: Components,
     events = EventSink(log=trace.events)
     execution: Optional[Execution] = None
     high = False
+    asked, image_outcome, is_image = query, None, False
+    if components.image_reader is not None and router.usable_image(query):
+        asked, image_outcome = _read_image(query, components, trace)
+        is_image = True
     try:
+        if image_outcome is not None:
+            raise _StopBeforeRouting
         routed = router.route_with_explanation(
-            query, components.reasoning_estimator,
+            asked, components.reasoning_estimator,
             components.retrieval_estimator, components.similarity,
             rules_floor=True)
+        if is_image:
+            routed = _image_decision(routed, asked.text, components)
+            routed = dataclasses.replace(routed, decision=dataclasses.replace(
+                routed.decision, modality="image"))
+    except _StopBeforeRouting:
+        outcome = image_outcome
     except router.UnsupportedInputError as exc:
         outcome = Outcome("UNSUPPORTED_INPUT", exc.reason)
     except Exception as exc:  # noqa: BLE001 - fail closed
@@ -3144,8 +3807,10 @@ def run_baseline(query: config.Query, components: Components,
         trace.steps.append(config.Step(node="route",
                                        detail=routed.explain()))
         _announce(events, trace)
-        state = State.from_graph(graph, query.text.strip())
-        execution = Execution(components, graph, query, trace, expect, events)
+        state = State.from_graph(graph, asked.text.strip())
+        execution = Execution(components, graph, asked, trace, expect, events)
+        if is_image:            # the reading spends the same call budget
+            execution.calls = trace.totals["image"]["calls"]
         status = REVIEW if high else UNVERIFIED
         try:
             _, checks = execution.attempt(state)
@@ -3257,6 +3922,10 @@ def start_live_session() -> None:
     config.APPROVED_LIVE_MODELS = config.LIVE_DEMO_MODELS
     config.DAILY_CALL_CAP = config.LIVE_DEMO_DAILY_CAP
     config.THINKING_LEVEL = config.LIVE_DEMO_THINKING_LEVEL
+    config.LIVE_ATTEMPT_LIMITS = {
+        config.MODELS[key]: attempts
+        for key, attempts in config.LIVE_DEMO_ATTEMPT_LIMITS.items()}
+    config.LIVE_ATTEMPT_TOTAL = config.LIVE_DEMO_ATTEMPT_TOTAL
 
 
 _BLOCKED = {
@@ -3265,6 +3934,9 @@ _BLOCKED = {
         "This step needs a model that is not approved.",
     llm_client.CAP_UNSET: "The daily call cap is not set.",
     llm_client.CAP_REACHED: "The daily call cap is reached.",
+    llm_client.EXPERIMENT_CAP: "The approved experimental calls are used up.",
+    llm_client.QUOTA_STOPPED:
+        "Live calls stopped after a quota, billing or access error.",
 }
 _HTTP = {400: "Google rejected the request.",
          401: "Google rejected the API key.",

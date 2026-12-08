@@ -304,7 +304,8 @@ def test_a_decision_record_has_no_text():
 # In a real run: outcomes are unchanged, and the decisions are recorded
 # =================================================================
 def test_model_failure_runs_the_other_model_and_records_why(setup,
-                                                            reliable):
+                                                            reliable, configure):
+    configure(RETRIEVAL_CUTOFF=None)    # the large-model path
     trace = go(setup("ANSWER: NOT_FOUND", PLAIN,
                      reliability_path=reliable()), FAST_Q)
     assert actions(trace) == ["use_large_model"]
@@ -317,7 +318,8 @@ def test_model_failure_runs_the_other_model_and_records_why(setup,
     assert d["stop_reason"] is None and d["n"] == 1
 
 
-def test_records_across_attempts_match_the_decisions(setup, reliable):
+def test_records_across_attempts_match_the_decisions(setup, reliable, configure):
+    configure(RETRIEVAL_CUTOFF=None)    # the large-model path
     trace = go(setup("ANSWER: NOT_FOUND", PLAIN,
                      reliability_path=reliable()), FAST_Q)
     by_attempt = {}
@@ -337,7 +339,8 @@ def test_records_across_attempts_match_the_decisions(setup, reliable):
 
 def test_retrieval_insufficient_rewrites_and_retrieves_more(setup, reliable):
     c = setup(GROUNDED, "visitor badge rule", GROUNDED,
-              retriever=Retriever(), nli=nli_sequence((0.0, 0.1), (0.0, 0.9)),
+              retriever=Retriever(),
+              nli=nli_sequence((0.0, 0.1), (0.0, 0.9), (0.0, 0.9)),
               reliability_path=reliable())
     trace = go(c, GROUNDED_Q)
     (d,) = decisions(trace)

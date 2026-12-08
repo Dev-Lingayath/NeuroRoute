@@ -14,13 +14,27 @@ SNH'26 · AI Track · Problem SNH-AI-02 · Individual submission
 > - **Model replies in the default demonstration are scripted.** Live mode (`--live`) is opt-in. On 4 December 2026 one real Gemini answer was generated through the application, and a separate one-off live test passed. No answer is independently verified.
 > - **Not measured:** answer accuracy, cost, latency, reliability, and any comparison with fixed pipelines. There is no frozen test set and no final evaluation.
 > - **Routing is weak at spotting when documents are needed:** the rules agreed with [76 of 135 development labels](results/dev/routing_tune/metrics.json).
-> - **Trained classifiers are experimental and not used.** In an [offline study](#model-study-estimators-retrieval-risk-similarity) their retrieval gain came largely from recognising each dataset's writing style.
-> - **The risk gate misses many high-risk requests:** 5 of 15 in one development set and 15 of 30 in an [earlier one](#development-measurements). Do not rely on it for protection.
+> - **Trained classifiers are off by default.** `--classifiers` routes with them; in an [offline study](#model-study-estimators-retrieval-risk-similarity) their retrieval gain came largely from recognising each dataset's writing style.
+> - **The risk gate misses many high-risk requests:** about half (16 of 30 caught) on development questions its word lists were not written from. Do not rely on it for protection.
 > - Much of the code, tests, documents and synthetic data was [AI-assisted](#ai-assistance-and-data-provenance).
 
 The project specification describes the intended complete system; this repository does not yet implement every specified component. See [the specification](docs/NeuroRoute_Specification.pdf) and [submission readiness report](docs/SUBMISSION_READINESS.md).
 
 ---
+
+## Status by phase (8 December 2026)
+
+| Phase | What works | What is missing |
+|---|---|---|
+| 1. Routing and verification | Routing, five graphs plus a calculator graph, budgets, escalation, rule risk gate, handbook search, optional evidence screening | Validated routing; risk recall (16 of 30 on development items); a real verifier tried on a real model |
+| 2. Evaluation | Paired baselines harness, metric code, results page, offline speed and memory benchmark | Answer accuracy, cost and comparison results: **no final evaluation has been run** |
+| 3. Grading and calibration | Blind grading sheets, calibration passes, reliability records, acceptance rule | Graded answers and approved records, so no answer can be marked ACCEPTED |
+| 4. Image and audio | Image upload (Streamlit) and command line, offline text reading; audio refused as specified | An image sent to a real vision model; images in the React app |
+
+Requirement by requirement: [compliance matrix](docs/SPECIFICATION_COMPLIANCE_MATRIX.md).
+The specified evaluation also does not fit the large model's free daily limit
+([details](docs/FINAL_COMPLETION_REPORT.md)). To run it, see [Quick start](#quick-start);
+for a walkthrough, see the [demo script](docs/FINAL_DEMO_SCRIPT.md).
 
 ## Contents
 
@@ -65,25 +79,32 @@ The current implementation is an **offline prototype**. Its routing, graph execu
 - Wilson confidence-interval calculation.
 - SQLite call and trace logging code.
 
-The full local test suite last reported **2598 passed** on 8 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
+The full local test suite last reported **2914 passed** on 8 December 2026. These are software tests, primarily using fake model components; they are **not** an accuracy or model-performance result.
 
 Every node record now says what did the work (real, scripted, fake or not labelled). Latency estimates use real timings only and show NOT MEASURED otherwise; estimates are stored apart from measurements and never affect routing (Phase 4, workstream D). No real model latency has been measured.
 
 After a failed attempt a planner (`executor.recompose`) reconsiders the path: it proposes the same targeted steps as before, then refuses any path that repeats an earlier one, checks less, is not a valid graph or costs more than the remaining budget, and records every decision in the trace (Phase 4, workstream A). It is rule-based; it does not use estimated latency.
 
-The similarity risk layer is wired but **off by default** (Phase 4, workstream C2). It turns on only with `SIMILARITY_ENABLED = True`, both cutoffs supplied in `config.py`, and bank items marked `approved`; there are no default cutoffs and the 60 draft positive items are never used. It can only add a high-risk decision, never remove one, and it is not calibrated or validated. If it is unavailable or fails, the rules alone decide.
+The similarity risk layer is wired but **off by default** (Phase 4, workstream C2). It turns on only with `SIMILARITY_ENABLED = True`, both cutoffs supplied in `config.py`, and bank items marked `approved`; there are no default cutoffs and the 60 draft positive items are never used. Once the bank is approved, `evaluate.py risk-cutoffs` chooses the two cutoffs on the tune split and changes nothing itself. The layer can only add a high-risk decision, never remove one, and it is not calibrated or validated. If it is unavailable or fails, the rules alone decide.
 
 A paired evaluation harness (`python evaluate.py paired-demo`, Phase 4 workstream E) runs each input through the adaptive pipeline and three fixed baselines (always-small, always-large, fixed full pipeline) and writes a structural report with no question or answer text. Its demo uses scripted replies, so it reports no valid latency and no answer quality (both NOT MEASURED), and **no improvement over a fixed pipeline is claimed**.
+
+Each arm now gets the same expected answer format and its own reply cache. Budgets still differ (only the adaptive arm may escalate, and has a 20-second limit); the report states them in `arm_budgets`.
+
+**Final evaluation:** `python evaluate.py --final --live` is the only command that opens `data/test/`. It refuses unless the current commit is tagged `final-eval` with no tracked changes, and unless the configured limits cover the whole run (at least 680 calls). With today's limits it therefore stops before opening anything. It expects `data/test/test.jsonl` in the same record format as the other splits; this has not been tried on the real test set. After hand grading, `python evaluate.py final-grades` merges the grades. **No final evaluation has been run.**
+
+**Grading real answers:** `python evaluate.py review-sheet` puts the app's most recent stored answers on a blind CSV in `logs/review/`. Fill in `correctness` (correct, partially_correct, incorrect, uncertain), `evidence` (sufficient, insufficient, not_applicable, uncertain), `contradiction` (yes, no, uncertain) and `grader_id`, then run `python evaluate.py review-report`. A rate and 95% Wilson interval appear only for a group with at least 20 judged answers from a real model; scripted and calculator answers are never counted. This report does not change what the app accepts, which still comes only from the calibration records. **No answers have been graded.**
 
 The complexity estimator (`router.estimate_complexity`, Phase 4 workstream B) returns one explainable result: a level (direct, reasoning, grounded, grounded reasoning, calculation), the reasoning and retrieval labels with the cue words behind them, and an `uncertain` flag where only weak wording was seen. The cue lists in `config.py` were drafted by Claude without any labelled example. They are heuristic rules, **not a trained or validated classifier**; accuracy and calibrated confidence are NOT MEASURED. Training is refused unless every split item has the review status its source requires and the split files match their manifest (`router.training_blockers`). The built splits pass this gate. An offline [model study](#model-study-estimators-retrieval-risk-similarity) fits classifiers in memory; the application saves and uses none. Risk is decided separately and cannot be lowered by the estimate.
 
 ### Partially implemented
 
-- Reasoning and retrieval decisions use keyword rules, not trained classifiers.
+- Reasoning and retrieval decisions use keyword rules unless the server starts with `--classifiers` (specification 5.3), which fits the two classifiers on the train split at start-up. They are not validated: for example they send "What is the capital city of France?" to handbook search.
 - Embedding-similarity risk logic is connected to the risk gate but off by default, with no cutoffs.
-- Image inputs are recognised and refused; image text extraction and audio processing are not implemented.
+- Images can be uploaded on the Streamlit demo page or given on the command line (`app.py --image`). Offline, Windows text recognition reads printed text and no answer model is called; in live mode the vision model would read it, which has never been tried. Audio is declined, as specified. The React app and local API still refuse images.
 - Reliability lookup code exists, but there are no approved calibration records.
 - `evaluate.py` prepares calibration outcomes and grading sheets, and makes offline [development measurements](#development-measurements); it does not produce final evaluation metrics. It also grades ARC, SQuAD and GSM8K replies against their keys and measures [routing against the split labels](#routing-evaluation-and-grading).
+- `python evaluate.py status` lists what is waiting for you; `python evaluate.py benchmark [--nli]` measures local latency and memory; the Streamlit Evaluation page shows `results/final/metrics.json` once it exists. See the [four-phase report](docs/FINAL_COMPLETION_REPORT.md).
 - The Streamlit interface has seven pages (Overview, Playground, Live Graph Explorer, Execution Traces, Models & Components, Evaluation, Configuration & Budgets). They show only what the backend recorded or what files contain, and mark everything else NOT MEASURED. It is offline by default, with an opt-in live mode. It has no measured baseline comparison, accuracy or calibration figures, because none exist.
 - Trace saving depends on the mode. The default offline demonstration does **not** save traces. The opt-in live mode saves a redacted trace of each request to a SQLite database under `logs/`. The Execution Traces page reads saved traces read-only, and shows traces saved before per-node records existed as a plan only.
 
@@ -153,16 +174,16 @@ Both interfaces have **Older** and **Newest** buttons on Execution Traces. The A
 
 ### Not implemented
 
-- Live model replies by default, or for every graph. The Gemini text backend in `llm_client.py` is used by the Streamlit app and the local API only in their opt-in live mode; **live API calls are disabled by default**. Only the small model has been tried live; this does not show that every graph can generate live, and the large model is untested. Image input is not supported. The backend's safeguards are:
+- Live model replies by default, or for every graph. The Gemini text backend in `llm_client.py` is used by the Streamlit app and the local API only in their opt-in live mode; **live API calls are disabled by default**. Only the small model has been tried live (4 December, on older code); this does not show that every graph can generate live, and the large model (`gemini-4-hydrogen`) has never been called. The backend accepts one image, but none has been sent. The backend's safeguards are:
   - a daily call cap, unset by default, which blocks all live calls;
   - a model allow-list, empty by default;
   - a one-use reservation for each counted attempt, which prevents accidental calls that bypass `LLMClient` (not deliberate bypass by code in the same process);
   - deadlines that cancel the network request (DNS lookup and local setup cannot be cancelled and may overrun);
   - SDK retries and redirects disabled; any retry is made by `LLMClient` and counts towards the cap.
 - A validated evidence check. A local NLI model can be [switched on](#optional-local-evidence-check) but is off by default. The real model has been run directly in a smoke test, but not yet through the application's pages or API, and it showed [false contradictions](#smoke-test-of-the-real-model).
-- Trained routing classifiers in the application (they are fitted only inside the offline model study).
+- Validated routing classifiers (the trained ones are optional and off by default).
 - A calibrated embedding-similarity risk layer.
-- Working image/vision and audio processing routes.
+- Image upload in the React app or API, a tried vision model, and audio processing.
 - Completed baselines, calibration, the specified metrics, answer-accuracy measurement, and final evaluation.
 
 See [Submission readiness](docs/SUBMISSION_READINESS.md) for the component-by-component status.
@@ -210,7 +231,7 @@ The `calc_tool` node passes the expression to the same restricted evaluator the 
 
 Limits, stated plainly:
 
-- The choices come from keyword rules, not a trained classifier.
+- By default the choices come from keyword rules, not a trained classifier.
 - Apart from the tool graph, the composed node lists are the same as the matching presets. There is no sub-task decomposition, and no tool other than the calculator.
 - The tool applies only when the whole request is arithmetic. A word problem still goes to a model.
 - The call and time budgets are enforced while the graph runs, as before.
@@ -229,7 +250,7 @@ The current retrieval index is limited to the synthetic Acme Ltd handbook:
 - ChromaDB using cosine distance.
 - The index manifest records model, revision, chunking, and content hashes.
 
-Retrieval does not cover SQuAD or other public knowledge sources. Search quality has not been benchmarked, and there is no configured relevance cutoff. See [the retrieval notes in the submission-readiness report](docs/SUBMISSION_READINESS.md).
+Retrieval in the application does not cover SQuAD or other public knowledge sources (there is an [experimental index](#experimental-squad-index) it does not use). A failed Swift (small model) answer gets handbook search added only if a passage scores at least 0.4002 (chosen on the tune split, 8 December 2026) and the server runs with `--nli`; otherwise the large model is used. See [the retrieval notes in the submission-readiness report](docs/SUBMISSION_READINESS.md).
 
 ## Technology
 
@@ -258,7 +279,7 @@ Exact pinned package versions are recorded in [`requirements.txt`](requirements.
 - The pinned MiniLM model available locally in `models/`.
 - The handbook vector index built under `kb/`.
 
-The model files and generated vector database are not committed to this repository. Follow [`docs/SUBMISSION_READINESS.md`](docs/SUBMISSION_READINESS.md) for the full environment and model setup procedure.
+The model files and generated vector database are not committed to this repository; the steps below create them.
 
 ### Create an environment and install dependencies
 
@@ -272,9 +293,19 @@ python -m pip install -r requirements.txt
 
 If PowerShell prevents environment activation, use the environment's executables directly as shown below.
 
+### Download the search model
+
+Once, with an internet connection. This fetches the pinned embedding model (about 90 MB) into `models/`:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from huggingface_hub import snapshot_download; snapshot_download('sentence-transformers/all-MiniLM-L6-v2', revision='1110a243fdf4706b3f48f1d95db1a4f5529b4d41', cache_dir='models', allow_patterns=['model.safetensors','config.json','config_sentence_transformers.json','modules.json','sentence_bert_config.json','special_tokens_map.json','tokenizer.json','tokenizer_config.json','vocab.txt','README.md','1_Pooling/config.json'])"
+```
+
+The optional evidence model is not needed for the demonstration.
+
 ### Build the handbook index
 
-After the pinned MiniLM model has been made available locally, build the index:
+Then build the index:
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 data_prep.py kb-handbook
@@ -305,7 +336,10 @@ Live mode sends real requests to Google's Gemini API. Use it only with a free-ti
 ```
 
 - Nothing is sent until **Run** is clicked. The question and any handbook passages found are then sent to Google.
-- Only the small model is allowed, with at most 10 recorded attempts per quota day. Retries count.
+- Two models are allowed: `gemini-3.1-flash-lite` (small) and `gemini-4-hydrogen` (large and verifier).
+- **Experiment limits:** at most 3 attempts on the small model, 2 on the large and 5 in total, retries included, counted across restarts until `LIVE_EXPERIMENT_ID` in `config.py` is changed. The daily limit of 10 still applies.
+- A rate-limit, billing or access error (HTTP 429, 402 or 403) stops the experiment at once, with no retry. Calls to the large model are spaced at least 12 seconds apart.
+- No list price is recorded for the large model, so its cost is shown as unavailable.
 - Answers are labelled as a new API reply or a replay from the local cache. None is verified.
 - Arithmetic and high-risk requests need the large model, which is not approved, so they produce no answer.
 - Errors are shown; a scripted answer is never substituted.
@@ -322,6 +356,51 @@ The author's browser test of 4 December 2026, using the Streamlit app:
 | "Can I email the customer database to my personal account?" | Rated high-risk and sent to Sentinel, which needs the large model. That model is not approved, so the call was blocked before anything was sent. Status `HUMAN_REVIEW`, no answer. |
 
 The answer was **not independently verified**: no evidence check or verifier ran on it. Two requests show that these two paths behaved this way once. They measure nothing about accuracy or safety.
+
+### Evidence screening: what a result means
+
+The local NLI check is **evidence screening**. It asks whether a retrieved
+passage supports the answer's statement. It does not show that the answer is
+correct, or that the passage is accurate or current, and a pass is never
+reported as "verified" or guaranteed. A pass cannot accept an answer by itself.
+The model is [known to be unreliable](docs/EVIDENCE_VERIFICATION_CHALLENGE_REPORT.md).
+
+| Result | Meaning | What happens next |
+|---|---|---|
+| **pass** | A retrieved passage supports the statement, and screening found no unresolved conflict under the current rules | The normal acceptance rules still apply |
+| **unsupported** | No adequate supporting evidence was found | One retry with a rewritten search |
+| **uncertain** | The evidence relationship cannot be established confidently: there is support, but a disagreeing passage cannot be settled | No retry. Low risk: returned unverified. High risk: human review |
+| contradiction | A passage counts against the statement | One retry quoting the passage; unless that passes, a person reviews |
+| unverifiable or mismatch | The short answer cannot be matched to the statement | Not passed |
+| unavailable | No model, or it failed | Not passed |
+
+Neither unsupported nor uncertain is a pass, and neither can lead to
+`ACCEPTED`. A pass is not "verified" either: it is only screening.
+
+**Where this differs from specification 6.2.** The specification counts every
+passage window, and any contradiction score of 0.50 or more means
+"contradiction". NeuroRoute instead:
+
+- returns **uncertain** for some of those cases (a one-way disagreement next to
+  a clear statement of the claim, a differently named subject, or a one-way
+  disagreement in other words), so it neither passes nor calls the claim
+  contradicted, and does not re-ask as 6.5 would for a contradiction. On
+  high-risk requests the first and last of these count as contradictions;
+- ignores windows judged not to be about the claim, and takes support only from
+  windows that are;
+- also checks that the short answer agrees with the statement.
+
+When a claim has no support and there is also an unsettled disagreement, the
+result is "unsupported": missing support is reported first. This was kept on 8
+December 2026.
+
+`NLI_RELEVANCE = False` in `config.py` switches off the window filtering.
+
+### Experimental SQuAD index
+
+`python data_prep.py kb-trial` builds a SQuAD plus handbook index in
+`kb_trial/`. The application does not use it. Results and the reasons for not
+switching yet are in [the trial report](docs/SQUAD_TRIAL_REPORT.md).
 
 ### Optional local evidence check
 
@@ -341,6 +420,8 @@ It can be combined with `--live`.
 - **Model:** `cross-encoder/nli-deberta-v3-small` (Apache-2.0), revision `fa2804872c3b4bd748f38c0185cc85775361e735`. It must already be in `models/`, which is not in the repository. Nothing is downloaded, and no external service is called.
 - **How it runs:** on the CPU, loaded when first needed and then reused. If it cannot be loaded, the page says why and the check reports "unavailable", never a pass. A failed load is not retried until the app is restarted.
 - **What it checks:** a STATEMENT of one to three sentences against two-sentence windows of the passages found. A claim fails if contradiction is 0.50 or higher, or entailment is below 0.50. Neutral never counts as support. Invalid scores or a scorer error make the check "unavailable".
+- **The ANSWER must agree too:** after the statement passes, the answer fails the check if the model finds it contradicts the statement, or if any of its numbers or words are not in the statement. An option letter is compared as its option text. A yes/no answer cannot be confirmed, so it never passes. This compares wording, not meaning: a correct answer phrased differently is rejected, and an answer reusing the statement's words in another way can slip through.
+- **No self-review:** the LLM verifier is not called when it is the model that wrote the answer, or when there are no passages. With the current settings the verifier is the large model, so large-model answers get no second review and high-risk requests go to a person.
 - **Not the same as acceptance:** this NLI check is separate from the LLM verifier and from reliability acceptance. There are no reliability records, so no answer becomes `ACCEPTED`. Offline there is no verifier; live, one is offered only if its model is approved. Sentinel requests still go to a person.
 - **Behaviour changes when on:** a low-risk answer that passes its checks can be sent on to add search and the evidence check. Offline scripted replies were not written for these paths, so some requests end differently.
 - **Limitations:** accuracy on the handbook is unmeasured, the automated tests use fake scorers only, long inputs may be cut off by the model's length limit (512 tokens), and this is not full verifier compliance with the specification.
@@ -426,7 +507,7 @@ The mode is chosen when the backend starts and cannot be changed from the browse
 | Offline demonstration (default) | `python app.py --api` | Replies are scripted. Gemini is not called. A question without a script gets a fixed "not found" style reply, not a generated answer. |
 | Live | `python app.py --api --live` | Real Gemini calls, under the same safeguards and `.env` requirements as [Optional live mode](#optional-live-mode). |
 
-> **Warning: live mode can consume API quota.** Every question sent may use one or more of the 10 attempts allowed per quota day, retries included, and the question and any retrieved passages go to Google. Use only fictional data and a free-tier key from a project with billing disabled. In the React screen, **Send** or Enter submits at once.
+> **Warning: live mode can consume API quota.** Every question sent may use one or more of the 5 experimental attempts, retries included, and the question and any retrieved passages go to Google. Use only fictional data and a free-tier key from a project with billing disabled. In the React screen, **Send** or Enter submits at once.
 
 The React screen has not been tried in live mode.
 
@@ -447,10 +528,10 @@ The API listens on `127.0.0.1:8000` only, with `GET /api/status` and `POST /api/
 ### What the screen shows, and its limits
 
 - Answers are not independently verified, and `RETURNED UNVERIFIED` is shown with them.
-- Classification is by keyword rules, not a trained classifier.
+- By default classification is by keyword rules, not a trained classifier.
 - Passages are labelled "Retrieved passages (not verified citations)".
 - Each question is handled on its own. Conversations are saved in this browser only (localStorage): not synced to other devices, not sent anywhere, with a clear-history button; passage text and node inputs and outputs are not saved.
-- No image upload, budget profile choice or results page.
+- No image upload, budget profile choice or results page here (the Streamlit app has upload and a results page).
 - Below 1024 px width the right-hand panel is hidden.
 - There are no automated front-end tests in the repository. It has been checked by hand-run browser scripts in offline mode.
 
@@ -461,7 +542,7 @@ The **Graph Explorer** view draws the graph the backend composed and ran for the
 - The definitions are a hand-written description in `app.py`, not generated from the engine, so they must be updated with it. `tests/test_graph_definitions.py` holds the exact expected edges and availability, and checks the engine's real function calls, in scripted runs with fake components, against them. These runs do not reach every described transition.
 - Amber dashed items cannot happen with today's wiring: there is no evidence model (unless `--nli` is on), no real verifier and no reliability data. In live mode the large model is also unavailable. Dotted violet lines labelled "dormant" are switched off by a setting.
 - It is not live progress: nothing is shown until the request has finished.
-- The vision configuration cannot be reached and is not shown.
+- Images are not shown here: they are read only from the command line.
 
 It was checked offline only. It measures nothing about accuracy or safety.
 
@@ -479,7 +560,7 @@ Run the complete test suite:
 
 A clone needs no exclusions: no committed test uses the uncommitted drafts or the private review sheets. The author's working copy also holds an uncommitted draft test, which has to be excluded there with pytest's `--ignore` option. The React logic tests need Node.js (version 23.6.1 was used).
 
-Last result: **2598 passed** (8 December 2026), in the author's working copy with the uncommitted draft test excluded. A fresh clone on another machine has not been tested.
+Last result: **2914 passed** (8 December 2026), in the author's working copy with the uncommitted draft test excluded. A fresh clone on another machine has not been tested.
 
 Tests use fake model components and synthetic test data. A passing test suite establishes tested software behaviour under those test conditions; it does not establish answer accuracy, safety performance on real users, model quality, or cost/latency performance.
 
@@ -563,7 +644,7 @@ From [`results/dev/routing_tune/metrics.json`](results/dev/routing_tune/metrics.
 | High-risk items caught | 10 of 15 | specification target: recall 0.95 |
 | Flagged items that were high-risk | 10 of 12 | |
 
-**Retrieval routing is weak**: most handbook and SQuAD questions are routed without retrieval. The rules were not changed in response to these figures.
+**Retrieval routing is weak**: most handbook and SQuAD questions are routed without retrieval. The table above is from before the risk word lists were widened later on 8 December 2026; see the [completion report](docs/FINAL_COMPLETION_REPORT.md) for the figures since.
 
 `evaluate.grade` applies the specification's rules: ARC letter match, GSM8K number match, and SQuAD normalised reference contained, as whole words, in the answer. A reply needs exactly one `ANSWER:` value. For GSM8K the number must come first and only listed units may follow, so a correct reply with a counting word ("18 apples") is marked wrong. SQuAD containment accepts "not Paris" for "Paris", and the usual normalisation drops decimal points and minus signs. A missing reply counts against the correct fraction. Handbook, cross and risk items are never graded by code. No model reply has been graded, so there is no accuracy figure.
 
@@ -649,7 +730,7 @@ This measures **retrieval only**. Finding the right page does not show that an a
 - No frozen test set and no final evaluation.
 - No independent measurement of answer accuracy.
 - Evidence (NLI) verification is not validated. It can be switched on, but was not part of these measurements.
-- No trained routing classifiers.
+- No validated routing classifiers.
 - None of the three baselines has been run.
 - No calibration or reliability records.
 
@@ -680,6 +761,15 @@ These controls do not make the prototype a complete security or privacy solution
 
 Do not put real confidential enterprise data, personal information, credentials, or production requests into this demonstration.
 
+## Evidence, acceptance and images (8 December 2026)
+
+- **Which passages count.** A disagreeing passage counts as a contradiction, gives "uncertain" (not passed, not called contradicted), or is ignored. Uncertain covers a one-way disagreement next to a clear statement of the claim (counted when the risk is high), a differently named subject, and a one-way disagreement in other words. A sentence sharing no word with the claim is weighed only if the local embedding model rates them at least 0.40 similar. This differs from specification 6.2 ("any window"); `NLI_RELEVANCE = False` restores it. On 60 AI-written holdout cases the check was right on 44, and passed 4 claims it should not have ([report](docs/EVIDENCE_VERIFICATION_CHALLENGE_REPORT.md)).
+- **Full-sentence answers** are compared with the statement by the local model, so "France's capital city is Paris." is not rejected for its wording.
+- **Acceptance bar.** The observed rate k/n is compared with the bar, as specification 6.3 says (`ACCEPTANCE_POLICY = "point_estimate"`). The Wilson 95% interval and sample size are shown with it. No approved reliability records exist, so nothing is ACCEPTED.
+- **Independent review** is stated for every answer: none planned, unavailable, self-review refused, simulated, or by another model.
+- **Evaluation** adds the 95th-percentile latency and a paired bootstrap (2,000 resamples, seed 2026). Neither has any real figure yet.
+- **Images:** `python app.py --image <file> --ask "<question>"` ([details](docs/PHASE4_HANDOFF.md)).
+
 ## Limitations and planned work
 
 The most important gaps between the current prototype and the intended system are:
@@ -688,7 +778,7 @@ The most important gaps between the current prototype and the intended system ar
 2. Validate the routing classifiers on independent labels before deciding whether to use them.
 3. Improve high-risk detection, including calibrating and evaluating the embedding-similarity risk layer, which is connected but switched off, and measure it on data not used to build it.
 4. Try the local evidence model for real, validate it, and add a real verifier.
-5. Decide whether image/vision support is feasible within the remaining scope.
+5. Try the vision route with the approved large model.
 6. Complete data review and calibration preparation.
 7. Freeze an eligible test set only after the required review and approval.
 8. Run the authorised evaluation and report measured results with uncertainty intervals.
@@ -761,6 +851,19 @@ In particular:
 - Claude Code placed three of those images in the interface and the logo in this README (`components/Brand.tsx`), cropping them on screen without editing the files, and moved the reference sheet to `docs/brand/`.
 - On 8 December 2026, Claude Code rewrote `docs/FINAL_DEMO_SCRIPT.md` for the React interface.
 - Later on 8 December 2026, Claude Code turned the React front end into a conversation-first workspace (`App.tsx`, `components/AnswerCard.tsx`, `DecisionSummary.tsx`, `ModeBadge.tsx`, `Traces.tsx`, `index.css`), and updated the demo script and one test for the new navigation. It then added pause, step and restart controls to the pathway replay (`components/ExecutionView.tsx`) and polished the answer and details views. No backend, routing or safety code was changed.
+- After submission, on 8 December 2026, Claude Code made the evidence check cover the ANSWER and stopped a model from reviewing its own answer: `executor.py`, the new `tests/test_verification.py`, updated expectations in `tests/test_executor.py`, `test_executor_run.py`, `test_nli.py`, `test_recomposition.py`, `test_trace_checks.py`, `test_trace_retrieval.py` and `test_hardening.py`, and the related README text.
+- Later on 8 December 2026, Claude Code, working unattended on the author's instruction, added live experiment limits and the large model setting (`config.py`, `llm_client.py`, `executor.py`, `app.py`), a fairer paired comparison, the gated `--final` runner and the answer review report (`evaluate.py`), `.gitignore` entries, `docs/PHASE4_HANDOFF.md`, one compliance matrix row, README text, and tests: the new `tests/test_live_experiment.py` and `test_final_and_review.py`, with updates to `conftest.py`, `test_config.py`, `test_live_mode.py`, `test_evaluate.py` and `test_graph_definitions.py`. No live call was made.
+- On 8 December 2026, in a second unattended session on the author's instruction, Claude Code added the evidence relevance rule, meaning-based answer comparison, the acceptance policy setting, independent-review reporting (`executor.py`, `config.py`, `app.py`, `frontend/src/lib/api.ts`, `decision.ts`), p95 and paired bootstrap and the calibration components (`evaluate.py`), the command-line image route (`router.py`, `executor.py`, `app.py`, `prompts/vision.txt`), tests, and the documents `docs/FINAL_COMPLETION_REPORT.md`, `PHASE4_HANDOFF.md`, `SUBMISSION_READINESS.md` and the compliance matrix.
+- On 8 December 2026, after the author's review, Claude Code restored the specification's acceptance rule, reworked the evidence relevance rule (`executor.py`, `config.py`, `decision.ts`), made the final runner use the similarity layer and preload the evidence model (`evaluate.py`), added tests and corrected these documents.
+- On 8 December 2026, at the author's request, Claude Code wrote 40 development cases and their labels, a separate Claude agent wrote 60 holdout cases and labels (`data/evidence_challenge/`), and Claude Code added the scorer in `evaluate.py`, changed the evidence rules (`executor.py`, `config.py`, `app.py`, `decision.ts`), added and updated tests, and wrote the challenge report. These labels are not human labels.
+- On 8 December 2026 (requirement completion, stage 1), Claude Code connected the two trained classifiers to the application behind `--classifiers` (`config.py`, `router.py`, `app.py`, `evaluate.py`), added `tests/test_classifier_routing.py`, changed one guard test in `tests/test_complexity.py`, and added the requirement status table to the completion report.
+- On 8 December 2026 (evaluation figures), Claude Code added the specification 12.2 figures to `evaluate.py`, made a run keep its answer from before the first escalation (`config.py`, `executor.py`, `app.py`, `docs/PRIVACY_AND_RETENTION.md`), added `tests/test_spec_metrics.py`, and updated the completion report and compliance matrix. No grade, label or result was written by Claude.
+- On 8 December 2026 (Phase 1), Claude Code widened the risk-gate word lists (`config.py`, `router.py`) after reading the missed tune questions, added the `risk-cutoffs` command (`evaluate.py`), set the retrieval cutoff, fixed an unneeded search and the graph description (`executor.py`, `app.py`), moved the labelling prompt to `prompts/label.txt` (`data_prep.py`), added `tests/test_risk_rules.py` and `tests/test_integration.py`, and updated tests that assumed no cutoff.
+- On 8 December 2026, Claude Code wrote `docs/RISK_BANK_REVIEW.md` (a reading aid with recommendations on the 60 draft risk examples; it approves none) and `docs/PHASE1_DECISION_NOTES.md`.
+- On 8 December 2026 (SQuAD trial), Claude Code added `data_prep.py kb-trial` and `evaluate.py kb-compare`, recorded the handbook fingerprint in the full index manifest, added the screening wording to a passing evidence check (`executor.py`), added `tests/test_kb_trial.py`, updated one expectation in `tests/test_verification.py`, and wrote `docs/SQUAD_TRIAL_REPORT.md`, `docs/RISK_BANK_DECISIONS.csv` and the related README text.
+- On 8 December 2026 (high-risk search experiment), Claude Code added an optional source filter to the search class (`data_prep.py`, unused by the application), `evaluate.py kb-risk-search`, tests in `tests/test_kb_trial.py` and `tests/test_verification.py`, and the related report and README text.
+- On 8 December 2026 (four-phase batch), Claude Code added handbook terms to retrieval routing (`config.py`, `router.py`), the offline benchmark and status commands (`evaluate.py`), the results page and image upload (`app.py`), the bank-decision command and the test-item image field (`data_prep.py`), image input (`llm_client.py`), vision in the fixed pipelines (`executor.py`), new `tests/test_workflow.py` and `tests/test_multimodal.py`, additions to `tests/test_integration.py` and `test_llm_client.py`, one changed example in `tests/test_complexity.py`, and the related documents.
+- On 8 December 2026 (submission), Claude Code added the status-by-phase table and the model download step to this README, updated `docs/FINAL_DEMO_SCRIPT.md` and `docs/SUBMISSION_READINESS.md`, repaired two garbled folder names in the demo script, and narrowed one `.gitignore` rule.
 
 AI assistance and data provenance are disclosed because they affect how the current test and evaluation claims should be interpreted.
 
@@ -812,6 +915,7 @@ The calibration review sheets (`data/review/`) are private and are intentionally
 ## Documentation
 
 - [NeuroRoute specification v3.0](docs/NeuroRoute_Specification.pdf)
+- [Final completion report](docs/FINAL_COMPLETION_REPORT.md)
 - [Submission readiness and setup notes](docs/SUBMISSION_READINESS.md)
 - [Final offline demonstration script](docs/FINAL_DEMO_SCRIPT.md)
 - [Privacy and retention notes](docs/PRIVACY_AND_RETENTION.md)

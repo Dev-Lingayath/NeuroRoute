@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import hashlib
+import io
 import json
 import os
 import re
@@ -57,6 +58,11 @@ LIVE_DISABLED = "LIVE_DISABLED"
 MODEL_NOT_ALLOWED = "MODEL_NOT_ALLOWED"
 CAP_UNSET = "CAP_UNSET"
 CAP_REACHED = "CAP_REACHED"
+EXPERIMENT_CAP = "EXPERIMENT_CAP"
+QUOTA_STOPPED = "QUOTA_STOPPED"
+_HALT = "__halt__"            # marks an experiment stopped by Google
+# Rate limit, billing or access: another attempt must not follow.
+_QUOTA_ERRORS = ("Gemini HTTP 402", "Gemini HTTP 403", "Gemini HTTP 429")
 NOT_RESERVED = "NOT_RESERVED"
 
 
@@ -109,6 +115,35 @@ class Backend(Protocol):
 _GEMINI_URL = "https://generativelanguage.googleapis.com/"
 # The longest one attempt may take in total. The same value is the SDK's
 # per-operation timeout and the server deadline it sends.
+_IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg", ".webp": "image/webp"}
+
+
+def _read_image_bytes(path: str) -> tuple[bytes, str]:
+    """(bytes, type) of an image allowed by spec 5.1, or LLMError. The
+    router checks the file first; this is the last guard before sending."""
+    file = Path(path)
+    kind = _IMAGE_TYPES.get(file.suffix.lower())
+    if kind is None:
+        raise LLMError("Only png, jpg and webp images can be sent.")
+    try:
+        data = file.read_bytes()
+    except OSError:
+        raise LLMError("The image could not be read.") from None
+    if not data or len(data) > config.MAX_IMAGE_MB * 1024 * 1024:
+        raise LLMError("The image is empty or too large.")
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as picture:
+            picture.verify()
+            found = picture.format
+    except Exception:
+        raise LLMError("The file is not a readable image.") from None
+    if _IMAGE_TYPES.get(f".{str(found).lower()}") != kind:
+        raise LLMError("The file is not a readable image.")
+    return data, kind
+
+
 _HTTP_TIMEOUT_MS = 15_000
 # Seconds the caller still has for the attempt being made (None: no
 # caller limit). A context variable, so concurrent requests stay apart.
@@ -202,8 +237,7 @@ class GeminiBackend:
             raise LLMBlockedError(NOT_RESERVED,
                                   "Call the model through LLMClient.call().")
         _reserved_model.set(None)        # one reservation, one request
-        if image_path is not None:
-            raise LLMError("Image input is not supported in this build.")
+        image = None if image_path is None else _read_image_bytes(image_path)
         key = os.environ.get("GEMINI_API_KEY")
         if not key:
             raise LLMError("GEMINI_API_KEY is not set.")
@@ -246,7 +280,10 @@ class GeminiBackend:
                     async_client_args={"follow_redirects": False,
                                        "transport": _async_transport()}))
             request = {
-                "model": model_id, "contents": prompt,
+                "model": model_id,
+                "contents": prompt if image is None else [
+                    types.Part.from_bytes(data=image[0], mime_type=image[1]),
+                    prompt],
                 "config": types.GenerateContentConfig(
                     temperature=temperature, max_output_tokens=max_tokens,
                     candidate_count=1, thinking_config=thinking)}
@@ -382,8 +419,14 @@ _KNOWN_MESSAGES = tuple((re.compile(p), c, t) for p, c, t in (
     (rf"Gemini request failed: {_NAME}", "backend_error", None),
     (r"The backend cannot run inside an event loop\.", "client_error", None),
     (r"GEMINI_API_KEY is not set\.", "missing_key", None),
+    # no longer raised; still recognised in traces stored earlier
     (r"Image input is not supported in this build\.",
      "unsupported_input", None),
+    (r"Only png, jpg and webp images can be sent\.",
+     "unsupported_input", None),
+    (r"The image could not be read\.", "unsupported_input", None),
+    (r"The image is empty or too large\.", "unsupported_input", None),
+    (r"The file is not a readable image\.", "unsupported_input", None),
     (r"No price entry for model '[A-Za-z0-9.\-]{1,60}'\.", "no_price", None),
     (r"Could not read the cache; no call was made\.", "local_database", None),
     (r"Could not claim an API attempt slot \(.*\); no call was made\.",
@@ -493,6 +536,8 @@ def _connect(path: Path,
 
 
 _CALLS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS experiment_attempts (
+    experiment TEXT NOT NULL, model_id TEXT NOT NULL, ts REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS api_attempts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     day TEXT NOT NULL, scheduled_ts REAL NOT NULL,
@@ -716,6 +761,15 @@ class LLMClient:
                     scheduled = (
                         now if last is None
                         else max(now, last + interval))
+                    slower = config.MIN_REQUEST_INTERVAL_BY_MODEL.get(
+                        model_id) if interval else None
+                    if slower:
+                        mine = conn.execute(
+                            "SELECT MAX(scheduled_ts) FROM api_attempts"
+                            " WHERE model_id = ?", (model_id,)).fetchone()[0]
+                        if mine is not None:
+                            scheduled = max(scheduled, mine + slower)
+                    self._check_experiment(conn, model_id)
                     wait = scheduled - now
                     # An attempt that could only start too late is not
                     # recorded, so it does not use up the cap.
@@ -728,6 +782,10 @@ class LLMClient:
                         " VALUES (?, ?, ?, ?, ?, ?)",
                         (day, scheduled, wait, kind, model_id,
                          request_id))
+                    if config.LIVE_ATTEMPT_LIMITS is not None:
+                        conn.execute(
+                            "INSERT INTO experiment_attempts VALUES (?,?,?)",
+                            (config.LIVE_EXPERIMENT_ID, model_id, now))
                     conn.execute("COMMIT")
                 except BaseException:
                     try:
@@ -740,6 +798,33 @@ class LLMClient:
             raise _lock_error(
                 deadline, f"claim an API attempt slot ({exc})") from None
         return wait
+
+    @staticmethod
+    def _check_experiment(conn: sqlite3.Connection, model_id: str) -> None:
+        """The experiment limits, read inside the reserving transaction. A
+        model without a limit of its own gets none."""
+        limits = config.LIVE_ATTEMPT_LIMITS
+        if limits is None:
+            return
+        used = dict(conn.execute(
+            "SELECT model_id, COUNT(*) FROM experiment_attempts"
+            " WHERE experiment = ? GROUP BY model_id",
+            (config.LIVE_EXPERIMENT_ID,)).fetchall())
+        if used.pop(_HALT, 0):
+            raise LLMBlockedError(
+                QUOTA_STOPPED, "Google reported a quota, billing or access "
+                "error, so the experiment is stopped.")
+        total = config.LIVE_ATTEMPT_TOTAL
+        if used.get(model_id, 0) >= limits.get(model_id, 0) or (
+                total is not None and sum(used.values()) >= total):
+            raise LLMBlockedError(
+                EXPERIMENT_CAP,
+                f"The approved attempts for '{model_id}' are used up.")
+
+    def _halt_experiment(self, deadline: Optional[float]) -> None:
+        with closing(_connect(self._calls_path, _db_wait(deadline))) as conn:
+            conn.execute("INSERT INTO experiment_attempts VALUES (?,?,?)",
+                         (config.LIVE_EXPERIMENT_ID, _HALT, _now()))
 
     def _live_call(self, model_id: str, prompt: str,
                    image_path: Optional[str], max_tokens: int,
@@ -802,6 +887,10 @@ class LLMClient:
                     thinking_budget=config.THINKING_BUDGET)
             except TransientLLMError as exc:
                 last = failed(exc)
+                if (config.LIVE_ATTEMPT_LIMITS is not None
+                        and str(exc).startswith(_QUOTA_ERRORS)):
+                    self._halt_experiment(deadline)
+                    raise carrying(LLMError(redact(str(exc))), last) from None
                 _check_time(deadline)
                 delays = tuple(config.RETRY_DELAYS_S)
                 if attempt >= len(delays):
@@ -820,6 +909,9 @@ class LLMClient:
                 raise                            # keep the reason code
             except LLMError as exc:
                 noted = failed(exc)
+                if (config.LIVE_ATTEMPT_LIMITS is not None
+                        and str(exc).startswith(_QUOTA_ERRORS)):
+                    self._halt_experiment(deadline)
                 raise carrying(LLMError(redact(str(exc))), noted) from None
             except Exception as exc:  # noqa: BLE001
                 noted = failed(exc)
@@ -888,12 +980,15 @@ class LLMClient:
                    prompt_version: Optional[str], cached: bool,
                    tin: int, tout: int, tthink: int,
                    ms: float) -> config.Step:
-        cost = shadow_cost(model_id, tin, tout, tthink)
+        detail = {"model_key": model_key}
+        if model_id in config.UNPRICED_MODELS and model_id not in config.PRICES:
+            cost, detail["cost"] = 0.0, "unavailable: no list price recorded"
+        else:
+            cost = shadow_cost(model_id, tin, tout, tthink)
         return config.Step(
             node="llm", model=model_id, prompt_version=prompt_version,
             cached=cached, tokens_in=tin, tokens_out=tout,
-            tokens_thinking=tthink, ms=ms, shadow_usd=cost,
-            detail={"model_key": model_key})
+            tokens_thinking=tthink, ms=ms, shadow_usd=cost, detail=detail)
 
     def _log_success(self, request_id: str, model_id: str,
                      prompt_hash: str, step: config.Step,

@@ -20,6 +20,8 @@ data/raw/
 models/
 kb/*
 !kb/manifest.json
+# Experimental SQuAD index (rebuild with: python data_prep.py kb-trial)
+/kb_trial/
 .vscode/
 .claude/settings.local.json
 
@@ -40,6 +42,11 @@ logs/
 
 # Private grading maps
 results/calib/private/
+
+# A final evaluation holds test questions and answers: review before sharing
+results/final/answers.jsonl
+results/final/review/
+results/final_cache/
 
 # React front end: installed packages and build output
 frontend/node_modules/

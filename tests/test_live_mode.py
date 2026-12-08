@@ -54,8 +54,11 @@ def attempts():
 # ------------------------------------------------------- the settings
 def test_demo_settings_are_narrow(monkeypatch):
     monkeypatch.undo()                       # the real config.py values
-    assert config.LIVE_DEMO_MODELS == frozenset({config.MODELS["small"]})
-    assert config.MODELS["large"] not in config.LIVE_DEMO_MODELS
+    assert config.LIVE_DEMO_MODELS == frozenset(
+        {"gemini-3.1-flash-lite", "gemini-4-hydrogen"})
+    assert config.LIVE_DEMO_ATTEMPT_LIMITS == {"small": 3, "large": 2}
+    assert config.LIVE_DEMO_ATTEMPT_TOTAL == 5
+    assert config.LIVE_ATTEMPT_LIMITS is None
     assert config.LIVE_DEMO_DAILY_CAP == 10
     assert config.LIVE_CALLS_ENABLED is False
     assert config.APPROVED_LIVE_MODELS == frozenset()
@@ -169,7 +172,8 @@ def transient(text):
     ([llm_client.LLMError("Gemini HTTP 401")], "API key. (HTTP 401)"),
     ([llm_client.LLMError("Gemini HTTP 403")], "(HTTP 403)"),
     ([llm_client.LLMError("Gemini HTTP 404")], "(HTTP 404)"),
-    (transient("Gemini HTTP 429"), "quota reached. (HTTP 429)"),
+    ([llm_client.TransientLLMError("Gemini HTTP 429")],
+     "quota reached. (HTTP 429)"),
     (transient("Gemini HTTP 503"), "server error. (HTTP 503)"),
     (transient("Gemini request exceeded its time limit"), "in time"),
     (transient("Gemini network error ConnectError"), "network"),
@@ -205,7 +209,9 @@ def test_the_screen_shows_the_error_and_no_scripted_answer(
 
 # ----------------------------------------------------------- the cap
 def test_daily_cap_stops_further_calls(configure, fake_backend):
-    configure(LIVE_DEMO_DAILY_CAP=10)
+    # the daily cap alone: lift the tighter experiment limit
+    configure(LIVE_DEMO_DAILY_CAP=10, LIVE_DEMO_ATTEMPT_TOTAL=None,
+              LIVE_DEMO_ATTEMPT_LIMITS={"small": 99})
     executor.start_live_session()
     fake_backend.default = "ANSWER: Paris"
     for number in range(10):
@@ -248,9 +254,10 @@ def counts(trace):
 
 @pytest.mark.parametrize("script,sent,expected,rewrites", [
     ([LEAVE], 1, (1, 0, 1, 0), 0),
-    ([llm_client.TransientLLMError("Gemini HTTP 429"), LEAVE],
+    ([llm_client.TransientLLMError("Gemini HTTP 503"), LEAVE],
      2, (1, 0, 2, 1), 0),
-    (transient("Gemini HTTP 429"), 2, (0, 0, 2, 1), 0),
+    (transient("Gemini HTTP 503"), 2, (0, 0, 2, 1), 0),
+    ([llm_client.TransientLLMError("Gemini HTTP 429")], 1, (0, 0, 1, 0), 0),
     ([llm_client.LLMError("Gemini HTTP 401")], 1, (0, 0, 1, 0), 0),
     ([NOT_FOUND, "annual leave", LEAVE], 3, (3, 0, 3, 0), 1),
 ])
@@ -395,8 +402,9 @@ def saved_traces():
 
 @pytest.mark.parametrize("script,sends,retries", [
     ([LEAVE], 1, 0),
-    ([llm_client.TransientLLMError("Gemini HTTP 429"), LEAVE], 2, 1),
-    (transient("Gemini HTTP 429"), 2, 1),
+    ([llm_client.TransientLLMError("Gemini HTTP 503"), LEAVE], 2, 1),
+    (transient("Gemini HTTP 503"), 2, 1),
+    ([llm_client.TransientLLMError("Gemini HTTP 429")], 1, 0),
     ([llm_client.LLMError("Gemini HTTP 401")], 1, 0),
     ([NOT_FOUND, "annual leave", LEAVE], 3, 0),
 ])

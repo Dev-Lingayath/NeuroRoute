@@ -780,10 +780,36 @@ def test_gemini_without_a_key_creates_no_client(sdk, monkeypatch, value):
     assert sdk.created == []
 
 
-def test_gemini_refuses_images_before_creating_a_client(sdk):
-    with pytest.raises(LLMError, match="Image input is not supported"):
-        generate(image_path="picture.png")
+@pytest.mark.parametrize("name, data, why", [
+    ("absent.png", None, "could not be read"),
+    ("empty.png", b"", "empty or too large"),
+    ("junk.png", b"not a picture", "not a readable image"),
+    ("clip.mp3", b"x", "Only png, jpg and webp")])
+def test_gemini_refuses_a_bad_image_before_creating_a_client(
+        sdk, tmp_path, name, data, why):
+    path = tmp_path / name
+    if data is not None:
+        path.write_bytes(data)
+    with pytest.raises(LLMError, match=why):
+        generate(image_path=str(path))
     assert sdk.created == []
+
+
+def test_gemini_refuses_an_oversized_image(sdk, tmp_path, monkeypatch):
+    path = tmp_path / "big.png"
+    path.write_bytes(b"x" * 2048)
+    monkeypatch.setattr(config, "MAX_IMAGE_MB", 0.001)
+    with pytest.raises(LLMError, match="too large"):
+        generate(image_path=str(path))
+    assert sdk.created == []
+
+
+def test_an_image_is_sent_as_bytes_beside_the_prompt(sdk, tmp_path):
+    from PIL import Image
+    path = tmp_path / "note.jpg"
+    Image.new("RGB", (8, 8), "white").save(path, "JPEG")
+    assert generate(image_path=str(path)).text == "ANSWER: Paris"
+    assert len(sdk.created) == 1
 
 
 def test_gemini_returns_text_tokens_and_served_model(sdk):

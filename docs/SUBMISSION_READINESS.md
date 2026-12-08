@@ -1,5 +1,15 @@
 # NeuroRoute submission readiness (5 December 2026)
 
+> **Update, 8 December 2026 (end of day).** Where the sections below disagree
+> with [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md), the report is
+> current. Since they were written: a gated `--final` runner and baseline
+> runner exist (never run on real models), the evidence check has a relevance
+> rule, images can be read from the command line, and acceptance follows the
+> specification (observed rate, Wilson interval shown). Later the same day:
+> a Streamlit results page, image upload there, image input in the Gemini
+> connection (never tried) and an offline benchmark. Still missing: the test set, calibration records,
+> any measured accuracy, a verified large model and a real verifier.
+
 SNH'26 AI Track, SNH-AI-02. Individual submission.
 Deadline: originally 6 December 2026, since officially extended (noted
 7 December 2026). The revised date is not recorded in the available project
@@ -100,9 +110,9 @@ The specification's "never cut" list, then other must-haves.
 | Logging | **Tested** | SQLite calls and traces; offline demo saves none. |
 | Honest measurement | **Partial** | Development measurements and an NLI diagnostic only. |
 | Trained routing classifiers | **Not in use** | Keyword rules instead. Fitted in an offline study only (`results/dev/model_study/metrics.json`, 8 December). |
-| Streamlit live demo page | **Partial** | No image upload, profile selector or trace export. |
-| Streamlit results page | **Not done** | |
-| Final evaluation | **Not done** | No `evaluate.py --final`. |
+| Streamlit live demo page | **Partial** | Image upload added 8 December; no profile selector or trace export. |
+| Streamlit results page | **Not validated** | Built 8 December; no final results exist to show. |
+| Final evaluation | **Not done** | The gated runner exists; no test set, and it has never been run. |
 
 ## Architecture and graph paths
 
@@ -131,7 +141,7 @@ specification.
 | grounded_reason | Nexus | Tested only |
 | safe | Sentinel | Tested; seen in the offline demo; no real verifier |
 | tool | Tool | Tested with fakes only; plain arithmetic requests; no model call; not seen in a browser |
-| vision | none | **Not done** (stretch goal). Images are refused. |
+| vision | none | **Partial** (8 December): command line and Streamlit upload read printed text offline; no real vision model tried. The React app refuses images. |
 
 Balanced profile only; Economy and Thorough were cut by approved decision.
 

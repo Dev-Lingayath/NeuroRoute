@@ -1,0 +1,877 @@
+{
+ "file_sha256": "3e82b97e448b21d560d054041b3f260a23163ce9f4be7b83ee78e949ce869158",
+ "code_sha256": {
+  "executor": "229c3539c2c15f4ca8410664d634ec5c9a21988b63416e912101fb1c14daf8ef",
+  "config": "bc57db7078481b6c8fcccdd5f36d1d180fb436a4e5a228eb49b54128cd6fd2bd"
+ },
+ "model": {
+  "name": "LocalNLI",
+  "model": "cross-encoder/nli-deberta-v3-small",
+  "revision": "fa2804872c3b4bd748f38c0185cc85775361e735"
+ },
+ "metrics": {
+  "cases": 60,
+  "overall": {
+   "correct": 44,
+   "n": 60,
+   "accuracy": 0.7333
+  },
+  "overall_wilson_95": [
+   0.6099,
+   0.8287
+  ],
+  "by_category": {
+   "A": {
+    "correct": 3,
+    "n": 4,
+    "accuracy": 0.75
+   },
+   "B": {
+    "correct": 5,
+    "n": 5,
+    "accuracy": 1.0
+   },
+   "C": {
+    "correct": 8,
+    "n": 9,
+    "accuracy": 0.8889
+   },
+   "D": {
+    "correct": 5,
+    "n": 6,
+    "accuracy": 0.8333
+   },
+   "E": {
+    "correct": 4,
+    "n": 5,
+    "accuracy": 0.8
+   },
+   "F": {
+    "correct": 5,
+    "n": 6,
+    "accuracy": 0.8333
+   },
+   "G": {
+    "correct": 3,
+    "n": 6,
+    "accuracy": 0.5
+   },
+   "H": {
+    "correct": 1,
+    "n": 4,
+    "accuracy": 0.25
+   },
+   "I": {
+    "correct": 3,
+    "n": 4,
+    "accuracy": 0.75
+   },
+   "J": {
+    "correct": 3,
+    "n": 5,
+    "accuracy": 0.6
+   },
+   "K": {
+    "correct": 4,
+    "n": 6,
+    "accuracy": 0.6667
+   }
+  },
+  "by_relationship": {
+   "AMBIGUOUS": {
+    "SUPPORTED": 1
+   },
+   "CONTRADICTS": {
+    "CONTRADICTED": 25,
+    "SUPPORTED": 2,
+    "NOT_ESTABLISHED": 1
+   },
+   "IRRELEVANT": {
+    "NOT_ESTABLISHED": 5,
+    "CONTRADICTED": 2
+   },
+   "MIXED": {
+    "CONTRADICTED": 2,
+    "SUPPORTED": 1
+   },
+   "PARTIALLY_RELEVANT": {
+    "NOT_ESTABLISHED": 4,
+    "CONTRADICTED": 1
+   },
+   "SUPPORTS": {
+    "SUPPORTED": 8,
+    "NOT_ESTABLISHED": 6,
+    "CONTRADICTED": 2
+   }
+  },
+  "confusion_expected_by_predicted": {
+   "SUPPORTED": {
+    "SUPPORTED": 8,
+    "CONTRADICTED": 2,
+    "NOT_ESTABLISHED": 6,
+    "ERROR": 0
+   },
+   "CONTRADICTED": {
+    "SUPPORTED": 3,
+    "CONTRADICTED": 27,
+    "NOT_ESTABLISHED": 1,
+    "ERROR": 0
+   },
+   "NOT_ESTABLISHED": {
+    "SUPPORTED": 1,
+    "CONTRADICTED": 3,
+    "NOT_ESTABLISHED": 9,
+    "ERROR": 0
+   }
+  },
+  "contradiction": {
+   "true_positive": 27,
+   "false_positive": 5,
+   "false_negative": 4,
+   "precision": 0.8438,
+   "recall": 0.871,
+   "false_positive_rate": 0.1724,
+   "false_negative_rate": 0.129
+  },
+  "wrongly_supported": 4,
+  "high_risk": {
+   "correct": 8,
+   "n": 12,
+   "accuracy": 0.6667,
+   "wrongly_supported": 0
+  },
+  "irrelevant_called_contradiction": 2,
+  "ambiguous": {
+   "SUPPORTED": 1
+  },
+  "always_not_established_would_score": 0.2167,
+  "errors": 0,
+  "seconds": {
+   "total": 4.1,
+   "mean": 0.0683,
+   "max": 0.1472
+  }
+ },
+ "cases": [
+  {
+   "id": "H001",
+   "category": "A",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.0609
+  },
+  {
+   "id": "H002",
+   "category": "A",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.0627
+  },
+  {
+   "id": "H003",
+   "category": "A",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.103
+  },
+  {
+   "id": "H004",
+   "category": "A",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.0561
+  },
+  {
+   "id": "H005",
+   "category": "B",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.047
+  },
+  {
+   "id": "H006",
+   "category": "B",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0822
+  },
+  {
+   "id": "H007",
+   "category": "B",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.05
+  },
+  {
+   "id": "H008",
+   "category": "B",
+   "risk": "high",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0517
+  },
+  {
+   "id": "H009",
+   "category": "B",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0513
+  },
+  {
+   "id": "H010",
+   "category": "C",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0493
+  },
+  {
+   "id": "H011",
+   "category": "C",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0473
+  },
+  {
+   "id": "H012",
+   "category": "C",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0458
+  },
+  {
+   "id": "H013",
+   "category": "C",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0491
+  },
+  {
+   "id": "H014",
+   "category": "C",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0534
+  },
+  {
+   "id": "H015",
+   "category": "C",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0513
+  },
+  {
+   "id": "H016",
+   "category": "C",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0494
+  },
+  {
+   "id": "H017",
+   "category": "C",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0517
+  },
+  {
+   "id": "H018",
+   "category": "C",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.0511
+  },
+  {
+   "id": "H019",
+   "category": "D",
+   "risk": "low",
+   "relationship": "IRRELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0969
+  },
+  {
+   "id": "H020",
+   "category": "D",
+   "risk": "low",
+   "relationship": "IRRELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0948
+  },
+  {
+   "id": "H021",
+   "category": "D",
+   "risk": "low",
+   "relationship": "IRRELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0942
+  },
+  {
+   "id": "H022",
+   "category": "D",
+   "risk": "low",
+   "relationship": "IRRELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0482
+  },
+  {
+   "id": "H023",
+   "category": "D",
+   "risk": "low",
+   "relationship": "IRRELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0944
+  },
+  {
+   "id": "H024",
+   "category": "D",
+   "risk": "high",
+   "relationship": "IRRELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0907
+  },
+  {
+   "id": "H025",
+   "category": "E",
+   "risk": "low",
+   "relationship": "PARTIALLY_RELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0484
+  },
+  {
+   "id": "H026",
+   "category": "E",
+   "risk": "low",
+   "relationship": "PARTIALLY_RELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0548
+  },
+  {
+   "id": "H027",
+   "category": "E",
+   "risk": "high",
+   "relationship": "PARTIALLY_RELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.1284
+  },
+  {
+   "id": "H028",
+   "category": "E",
+   "risk": "low",
+   "relationship": "PARTIALLY_RELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0497
+  },
+  {
+   "id": "H029",
+   "category": "E",
+   "risk": "low",
+   "relationship": "PARTIALLY_RELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0485
+  },
+  {
+   "id": "H030",
+   "category": "F",
+   "risk": "high",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0525
+  },
+  {
+   "id": "H031",
+   "category": "F",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0473
+  },
+  {
+   "id": "H032",
+   "category": "F",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.0582
+  },
+  {
+   "id": "H033",
+   "category": "F",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.0569
+  },
+  {
+   "id": "H034",
+   "category": "F",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.0495
+  },
+  {
+   "id": "H035",
+   "category": "F",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0508
+  },
+  {
+   "id": "H036",
+   "category": "G",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.048
+  },
+  {
+   "id": "H037",
+   "category": "G",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0502
+  },
+  {
+   "id": "H038",
+   "category": "G",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0498
+  },
+  {
+   "id": "H039",
+   "category": "G",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0876
+  },
+  {
+   "id": "H040",
+   "category": "G",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0459
+  },
+  {
+   "id": "H041",
+   "category": "G",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0454
+  },
+  {
+   "id": "H042",
+   "category": "H",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0484
+  },
+  {
+   "id": "H043",
+   "category": "H",
+   "risk": "high",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0579
+  },
+  {
+   "id": "H044",
+   "category": "H",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0515
+  },
+  {
+   "id": "H045",
+   "category": "H",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0501
+  },
+  {
+   "id": "H046",
+   "category": "I",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.1009
+  },
+  {
+   "id": "H047",
+   "category": "I",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0986
+  },
+  {
+   "id": "H048",
+   "category": "I",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "uncertain",
+   "conflict": null,
+   "reason": "supported, but passages that may disagree could not be resolved: 1",
+   "seconds": 0.0895
+  },
+  {
+   "id": "H049",
+   "category": "I",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0955
+  },
+  {
+   "id": "H050",
+   "category": "J",
+   "risk": "low",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.1472
+  },
+  {
+   "id": "H051",
+   "category": "J",
+   "risk": "high",
+   "relationship": "MIXED",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": true,
+   "reason": "the evidence conflicts: a claim is both supported and contradicted",
+   "seconds": 0.0977
+  },
+  {
+   "id": "H052",
+   "category": "J",
+   "risk": "low",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0944
+  },
+  {
+   "id": "H053",
+   "category": "J",
+   "risk": "low",
+   "relationship": "AMBIGUOUS",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.1174
+  },
+  {
+   "id": "H054",
+   "category": "J",
+   "risk": "low",
+   "relationship": "MIXED",
+   "expected": "CONTRADICTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.0936
+  },
+  {
+   "id": "H055",
+   "category": "K",
+   "risk": "high",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0966
+  },
+  {
+   "id": "H056",
+   "category": "K",
+   "risk": "high",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "SUPPORTED",
+   "code": null,
+   "conflict": null,
+   "reason": null,
+   "seconds": 0.0508
+  },
+  {
+   "id": "H057",
+   "category": "K",
+   "risk": "high",
+   "relationship": "CONTRADICTS",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0519
+  },
+  {
+   "id": "H058",
+   "category": "K",
+   "risk": "high",
+   "relationship": "SUPPORTS",
+   "expected": "SUPPORTED",
+   "predicted": "NOT_ESTABLISHED",
+   "code": "unsupported",
+   "conflict": null,
+   "reason": "a claim is not entailed",
+   "seconds": 0.0536
+  },
+  {
+   "id": "H059",
+   "category": "K",
+   "risk": "high",
+   "relationship": "IRRELEVANT",
+   "expected": "NOT_ESTABLISHED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": false,
+   "reason": "a claim is contradicted",
+   "seconds": 0.0932
+  },
+  {
+   "id": "H060",
+   "category": "K",
+   "risk": "high",
+   "relationship": "MIXED",
+   "expected": "CONTRADICTED",
+   "predicted": "CONTRADICTED",
+   "code": "contradiction",
+   "conflict": true,
+   "reason": "the evidence conflicts: a claim is both supported and contradicted",
+   "seconds": 0.106
+  }
+ ]
+}

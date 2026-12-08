@@ -104,12 +104,19 @@ def test_disabled_by_default(world, setup, fake_backend, capsys):
 
 def test_cli_cannot_run_real_calibration(enabled, capsys):
     assert evaluate.main(["calibrate-run", "--pass", "1"]) == 1
-    assert "not built" in capsys.readouterr().out
+    assert "Live calls are off" in capsys.readouterr().out
 
 
-def test_there_is_no_final_command():
-    with pytest.raises(SystemExit):
-        evaluate.main(["--final"])
+def test_final_refuses_without_the_frozen_tag_and_opens_nothing(
+        monkeypatch, capsys):
+    def opened(*_args):
+        raise AssertionError("the test set was opened")
+
+    monkeypatch.setattr(evaluate, "load_test_items", opened)
+    monkeypatch.setattr(evaluate, "final_gates",
+                        lambda root=None: ["the final-eval tag does not exist"])
+    assert evaluate.main(["--final", "--live"]) == 1
+    assert "may not start" in capsys.readouterr().out
 
 
 def test_full_workflow_with_fake_model(enabled, setup, capsys):

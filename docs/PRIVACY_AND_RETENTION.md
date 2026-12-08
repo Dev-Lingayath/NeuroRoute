@@ -15,6 +15,7 @@ not encrypted. Nothing expires or is deleted automatically.
 | | steps[].detail | Routing reasons, passage IDs and scores | Pattern redaction |
 | | checks[].detail, reason | Claims from the statement and verifier, calculator expressions | Pattern redaction |
 | | answer, statement | Model's answer | Pattern redaction |
+| | first_answer | Model's answer before the first escalation | Pattern redaction |
 | | totals.failures | Failure reasons, which can quote the answer | Pattern redaction |
 | neuroroute.db, calls | error | Backend error text | Pattern redaction |
 | | prompt_hash | SHA-256 of the prompt | A short, guessable prompt could be confirmed by hashing guesses |

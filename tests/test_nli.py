@@ -128,7 +128,8 @@ def test_two_values_still_work_and_neutral_is_not_invented():
     assert claim["neutral"] is None
 
 
-def test_the_strongest_window_decides_each_way():
+def test_the_strongest_window_decides_each_way(monkeypatch):
+    monkeypatch.setattr(config, "NLI_RELEVANCE", False)   # spec 6.2 alone
     passage = executor.Passage("p", "One here. Two here. Three here.")
 
     def scorer(premise, claim):
@@ -280,7 +281,7 @@ def test_grounded_trace_keeps_claims_and_windows(setup, local):
 def test_without_a_verifier_an_answer_is_unverified_not_an_error(
         setup, local, fake_backend):
     trace = go(setup(GROUNDED, nli=local(), verifier=None), GROUNDED_Q)
-    assert (trace.status, trace.answer) == ("RETURNED_UNVERIFIED", "Yes")
+    assert (trace.status, trace.answer) == ("RETURNED_UNVERIFIED", "A badge")
     assert fake_backend.count == 1 and "verify" not in [
         s.node for s in trace.steps]
     assert trace.checks["verifier"].status == "n/a"
@@ -374,7 +375,7 @@ def test_switched_on_no_scenario_is_accepted_or_an_error(local, name):
 
 
 @pytest.mark.parametrize("approved,offered", [
-    ({"fake-small"}, False), ({"fake-small", "fake-large"}, True)])
+    ({"fake-small"}, False), ({"fake-small", "fake-large", "fake-verifier"}, True)])
 def test_live_offers_a_verifier_only_if_its_model_is_approved(
         setup, local, configure, fake_backend, approved, offered):
     parts = setup(GROUNDED, verdict())
@@ -494,10 +495,15 @@ def test_a_recorded_false_contradiction_goes_to_a_person(setup, claim):
     assert trace.status == "HUMAN_REVIEW"
 
 
-def test_known_limit_an_unrelated_window_can_veto_a_supported_claim():
+@pytest.mark.parametrize("relevance,code", [(True, None),
+                                            (False, "contradiction")])
+def test_an_unrelated_window_no_longer_vetoes_a_supported_claim(
+        monkeypatch, relevance, code):
     """Observed with the real model: entailment 0.9968 from the supporting
     passage, contradiction 0.9589 from an unrelated one about screen
-    locks. The specified rule (no window may contradict) then fails it."""
+    locks. The specified rule (every window counts) fails it; the relevance
+    rule sets that window aside."""
+    monkeypatch.setattr(config, "NLI_RELEVANCE", relevance)
     passages = [executor.Passage("a", DIAGNOSTIC_PREMISE),
                 executor.Passage("b", "Employees must lock their screens "
                                       "when away.")]
@@ -507,21 +513,23 @@ def test_known_limit_an_unrelated_window_can_veto_a_supported_claim():
                 else (0.9589, 0.0001, 0.0410))
 
     result = check(scorer, "Visitors have to wear a badge.", passages)
-    assert result.detail["code"] == "contradiction"
+    assert result.detail.get("code") == code
     assert result.detail["claims"][0]["entailment"] == 0.9968
 
 
 # ------------------------------------------------ conflicting evidence
 SUPPORT = executor.Passage("support", "Visitors must wear a badge.")
-OTHER = executor.Passage("other", "Employees must lock their screens.")
+OTHER = executor.Passage("other", "Visitors need no badge.")
 BADGE = "Visitors have to wear a badge."
-ANSWER = f"ANSWER: Yes\nSTATEMENT: {BADGE}"
+ANSWER = f"ANSWER: A badge\nSTATEMENT: {BADGE}"
 
 
 def by_passage(**scores):
-    """A scorer that answers by which passage the window came from."""
+    """A scorer that answers by which passage the window came from, in
+    both directions (claim to passage scores the same as passage to claim)."""
     def scorer(premise, claim):
-        return scores["support" if premise == SUPPORT.text else "other"]
+        text = claim if premise == BADGE else premise
+        return scores["support" if text == SUPPORT.text else "other"]
 
     return declared_scorer(scorer)
 
@@ -557,7 +565,9 @@ def test_a_single_window(scores, code):
     assert not result.detail["claims"][0]["conflicting_evidence"]
 
 
-def test_one_plain_contradiction_among_claims_is_not_called_a_conflict():
+def test_one_plain_contradiction_among_claims_is_not_called_a_conflict(
+        monkeypatch):
+    monkeypatch.setattr(config, "NLI_RELEVANCE", False)   # letters as claims
     def scorer(premise, claim):
         if claim == "A.":
             return ENTAILS if premise == SUPPORT.text else CONTRADICTS
@@ -614,7 +624,8 @@ def test_a_failing_calculator_does_not_hide_a_contradiction(setup):
 
 def test_a_later_pass_resolves_it_but_accepts_nothing(setup):
     trace = go(setup(ANSWER, ANSWER, verifier=None,
-                     nli=sequence(CONTRADICTS, ENTAILS)), GROUNDED_Q)
+                     nli=sequence(CONTRADICTS, ENTAILS, ENTAILS)),
+               GROUNDED_Q)
     assert trace.status == "RETURNED_UNVERIFIED"
     assert trace.checks["nli"].status == "pass"
 

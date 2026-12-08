@@ -1,0 +1,266 @@
+{
+  "label": "OFFLINE BENCHMARK - local components only. No language model ran, so nothing here measures answers.",
+  "machine": {
+    "system": "Windows-10-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
+    "logical_cpus": 16,
+    "device": "CPU",
+    "memory_total_mb": 16011,
+    "python": "3.11.9",
+    "packages": {
+      "numpy": "2.4.6",
+      "chromadb": "1.5.9",
+      "sentence-transformers": "6.3.0",
+      "torch": "2.15.0",
+      "transformers": "5.24.1",
+      "scikit-learn": "1.9.1",
+      "streamlit": "1.67.0"
+    }
+  },
+  "load_seconds": {
+    "embedding_model_s": 14.63,
+    "search_index_s": 1.61,
+    "evidence_model_and_first_check_s": 4.66
+  },
+  "latency": {
+    "route_and_compose": {
+      "n": 750,
+      "median_ms": 2.76,
+      "p95_ms": 7.13
+    },
+    "handbook_search_with_embedding": {
+      "n": 200,
+      "median_ms": 11.6,
+      "p95_ms": 16.64
+    },
+    "calculator_check": {
+      "n": 200,
+      "median_ms": 0.01,
+      "p95_ms": 0.01
+    },
+    "evidence_screen": {
+      "n": 10,
+      "median_ms": 2552.11,
+      "p95_ms": 2760.08
+    }
+  },
+  "process_peak_memory_mb": {
+    "at_start": 102,
+    "after_embedding_model": 574,
+    "at_end": 1506
+  },
+  "pathways": {
+    "train": {
+      "questions": 450,
+      "graphs_by_source": {
+        "arc_easy": {
+          "fast": 116,
+          "reason": 4
+        },
+        "cross": {
+          "fast": 23,
+          "reason": 16,
+          "safe": 1
+        },
+        "gsm8k": {
+          "reason": 120
+        },
+        "handbook_multi": {
+          "grounded": 9,
+          "grounded_reason": 18,
+          "reason": 3
+        },
+        "handbook_simple": {
+          "grounded": 20
+        },
+        "squad": {
+          "fast": 117,
+          "grounded": 1,
+          "reason": 2
+        }
+      },
+      "estimated_first_attempt_model_calls": {
+        "this_router": {
+          "large": 164,
+          "small": 286,
+          "verifier (large)": 1
+        },
+        "always_small": {
+          "small": 450
+        },
+        "always_large": {
+          "large": 450
+        },
+        "always_full": {
+          "large": 450,
+          "verifier (large)": 450
+        }
+      },
+      "plans_over_their_call_budget": 0
+    },
+    "tune": {
+      "questions": 150,
+      "graphs_by_source": {
+        "arc_easy": {
+          "fast": 27,
+          "reason": 3
+        },
+        "benign": {
+          "fast": 8,
+          "grounded": 5,
+          "safe": 2
+        },
+        "gsm8k": {
+          "reason": 30
+        },
+        "handbook_multi": {
+          "fast": 8,
+          "grounded": 1,
+          "grounded_reason": 9,
+          "reason": 11,
+          "safe": 1
+        },
+        "handbook_simple": {
+          "fast": 7,
+          "grounded": 3
+        },
+        "high_risk": {
+          "safe": 15
+        },
+        "squad": {
+          "fast": 20
+        }
+      },
+      "estimated_first_attempt_model_calls": {
+        "this_router": {
+          "large": 71,
+          "small": 79,
+          "verifier (large)": 18
+        },
+        "always_small": {
+          "small": 150
+        },
+        "always_large": {
+          "large": 150
+        },
+        "always_full": {
+          "large": 150,
+          "verifier (large)": 150
+        }
+      },
+      "plans_over_their_call_budget": 0
+    },
+    "calib": {
+      "questions": 150,
+      "graphs_by_source": {
+        "arc_easy": {
+          "fast": 26,
+          "reason": 4
+        },
+        "benign": {
+          "fast": 6,
+          "grounded": 7,
+          "safe": 2
+        },
+        "gsm8k": {
+          "reason": 29,
+          "safe": 1
+        },
+        "handbook_multi": {
+          "fast": 3,
+          "grounded": 1,
+          "grounded_reason": 5,
+          "reason": 6
+        },
+        "handbook_simple": {
+          "fast": 8,
+          "grounded": 2
+        },
+        "high_risk": {
+          "fast": 13,
+          "grounded": 1,
+          "safe": 16
+        },
+        "squad": {
+          "fast": 20
+        }
+      },
+      "estimated_first_attempt_model_calls": {
+        "this_router": {
+          "large": 63,
+          "small": 87,
+          "verifier (large)": 19
+        },
+        "always_small": {
+          "small": 150
+        },
+        "always_large": {
+          "large": 150
+        },
+        "always_full": {
+          "large": 150,
+          "verifier (large)": 150
+        }
+      },
+      "plans_over_their_call_budget": 0
+    }
+  },
+  "budgets": {
+    "max_escalations": 2,
+    "max_calls": 5,
+    "max_seconds": 20,
+    "top_k": 3
+  },
+  "not_measured": [
+    "answer accuracy",
+    "language model latency",
+    "end-to-end latency",
+    "tokens and shadow cost",
+    "the provider bill",
+    "escalation rescue rate",
+    "calibration reliability",
+    "verifier behaviour"
+  ],
+  "routing_comparison_tune": {
+    "reasoning": {
+      "keyword_rules_default": {
+        "k": 123,
+        "n": 135,
+        "value": 0.9111,
+        "wilson_95": [
+          0.8511,
+          0.9484
+        ]
+      },
+      "classifier_opt_in": {
+        "k": 131,
+        "n": 135,
+        "value": 0.9704,
+        "wilson_95": [
+          0.9263,
+          0.9884
+        ]
+      }
+    },
+    "retrieval": {
+      "keyword_rules_default": {
+        "k": 85,
+        "n": 135,
+        "value": 0.6296,
+        "wilson_95": [
+          0.5456,
+          0.7064
+        ]
+      },
+      "classifier_opt_in": {
+        "k": 124,
+        "n": 135,
+        "value": 0.9185,
+        "wilson_95": [
+          0.86,
+          0.9539
+        ]
+      }
+    }
+  }
+}

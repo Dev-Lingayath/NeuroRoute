@@ -334,7 +334,8 @@ def test_a_node_never_runs_twice_in_one_attempt(setup):
 # Escalation and retry walk a rebuilt graph
 # =================================================================
 def test_an_escalation_walks_the_graph_the_router_composes_for_it(
-        setup, reliable):
+        setup, reliable, configure):
+    configure(RETRIEVAL_CUTOFF=None)    # the large-model path
     trace = go(setup("ANSWER: NOT_FOUND", PLAIN,
                      reliability_path=reliable()), FAST_Q)
     assert trace.escalations[0]["action"] == "use_large_model"

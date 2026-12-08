@@ -137,6 +137,7 @@ export function decisionSummary(r: QueryResult, question: string, rows: SafetyRo
     const x = row(id)
     if (x) vrows.push({ label: x.label, value: x.value })
   }
+  if (r.independent_review) vrows.push({ label: 'Independent review', value: r.independent_review })
 
   // ---- what could not be established
   const limitations: string[] = []
@@ -145,6 +146,8 @@ export function decisionSummary(r: QueryResult, question: string, rows: SafetyRo
   const failed = (r.answer?.failed_checks ?? []).filter((c) => !(c === 'nli' && noEvidenceModel))
   if (failed.length) limitations.push(`Checks not passed by this answer: ${failed.join(', ')}.`)
   if (noEvidenceModel) limitations.push(`Evidence check: ${row('nli')?.value}`)
+  const evidenceNote = (r.checks ?? []).find((c) => c.name === 'nli' && c.status === 'fail')?.reason
+  if (evidenceNote && !noEvidenceModel) limitations.push(`Evidence check: ${evidenceNote}.`)
   if (r.stopped_early) limitations.push('The request stopped early, so any answer is from before that point.')
   if (r.problem) limitations.push(r.problem)
   if (searched && r.passages?.length) limitations.push('Passages were found by text similarity. That does not show they support the answer.')

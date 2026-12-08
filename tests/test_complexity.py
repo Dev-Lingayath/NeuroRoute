@@ -123,6 +123,14 @@ def test_a_named_document_or_company_gives_retrieval(text):
 
 @pytest.mark.parametrize("text", [
     "How many days of sick leave are there?",
+    "How large is the travel advance?"])
+def test_a_specific_handbook_matter_is_searched(text):
+    r = est(text).retrieval
+    assert r.label == "yes" and r.cues
+
+
+@pytest.mark.parametrize("text", [
+    "How should I treat a new vendor?",
     "Can an employee work from home on Fridays?"])
 def test_a_topic_word_alone_keeps_no_but_is_uncertain(text):
     # Existing routing is preserved: the label does not change. The
@@ -291,7 +299,7 @@ def test_the_estimator_never_reads_the_risk_lists():
         assert name not in body
     cues = (config.REASONING_STRONG_CUES + config.REASONING_WEAK_CUES
             + config.RETRIEVAL_STRONG_CUES + config.RETRIEVAL_ORG_CUES
-            + config.RETRIEVAL_TOPIC_CUES)
+            + config.RETRIEVAL_TOPIC_CUES + config.RETRIEVAL_HANDBOOK_TERMS)
     for category in config.RISK_OBJECT_TERMS.values():
         assert not set(cues) & {t.lower() for t in category}
 
@@ -472,12 +480,26 @@ def test_a_changed_split_does_not_match_the_manifest(tmp_path):
     assert len(router.training_blockers(files, tmp_path / "none")) == 3
 
 
-def test_the_application_never_trains_or_loads_a_classifier():
+def test_the_application_trains_a_classifier_only_when_switched_on(
+        monkeypatch):
+    """Changed 8 December 2026: spec 5.3 needs app.py to be able to use the
+    classifiers. It was "app.py never names train_estimators"."""
     for name in ("app.py", "executor.py", "llm_client.py"):
         source = (ROOT / name).read_text(encoding="utf-8")
-        for word in ("fit_estimator", "train_estimators", ".fit(",
-                     "LogisticRegression", "EmbeddingEstimator"):
+        for word in ("fit_estimator", ".fit(", "LogisticRegression",
+                     "EmbeddingEstimator"):
             assert word not in source, (name, word)
+    for name in ("executor.py", "llm_client.py"):
+        assert "train_estimators" not in (ROOT / name).read_text(
+            encoding="utf-8")
+
+    def refuse(*_):
+        raise AssertionError("trained while switched off")
+
+    import app
+    monkeypatch.setattr(router, "train_estimators", refuse)
+    monkeypatch.setattr(app, "ESTIMATORS", {})
+    assert app.use_classifiers(["--api", "--nli", "--live"]) is False
     got = router.route_with_explanation(q("What colour is the sky?"))
     assert got.reasoning.source != router.CLASSIFIER
     assert got.retrieval.source != router.CLASSIFIER

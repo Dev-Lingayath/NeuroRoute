@@ -176,16 +176,17 @@ def test_an_interrupted_second_attempt_is_numbered_two(setup):
 
 
 @pytest.mark.parametrize("second,support,expected", [
-    ("ANSWER: 7\nSTATEMENT: Seven.", 0.1, [(2, "nli", "unsupported")]),
+    ("ANSWER: 7\nSTATEMENT: It is 7.", 0.1, [(2, "nli", "unsupported")]),
     (NO_ANSWER, 0.1, [(2, "format", "missing_answer"),
                       (2, "nli", "unsupported")]),
-    ("ANSWER: 7\nSTATEMENT: Seven.", 0.9, [])])
+    ("ANSWER: 7\nSTATEMENT: It is 7.", 0.9, [])])
 def test_a_second_answer_that_differs_records_its_failed_checks(
         setup, reliable, second, support, expected):
     """The request ends as soon as the two answers differ. The second
     attempt's failed checks must be recorded first, once each."""
-    components = setup("ANSWER: 6\nSTATEMENT: Six.", second,
-                       nli=nli_sequence((0.0, 0.9), (0.0, support)),
+    components = setup("ANSWER: 6\nSTATEMENT: It is 6.", second,
+                       nli=nli_sequence((0.0, 0.9), (0.0, 0.9),
+                                        (0.0, support), (0.0, 0.9)),
                        reliability_path=reliable(k=10, n=30))
     trace = go(components, GREASON_Q)
     assert (trace.status, trace.totals["reason"]) == (

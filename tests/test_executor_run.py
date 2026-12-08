@@ -79,7 +79,7 @@ def test_llm_verifier_path_records_its_decision(setup, reliable,
     trace = go(setup(GROUNDED, verdict(), reliability_path=reliable()),
                RISK_Q)
     step = [s for s in trace.steps if s.node == "verify"][0]
-    assert step.model == "fake-large" and step.detail["status"] == "pass"
+    assert step.model == "fake-verifier" and step.detail["status"] == "pass"
     assert trace.totals["verifier_kind"] == "llm" and fake_backend.count == 2
 
 
@@ -134,7 +134,8 @@ def test_high_risk_bad_answers_end_in_review(setup, reliable, script):
 
 
 # ------------------------------------------------------ escalation
-def test_not_found_on_fast_goes_to_large_model(setup, reliable):
+def test_not_found_on_fast_goes_to_large_model(setup, reliable, configure):
+    configure(RETRIEVAL_CUTOFF=None)    # the large-model path
     trace = go(setup("ANSWER: NOT_FOUND", PLAIN,
                      reliability_path=reliable()), FAST_Q)
     assert actions(trace) == ["use_large_model"]
@@ -142,6 +143,23 @@ def test_not_found_on_fast_goes_to_large_model(setup, reliable):
         "ACCEPTED", "reason")
     assert trace.escalations[0]["reason"] == "format_not_found"
     assert trace.totals["failures"][0]["code"] == "not_found"
+
+
+def test_the_tuned_cutoff_decides_between_search_and_large_model(
+        setup, reliable):
+    for score, action in ((0.9, "add_retrieval"), (0.1, "use_large_model")):
+        trace = go(setup("ANSWER: NOT_FOUND", *[GROUNDED] * 4,
+                         retriever=Retriever(score),
+                         reliability_path=reliable()), FAST_Q)
+        assert actions(trace)[0] == action, score
+
+
+def test_the_large_model_does_not_search_when_it_finds_nothing(setup):
+    search = Retriever()
+    trace = executor.run(config.Query("q", "I buy 3 boxes of 12 eggs and "
+                                      "use 5. How many are left?"),
+                         setup(*["ANSWER: NOT_FOUND"] * 6, retriever=search))
+    assert trace.graph.name == "reason" and not search.calls
 
 
 def test_not_found_adds_retrieval_above_cutoff(setup, reliable, configure):
@@ -174,7 +192,7 @@ def test_calculator_failure_feeds_back_results(setup, reliable,
 def test_unsupported_rewrites_and_retrieves_more(setup, reliable):
     retriever = Retriever()
     c = setup(GROUNDED, "visitor badge rule", GROUNDED, retriever=retriever,
-              nli=nli_sequence((0.0, 0.1), (0.0, 0.9)),
+              nli=nli_sequence((0.0, 0.1), (0.0, 0.9), (0.0, 0.9)),
               reliability_path=reliable())
     trace = go(c, GROUNDED_Q)
     assert actions(trace) == ["rewrite_query_and_retrieve_more"]
@@ -325,7 +343,8 @@ def stored_traces():
         return [r[0] for r in conn.execute("SELECT trace_json FROM traces")]
 
 
-def test_trace_is_stored_with_decisions(setup, reliable):
+def test_trace_is_stored_with_decisions(setup, reliable, configure):
+    configure(RETRIEVAL_CUTOFF=None)    # the large-model path
     go(setup("ANSWER: NOT_FOUND", PLAIN, reliability_path=reliable()),
        FAST_Q)
     data = json.loads(stored_traces()[0])
@@ -372,7 +391,8 @@ def test_baseline_is_off_by_default(setup, fake_backend):
     assert fake_backend.count == 0 and not stored_traces()
 
 
-def test_normal_run_has_no_baseline_switch(setup, reliable, baseline_on):
+def test_normal_run_has_no_baseline_switch(setup, reliable, baseline_on, configure):
+    configure(RETRIEVAL_CUTOFF=None)    # the large-model path
     names = inspect.signature(executor.run).parameters
     assert not [n for n in names if "baseline" in n or "escalat" in n]
     assert not [f.name for f in dataclasses.fields(executor.Components)
@@ -480,7 +500,8 @@ def per_group(records, tmp_path, **groups):
         f"{g}|all_pass": {"k": k, "n": 30} for g, k in groups.items()})
 
 
-def test_group_follows_the_final_path(setup, records, tmp_path):
+def test_group_follows_the_final_path(setup, records, tmp_path, configure):
+    configure(RETRIEVAL_CUTOFF=None)    # the large-model path
     path = per_group(records, tmp_path, fast=30, reason=25,
                      **{"reason|after:use_large_model": 25})
     trace = go(setup("ANSWER: NOT_FOUND", PLAIN, reliability_path=path),

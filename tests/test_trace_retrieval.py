@@ -539,7 +539,7 @@ def test_a_limit_inside_an_attempt_still_leaves_it_not_completed(setup):
 # 2: the query rewrite
 def rewriting(setup, reliable, second=(0.0, 0.9)):
     return setup(GROUNDED, "visitor badge rule", GROUNDED,
-                 nli=nli_sequence((0.0, 0.1), second),
+                 nli=nli_sequence((0.0, 0.1), second, (0.0, 0.9)),
                  reliability_path=reliable())
 
 

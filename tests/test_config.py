@@ -18,12 +18,12 @@ def test_daily_cap_is_unset_by_default():
 
 def test_candidate_models_are_not_approved():
     ids = set(config.CANDIDATE_MODEL_IDS.values())
-    assert ids == {"gemini-3.1-flash-lite", "gemini-3.5-flash"}
+    assert ids == {"gemini-3.1-flash-lite", "gemini-4-hydrogen"}
     assert ids.isdisjoint(config.APPROVED_LIVE_MODELS)
 
 
 def test_every_model_in_use_has_a_dated_usd_price():
-    for model_id in set(config.MODELS.values()):
+    for model_id in set(config.MODELS.values()) - config.UNPRICED_MODELS:
         price = config.PRICES[model_id]
         assert price["currency"] == "USD"
         assert price["checked"] == "2026-12-02"

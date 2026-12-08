@@ -1,105 +1,85 @@
 # Specification compliance matrix
 
-Source: `docs/NeuroRoute_Specification.pdf` v3.0. Checked 5 December 2026 on
-branch `feature/graph-explorer-m1`. The changes are committed and pushed; the
-latest commit is `fa654887eb75968aeef41dc6314bc740ceeb93c4`. `main` remains at
-`84f7621`.
-
-**Update, 6 December 2026 (uncommitted):** dynamic graph composition and a
-calculator tool node were added (`router.compose_dynamic`,
-`executor.Execution.calc_tool`, `tests/test_dynamic_graph.py`). No row's
-status or the counts below were changed: the additions are described under
-Deviations.
-
-**Update, 7 December 2026 (uncommitted):** the label audit was rebuilt (row
-33 and "Label audit workflow" below). Only row 33 was edited. Other rows still
-describe 5 December; in particular row 31 is out of date, because the train,
-tune and calibration split files have since been built. The counts below were
-not changed.
+Source: `docs/NeuroRoute_Specification.pdf` v3.0. Rewritten 8 December 2026 on
+branch `feature/ui-polish` (uncommitted work included), after the four-phase
+batch. Statuses describe the code and its tests, not accuracy or safety.
 
 ## Status and evidence
 
 | Status | Meaning |
 |---|---|
-| COMPLETE | Wired into the running application or command, with evidence. Not a claim of quality or accuracy. |
-| PARTIAL | Some of it works, or it exists but is not wired in or not run for real. |
-| MISSING | Not built or not produced. |
-| BLOCKED | Waiting on the author, an approval or something outside the code. |
+| COMPLETE AND TESTED | Wired in, tested, and exercised enough for what the row asks |
+| IMPLEMENTED, NOT FULLY VALIDATED | Built and tested, but not run with the real parts or data it needs |
+| PARTIALLY IMPLEMENTED | Part of the requirement is missing or its target is not met |
+| NOT IMPLEMENTED | Not built |
+| BLOCKED BY USER INPUT | Waiting for your decision, writing, labelling or grading |
+| BLOCKED BY EXTERNAL RESOURCE | Waiting for model quota, a real run or real logs |
 
 Evidence: **Real** = real local component run; **Mock** = tests with fakes only;
-**Code** = read, not run; **None**.
-
-"Priority" follows specification 13.2-13.3: Must, or Stretch (Should-have or
-cut by an approved decision).
+**Code** = read, not run. "Priority" follows specification 13.2-13.3.
 
 ## Matrix
 
-| # | Spec | Requirement | Priority | Where | Evidence | Status | Remaining work |
+| # | Spec | Requirement | Priority | Where | Evidence | Status | Notes |
 |---|---|---|---|---|---|---|---|
-| 1 | 10.1 | Seven Python modules | Must | root `*.py` | Real | COMPLETE | |
-| 2 | 10.1 | Prompt files answer, verifier, vision, rewrite, label | Must | `prompts/` | Code | PARTIAL | `vision.txt`, `label.txt` absent |
-| 3 | 10.4 | Named test files | Must | `tests/` | Real | PARTIAL | `test_stats` and `test_grading` added (no bootstrap test, as no bootstrap exists); `test_integration` absent |
-| 4 | 5.1 | Modality gate: text, image, audio | Must | `router.detect_modality` | Mock | PARTIAL | Text works; images and audio refused; no image upload in the app |
-| 5 | 5.2 | Vision extraction and Vision graph | Stretch | none | None | MISSING | Stretch by approved decision |
-| 6 | 5.3 | Two logistic-regression estimators | Must | `router.fit_estimator`, `evaluate.py model-study` | Real, development only | PARTIAL | Both estimators fitted on train and compared on tune in an offline study; not used by the application, which keeps keyword rules; no confusion matrices on test |
-| 7 | 5.4 | Independent risk gate, rule layer | Must | `router.rule_hits`, `risk_gate` | Real | PARTIAL | Wired; recall 15/30 on calibration items and 10/15 on tune (development figures) |
-| 8 | 5.4 | Risk similarity layer and tuned cutoffs | Must | `router.SimilarityScorer` | Mock | PARTIAL | Wired but off by default; no cutoffs; calibration blocked by the draft positive bank |
-| 9 | 4.1 | Composer; high risk always Sentinel | Must | `router.compose` | Real | COMPLETE | |
-| 10 | 4.2 | Fast graph | Must | `executor` | Real flow, scripted model; one live answer | PARTIAL | Live use beyond one answer |
-| 11 | 4.2 | Grounded graph | Must | `executor` | Real search, scripted model | PARTIAL | Never run with a live model |
-| 12 | 4.2 | Reason graph | Must | `executor` | Scripted | PARTIAL | Large model unverified |
-| 13 | 4.2 | Grounded Reason graph | Must | `executor` | Mock | PARTIAL | Never run with real parts together |
-| 14 | 4.2 | Safe graph | Must | `executor` | Real search, scripted model | PARTIAL | No real large model or verifier |
-| 15 | 6.2 | Format check | Must | `executor.check_format` | Real | COMPLETE | |
-| 16 | 6.2 | Calculator with restricted AST | Must | `executor.safe_eval`, `check_calc` | Real | COMPLETE | Checks arithmetic, not the choice of sum |
-| 17 | 7, 10 | Retrieval: MiniLM + ChromaDB | Must | `data_prep` | Real | PARTIAL | Handbook only; no SQuAD articles; no retrieval cutoff |
-| 18 | 6.2 | NLI per claim on two-sentence windows | Must | `executor.check_nli`, `LocalNLI` | Real | PARTIAL | Off by default; false contradictions; pages and API not run with it |
-| 19 | 6.2 | NLI agreement on 30 hand-labelled pairs | Must | `results/diagnostics/` | Real | BLOCKED | Run: 24 of 30. Author to confirm they hand-labelled them |
-| 20 | 6.2 | Fallback if NLI is unfit (smaller model, or verifier) | Must if invoked | none | None | MISSING | Decision needed |
-| 21 | 6.2 | LLM verifier with strict JSON | Must | `executor.LLMVerifier`, `check_verifier` | Mock | BLOCKED | Large model not approved or verified |
-| 22 | 6.3 | Reliability groups, Wilson, bars, n of 20 | Must | `lookup_reliability`, `wilson`, `decide` | Mock | PARTIAL | Logic wired; no `reliability.json` |
-| 23 | 6.3 | High risk never accepted without a verifier pass | Must | `decide`, `_enforce_high_risk` | Mock | COMPLETE | |
-| 24 | 6.5 | Failure-targeted escalation | Must | `executor._drive`, `next_escalation` | Real for calculator and NLI; Mock otherwise | PARTIAL | `add_retrieval` needs the unset cutoff |
-| 25 | 6.5 | Budgets: escalations, calls, seconds | Must | `config.PROFILES` | Mock | COMPLETE | Values not revised from measured latency |
-| 26 | 6.6 | Terminal statuses | Must | `config.TERMINAL_STATUSES` | Real and Mock | PARTIAL | ACCEPTED and UNREADABLE_IMAGE unreachable now; text says seven, table names six |
-| 27 | 8.1, 10.3 | `llm_client`: cache, retries 2/4/8 s, logging | Must | `llm_client.py` | Mock; one live path | COMPLETE | Safeguards stricter than the specification |
-| 28 | 4.4 | Trace as one object per request, in SQLite | Must | `executor.save_trace` | Mock; live mode | PARTIAL | Offline demo saves none; no export |
-| 29 | 9.1, 12.2 | Tokens, shadow cost, latency per call and request | Must | `shadow_cost`, `Step`, trace totals | Mock; one live | PARTIAL | No per-graph or pipeline measurements |
-| 30 | 8.2 | Hardware, memory, load and timing figures | Must | none | Two NLI diagnostics only | PARTIAL | [TO MEASURE] |
-| 31 | 7.1-7.2 | Splits train 450, tune 150, calib 150 | Must | `data_prep.build_splits`, `dedupe` | Real files | PARTIAL | 450/150/150 built and matching `splits_manifest.json`; no near-duplicate above 0.95; test-overlap check not run |
-| 32 | 7.3 | Test set (170) written by the author | Must | `data/test/` (not inspected) | None | BLOCKED | Author must write it; the AI draft does not qualify |
-| 33 | 7.4 | 60-item label audit | Must | `data_prep.audit_sample`, `apply_audit`, `reviewed_view` | Mock | BLOCKED | Tool built and tested on synthetic data; not run on real splits; author labels not given; `data/audit/` empty |
-| 34 | 7.5 | Freeze, `final-eval` tag | Must | none | None | MISSING | |
-| 35 | 12.1 | Three fixed baselines | Must | `executor.run_baseline` (gated off) | Mock | MISSING | No pipeline runner, no runs |
-| 36 | 12.2 | Grading and metrics | Must | `evaluate.py` (grading sheet, records) | Mock | PARTIAL | Key grading for ARC, SQuAD, GSM8K and offline routing metrics exist; no pipeline runner or pipeline metrics; blind grading is the author's |
-| 37 | 12.1 | `evaluate.py --final` | Must | none | None | MISSING | |
-| 38 | 12.2 | Paired bootstrap intervals | Stretch | none | None | MISSING | |
-| 39 | 6.7 | Offline routing optimisation | Stretch | none | None | MISSING | Deferred by approval |
-| 40 | 6.6 | Economy and Thorough profiles | Stretch | none | None | MISSING | Cut by approval |
-| 41 | 11.1 | Live demo page | Must | `app.py` | Real (test harness) | PARTIAL | No profile selector, image upload, calculator or verifier detail panel; presets differ |
-| 42 | 11.2 | Results page from `results/final/metrics.json` | Must | none | None | MISSING | |
-| 43 | 12.3 | 3-minute demo | Must | `docs/FINAL_DEMO_SCRIPT.md` | Script only | BLOCKED | Rehearse and record |
-| 44 | 12.3 | Escalation case from real logs | Must | none | None | MISSING | Scripted arithmetic case shown instead |
-| 45 | 10.1 | README, pinned requirements, `.env.example` | Must | root | Code | PARTIAL | No results table or frozen hashes; clean-machine setup untried |
-| 46 | 13, 14 | Results and reporting | Must | `results/dev/metrics.json` | Real, development only | PARTIAL | No final results |
-| 47 | 15 | Submission form | Must | none | None | BLOCKED | Author fills it |
-
-**Update, 8 December 2026 (uncommitted):** offline answer grading, the
-`evaluate.py routing` command and a source-aware training gate were added.
-Rows 3, 6, 7, 8, 31 and 36 and the counts were updated; other rows still
-describe earlier dates.
-
-**Update, 8 December 2026, model study (uncommitted):** rows 6, 8 and 31
-and the counts were updated.
+| 1 | 10.1 | Seven Python modules | Must | root `*.py` | Real | COMPLETE AND TESTED |  |
+| 2 | 10.1 | Prompt files answer, verifier, vision, rewrite, label | Must | `prompts/` | Code | COMPLETE AND TESTED |  |
+| 3 | 10.4 | Named test files | Must | `tests/` | Real | PARTIALLY IMPLEMENTED | All named files exist; no live smoke call (tests use the fake client by project rule) |
+| 4 | 5.1 | Modality gate: text, image, audio | Must | `router.detect_modality` | Mock; real OCR once | IMPLEMENTED, NOT FULLY VALIDATED | Text, image and audio handled, upload on the Streamlit demo page. Offline requests are not stored, so an audio refusal is logged only in live mode |
+| 5 | 5.2 | Vision extraction and Vision graph | Stretch | `executor.ModelImageReader`, `LocalOCR`, `app.run_upload` | Mock; real OCR on 3 synthetic pictures | IMPLEMENTED, NOT FULLY VALIDATED | Upload and CLI; offline Windows text recognition tried on synthetic pictures; Gemini image input built and tested with a fake client, never called; no 'Image question' preset |
+| 6 | 5.3 | Two logistic-regression estimators | Must | `router.fit_estimator`, `app.py --classifiers` | Real, development only | IMPLEMENTED, NOT FULLY VALIDATED | Opt-in (`--classifiers`), fitted at start-up, not saved as `.pkl`; keyword rules are the default |
+| 7 | 5.4 | Independent risk gate, rule layer | Must | `router.rule_hits`, `risk_gate` | Real | PARTIALLY IMPLEMENTED | Recall 16/30 on calibration items; target 0.95 not met |
+| 8 | 5.4 | Risk similarity layer and tuned cutoffs | Must | `router.SimilarityScorer`, `evaluate.tune_risk_cutoffs` | Mock | BLOCKED BY USER INPUT | Wired and off. Needs your risk-bank decisions |
+| 9 | 4.1 | Composer; high risk always Sentinel | Must | `router.compose` | Real | COMPLETE AND TESTED |  |
+| 10 | 4.2 | Fast graph | Must | `executor` | Real flow, scripted model; one live answer | IMPLEMENTED, NOT FULLY VALIDATED | Scripted model; one live answer on older code |
+| 11 | 4.2 | Grounded graph | Must | `executor` | Real search, scripted model | IMPLEMENTED, NOT FULLY VALIDATED | Real search, scripted model |
+| 12 | 4.2 | Reason graph | Must | `executor` | Scripted | IMPLEMENTED, NOT FULLY VALIDATED | Large model never called |
+| 13 | 4.2 | Grounded Reason graph | Must | `executor` | Mock | IMPLEMENTED, NOT FULLY VALIDATED | Never run with real parts together |
+| 14 | 4.2 | Safe graph | Must | `executor` | Real search, scripted model | IMPLEMENTED, NOT FULLY VALIDATED | No real large model or verifier |
+| 15 | 6.2 | Format check | Must | `executor.check_format` | Real | COMPLETE AND TESTED |  |
+| 16 | 6.2 | Calculator with restricted AST | Must | `executor.safe_eval`, `check_calc` | Real | COMPLETE AND TESTED | Checks arithmetic, not the choice of sum |
+| 17 | 7, 10 | Retrieval: MiniLM + ChromaDB | Must | `data_prep` | Real | PARTIALLY IMPLEMENTED | Handbook only in the application; SQuAD index is experimental. Keyword routing sends few policy questions to search |
+| 18 | 6.2 | NLI per claim on two-sentence windows | Must | `executor.check_nli`, `LocalNLI` | Real | IMPLEMENTED, NOT FULLY VALIDATED | Evidence screening; false contradictions; relevance rule is a stated deviation |
+| 19 | 6.2 | NLI agreement on 30 hand-labelled pairs | Must | `results/diagnostics/` | Real | BLOCKED BY USER INPUT | 24 of 30 measured; confirm you hand-labelled the pairs |
+| 20 | 6.2 | Fallback if NLI is unfit (smaller model, or verifier) | Must if invoked | none | None | NOT IMPLEMENTED | Applies only if the evidence model fails to load or is too slow |
+| 21 | 6.2 | LLM verifier with strict JSON | Must | `executor.LLMVerifier`, `check_verifier` | Mock | BLOCKED BY EXTERNAL RESOURCE | Needs the large model's quota and your approval |
+| 22 | 6.3 | Reliability groups, Wilson, bars, n of 20 | Must | `lookup_reliability`, `wilson`, `decide` | Mock | IMPLEMENTED, NOT FULLY VALIDATED | Logic tested; no `reliability.json` yet (rows 21, 32-34) |
+| 23 | 6.3 | High risk never accepted without a verifier pass | Must | `decide`, `_enforce_high_risk` | Mock | COMPLETE AND TESTED |  |
+| 24 | 6.5 | Failure-targeted escalation | Must | `executor._drive`, `next_escalation` | Real for calculator, NLI and added retrieval (scripted answers); Mock otherwise | IMPLEMENTED, NOT FULLY VALIDATED | Real calculator, search and evidence parts with scripted answers |
+| 25 | 6.5 | Budgets: escalations, calls, seconds | Must | `config.PROFILES` | Mock | COMPLETE AND TESTED | Values not revised from measured latency |
+| 26 | 6.6 | Terminal statuses | Must | `config.TERMINAL_STATUSES` | Real and Mock | IMPLEMENTED, NOT FULLY VALIDATED | ACCEPTED unreachable without records; specification says seven and names six |
+| 27 | 8.1, 10.3 | `llm_client`: cache, retries 2/4/8 s, logging | Must | `llm_client.py` | Mock; one live path | IMPLEMENTED, NOT FULLY VALIDATED | Cache, retries and logging tested; image input new and never called live |
+| 28 | 4.4 | Trace as one object per request, in SQLite | Must | `executor.save_trace` | Mock; live mode | PARTIALLY IMPLEMENTED | Offline demo saves none; no export |
+| 29 | 9.1, 12.2 | Tokens, shadow cost, latency per call and request | Must | `shadow_cost`, `Step`, trace totals | Mock; one live | PARTIALLY IMPLEMENTED | Recorded per call; **the large model has no price entry, so no shadow cost can be computed for it** |
+| 30 | 8.2 | Hardware, memory, load and timing figures | Must | `evaluate.run_offline_benchmark` | Real | IMPLEMENTED, NOT FULLY VALIDATED | `evaluate.py benchmark`: local load, latency and memory on this machine; no model latency |
+| 31 | 7.1-7.2 | Splits train 450, tune 150, calib 150 | Must | `data_prep.build_splits`, `dedupe` | Real files | PARTIALLY IMPLEMENTED | 450/150/150 built; near-duplicate step skipped by your choice; test overlap not checked |
+| 32 | 7.3 | Test set (170) written by the author | Must | `data/test/` (not inspected) | None | BLOCKED BY USER INPUT | You write the 170 test items |
+| 33 | 7.4 | 60-item label audit | Must | `data_prep.audit_sample`, `apply_audit`, `reviewed_view` | Mock | BLOCKED BY USER INPUT | You label the 60-item sheet |
+| 34 | 7.5 | Freeze, `final-eval` tag | Must | none | None | BLOCKED BY USER INPUT | Freeze commit and `final-eval` tag |
+| 35 | 12.1 | Three fixed baselines | Must | `executor.run_baseline`, `evaluate.run_paired` | Fake and scripted | IMPLEMENTED, NOT FULLY VALIDATED | Runner now reads images too; never run with real models |
+| 36 | 12.2 | Grading and metrics | Must | `evaluate.summarise`, `grade`, `review_export` | Synthetic and fake | IMPLEMENTED, NOT FULLY VALIDATED | All 12.2 figures computed; no real values |
+| 37 | 12.1 | `evaluate.py --final` | Must | `evaluate.final_main`, `run_final`, `final_regrade` | Fake only | BLOCKED BY EXTERNAL RESOURCE | Free large-model limit is far too small (see Completion report) |
+| 38 | 12.2 | Paired bootstrap intervals | Stretch | `evaluate.paired_bootstrap` | Synthetic | IMPLEMENTED, NOT FULLY VALIDATED | Synthetic figures only |
+| 39 | 6.7 | Offline routing optimisation | Stretch | none | None | NOT IMPLEMENTED | Deferred by approval |
+| 40 | 6.6 | Economy and Thorough profiles | Stretch | none | None | NOT IMPLEMENTED | Cut by approval |
+| 41 | 11.1 | Live demo page | Must | `app.py` | Real (test harness) | PARTIALLY IMPLEMENTED | Image upload added; no profile selector (only Balanced is approved), calculator or verifier detail panel; presets differ |
+| 42 | 11.2 | Results page from `results/final/metrics.json` | Must | `app.final_results`, `show_final_results` | Code | IMPLEMENTED, NOT FULLY VALIDATED | Tables and charts of 11.2 built; tested with made-up files; no final file exists |
+| 43 | 12.3 | 3-minute demo | Must | `docs/FINAL_DEMO_SCRIPT.md` | Script only | BLOCKED BY USER INPUT | Rehearse and record |
+| 44 | 12.3 | Escalation case from real logs | Must | none | None | BLOCKED BY EXTERNAL RESOURCE | Needs real logs from live runs |
+| 45 | 10.1 | README, pinned requirements, `.env.example` | Must | root | Code | PARTIALLY IMPLEMENTED | No results table or frozen hashes; clean-machine setup untried |
+| 46 | 13, 14 | Results and reporting | Must | `results/dev/metrics.json` | Real, development only | BLOCKED BY EXTERNAL RESOURCE | No final results |
+| 47 | 15 | Submission form | Must | none | None | BLOCKED BY USER INPUT | You fill the form |
 
 ## Count
 
 | Status | Rows |
 |---|---|
-| COMPLETE | 7 (1, 9, 15, 16, 23, 25, 27) |
-| PARTIAL | 24 |
-| MISSING | 10 (5, 20, 34, 35, 37, 38, 39, 40, 42, 44), of which 4 are stretch |
-| BLOCKED | 6 (19, 21, 32, 33, 43, 47) |
+| COMPLETE AND TESTED | 7 (1, 2, 9, 15, 16, 23, 25) |
+| IMPLEMENTED, NOT FULLY VALIDATED | 18 (4, 5, 6, 10, 11, 12, 13, 14, 18, 22, 24, 26, 27, 30, 35, 36, 38, 42) |
+| PARTIALLY IMPLEMENTED | 8 (3, 7, 17, 28, 29, 31, 41, 45) |
+| NOT IMPLEMENTED | 3 (20, 39, 40) |
+| BLOCKED BY USER INPUT | 7 (8, 19, 32, 33, 34, 43, 47) |
+| BLOCKED BY EXTERNAL RESOURCE | 4 (21, 37, 44, 46) |
 
 ## Deviations
 
@@ -117,8 +97,9 @@ and the counts were updated.
   risk still always gives the Safe nodes. The presets remain and are used
   with `dynamic=False` or a custom table. Fake components only.
 - 13 handbook pages instead of 8.
-- A contradiction in any window still blocks a pass, as specified, although the
-  model makes false contradictions.
+- Evidence relevance (8 December 2026, author's decision): not every window
+  can veto a claim. The rule is described in the README; `NLI_RELEVANCE =
+  False` restores specification 6.2.
 - Specification 7.4 has a large model label train, tune and calibration, and
   the author audit 60 of those labels. By the author's decision (7 December
   2026) the labels come from the author instead. The audit therefore compares

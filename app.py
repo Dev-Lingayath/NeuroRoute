@@ -8,7 +8,8 @@ Add --nli to any of these to switch on the local evidence model. It is
 off by default; the notes about "no evidence model" apply when it is off.
 
 Live mode loads the API key from .env, uses the LIVE_DEMO settings in
-config.py (small model only, daily cap) and sends the question and the
+config.py (a small and a large model, a daily cap and a few
+experimental attempts per model) and sends the question and the
 passages found to Google. A request is made only after Run is clicked, a
 repeated prompt is replayed from the local cache, replies and a redacted
 trace are saved in logs/, nothing is verified, and a failed call is never
@@ -115,6 +116,35 @@ class ScriptedModel:
             text = self.replies[0]
         return text, config.Step(
             node="llm", model=f"simulated-{model_key}")
+
+
+# ------------------------------------------- trained classifiers (5.3)
+# Components keywords for the whole process. Empty: keyword rules.
+ESTIMATORS: dict = {}
+
+
+def fitted_estimators() -> dict:
+    """Fit both classifiers on the train split. The embedding model is
+    loaded from this computer only. Anything missing raises: a requested
+    classifier is never silently replaced by the keyword rules."""
+    found = router.train_estimators(data_prep.load_minilm_local_only())
+    return {"reasoning_estimator": found["reasoning"],
+            "retrieval_estimator": found["retrieval"]}
+
+
+def use_classifiers(argv: list, build=None) -> bool:
+    """Switch them on if config.py or --classifiers asks. True if on."""
+    if config.CLASSIFIERS_ENABLED or "--classifiers" in argv:
+        ESTIMATORS.update((build or fitted_estimators)())
+    return bool(ESTIMATORS)
+
+
+def routing_method() -> str:
+    if not ESTIMATORS:
+        return ("Reasoning and retrieval come from keyword fallback rules; "
+                "no trained classifier is in use.")
+    return ("Reasoning and retrieval come from classifiers trained on "
+            "mostly source-guessed labels; they are not validated.")
 
 
 # ------------------------------------------------ similarity risk layer
@@ -249,14 +279,77 @@ def run_demo(question: str, scenario_name: str = CUSTOM,
     components = executor.Components(
         llm=ScriptedModel(scenario), retriever=search, nli=evidence,
         verifier=None if evidence else executor.FakeVerifier(),
-        similarity=load_similarity().scorer)
+        similarity=load_similarity().scorer, **ESTIMATORS)
     watch = {} if observer is None else {"observer": observer}
     trace = executor.run(config.Query("demo", question), components,
                          **watch)
     return trace, search.found
 
 
-def run_live(question: str, retriever, llm=None, nli=None, observer=None):
+def run_image(question: str, path: str, reader=None, retriever=None):
+    """(trace, what was read) for one image request, offline: Windows text
+    recognition reads the picture and no answer model is called."""
+    class Heard:
+        text = None
+
+        def __init__(self, inner):
+            self.inner, self.kind = inner, inner.kind
+            self.label = inner.label
+
+        def read(self, *args):
+            found = self.inner.read(*args)
+            Heard.text = found.content
+            return found
+
+    components = executor.Components(
+        llm=ScriptedModel(None), retriever=retriever or load_retriever(),
+        verifier=None, similarity=load_similarity().scorer,
+        image_reader=Heard(reader or executor.LocalOCR()), **ESTIMATORS)
+    trace = executor.run(
+        config.Query("image", question, image_path=path), components)
+    return trace, Heard.text
+
+
+def image_command(argv: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="app.py --image")
+    parser.add_argument("--image", required=True, help="png, jpg or webp")
+    parser.add_argument("--ask", required=True, help="the question")
+    parser.add_argument("--classifiers", action="store_true",
+                        help="route with the trained classifiers")
+    args = parser.parse_args(argv)
+    use_classifiers(argv)
+    trace, read = run_image(args.ask, args.image)
+    print("OFFLINE: the picture is read by Windows text recognition; no "
+          "answer model is called.")
+    if read is not None:
+        print(f"Read from the image (unverified): {read}")
+    print(executor.describe_trace(trace))
+    return 0
+
+
+def run_upload(question: str, name: str, data: bytes, *, live: bool,
+               retriever, nli=None, reader=None, llm=None) -> tuple:
+    """(trace, passages, problem, text read) for a request with a file.
+
+    The file is written to a temporary folder and removed afterwards; only
+    its extension is taken from the uploaded name. Audio and bad images are
+    refused by the router. Offline, Windows text recognition reads the
+    picture and no answer model is called; live, the vision model reads it.
+    What is read is never verified."""
+    with executor.temporary_upload(name, data) as path:
+        if not live:
+            trace, read = run_image(question, path, reader, retriever)
+            return trace, [], None, read
+        trace, passages, problem = run_live(
+            question, retriever, llm=llm, nli=nli, image_path=path,
+            reader=reader)
+        return trace, passages, problem, None
+
+
+def run_live(question: str, retriever, llm=None, nli=None, observer=None,
+             image_path: Optional[str] = None, reader=None):
     """(trace, passages, problem). Real model only; never a script."""
     llm = llm or executor.LiveLLM()
     llm.problem = None
@@ -264,7 +357,9 @@ def run_live(question: str, retriever, llm=None, nli=None, observer=None):
     evidence = _evidence(nli, search)
     components = executor.Components(
         llm=llm, retriever=search, nli=evidence,
-        similarity=load_similarity().scorer)
+        similarity=load_similarity().scorer, **ESTIMATORS)
+    if image_path is not None:
+        components.image_reader = reader or executor.ModelImageReader()
     # The evidence check can lead to "add a verifier". Offer one only if
     # its model is approved, so an answered request is not turned into an
     # ERROR by a call that must be blocked. Nothing is accepted without it.
@@ -272,8 +367,9 @@ def run_live(question: str, retriever, llm=None, nli=None, observer=None):
                      not in config.APPROVED_LIVE_MODELS):
         components.verifier = None
     watch = {} if observer is None else {"observer": observer}
-    trace = executor.run(config.Query("live", question), components,
-                         **watch)
+    trace = executor.run(
+        config.Query("live", question, image_path=image_path), components,
+        **watch)
     return trace, search.found, llm.problem
 
 
@@ -321,6 +417,7 @@ STATUS_MEANING = {
     "RETURNED_UNVERIFIED": "Shown, but NOT verified.",
     "HUMAN_REVIEW": "A person must check this before it is used.",
     "UNSUPPORTED_INPUT": "This kind of input is not supported.",
+    "UNREADABLE_IMAGE": "Nothing could be read from the image.",
     "ERROR": "The request failed safely.",
 }
 
@@ -510,6 +607,8 @@ def claim_rows(trace: config.Trace) -> list[dict]:
         return NOT_RECORDED if value is None else f"{value:.2f}"
 
     def source(c, key) -> str:
+        if c[key] is None:                  # no passage was about the claim
+            return NOT_RECORDED
         return check.detail["windows"][c[key]]["passage_id"]
 
     return [{"claim": c["claim"],
@@ -564,6 +663,8 @@ def usage_rows(trace: config.Trace, live: bool = False) -> dict:
                                  else " (some replies not recorded)"))
     cost = totals.get("shadow_usd")
     rows[names[7]] = f"${cost:.6f}" if replies and cost else NOT_RECORDED
+    if replies and cost and totals.get("unpriced_calls"):
+        rows[names[7]] += " (some calls have no list price)"
     return rows
 
 
@@ -656,10 +757,8 @@ def show_result(st, trace: config.Trace, passages: list,
             live_counts(trace) if live else
             f"Model calls (scripted): {trace.totals.get('model_calls', 0)}")
         st.caption(
-            f"Final graph: {config.display_name(final)}. {calls}. Reasoning "
-            "and retrieval come from keyword fallback rules. An experimental "
-            "trained classifier is fitted only in an offline study and is "
-            "not used for routing. The risk gate uses rules only here.")
+            f"Final graph: {config.display_name(final)}. {calls}. "
+            f"{routing_method()} The risk gate uses rules only here.")
         if (final == "safe" and decision.retrieval == "no"
                 and any(s.node == "retrieve" for s in trace.steps)):
             st.caption(
@@ -1193,7 +1292,7 @@ def trace_from_dict(data: dict) -> config.Trace:
         query=config.Query(id=str(query.get("id", "?")),
                            text=str(query.get("text", ""))))
     for name in ("status", "high_risk_outcome", "answer", "statement",
-                 "bar"):
+                 "first_answer", "bar"):
         setattr(trace, name, data.get(name))
     trace.totals = dict(data.get("totals") or {})
     trace.escalations = [dict(e) for e in data.get("escalations") or []
@@ -1276,7 +1375,8 @@ _NUMBER = (int, float)
 # and named as damaged; nothing is put in its place.
 _TRACE_TYPES = {
     "query": dict, "status": str, "high_risk_outcome": str, "answer": str,
-    "statement": str, "bar": _NUMBER, "totals": dict, "escalations": list,
+    "statement": str, "first_answer": str, "bar": _NUMBER,
+    "totals": dict, "escalations": list,
     "steps": list, "checks": dict, "node_runs": list, "events": list,
     "diagnostics": dict, "graph": dict, "decision": dict,
     "reliability": dict, "started_at": str, "schema_version": int}
@@ -1593,7 +1693,10 @@ def component_report(live: bool, nli=None, retriever_state=None,
     return [
         _row("Router (complexity, retrieval, risk)",
              "Chooses the graph for each request", "Real", "yes, code only",
-             "yes", "always loaded (no model)",
+             "yes", "classifiers fitted at start-up" if ESTIMATORS
+             else "always loaded (no model)",
+             "Trained classifiers, not validated. Their probabilities are "
+             "not calibrated." if ESTIMATORS else
              "Keyword rules. No trained estimator is in use, so confidence "
              "in the route is not estimated."),
         _row("Handbook search (MiniLM + ChromaDB)",
@@ -1658,8 +1761,10 @@ def component_report(live: bool, nli=None, retriever_state=None,
              else "no reliability file", "Without it every answer ends "
              "unverified or goes to a person."),
         _row("Vision and audio", "Image and sound inputs", "Not built",
-             "would be", "no", "none", "Such inputs are refused with the "
-             "status UNSUPPORTED_INPUT. Nothing is processed."),
+             "would be", "no", "none", "This interface takes no files. "
+             "app.py --image reads an image's printed text with Windows "
+             "text recognition (offline, never verified). No vision model "
+             "is connected. Audio is declined (UNSUPPORTED_INPUT)."),
     ]
 
 
@@ -1754,15 +1859,22 @@ def complexity_rows(trace: config.Trace) -> Optional[dict]:
 
 def estimator_status_rows() -> list:
     """(what, status, note) for the Evaluation page. Nothing here is a
-    measurement, and no estimator is trained."""
+    measurement."""
     blockers = router.training_blockers()
-    return [
+    first = (
+        ("Complexity estimator", "Trained classifiers, not validated",
+         "MiniLM embedding and 8 counts, logistic regression.")
+        if ESTIMATORS else
         ("Complexity estimator", "Heuristic rules, not validated",
-         "Cue lists in config.py, written without labelled data."),
+         "Cue lists in config.py, written without labelled data."))
+    return [
+        first,
+        ("Trained classifier", "In use",
+         "fitted at start-up on the train split; most labels are guesses "
+         "from the source dataset") if ESTIMATORS else
         ("Trained classifier", "Not in use",
          "; ".join(blockers[:3]) if blockers else
-         "an offline study can fit one on the train split; the application "
-         "saves and uses none"),
+         "off by default; start with --classifiers to use them"),
         ("Classification accuracy", NOT_MEASURED,
          "needs approved independent labels"),
         ("Calibrated confidence", NOT_MEASURED,
@@ -1909,7 +2021,9 @@ def configuration_report(live: bool, nli_on: bool) -> dict[str, list]:
         ],
         "Acceptance and evidence": [
             ("ACCEPTED bars (low / high risk)", f"{config.BARS['low']} / "
-             f"{config.BARS['high']}", "Wilson lower bound must reach it"),
+             f"{config.BARS['high']}", "the Wilson lower bound must reach it"
+             if config.ACCEPTANCE_POLICY == "wilson_lower"
+             else "the observed correct rate must reach it"),
             ("MIN_GROUP_N", config.MIN_GROUP_N,
              "calibration cases needed per group"),
             ("Evidence check", "on" if nli_on else "OFF",
@@ -2108,6 +2222,16 @@ def playground() -> None:
         question = st.text_area(
             "Question", scenario.question if scenario else "",
             key=f"q-{name}", height=80)
+        upload = st.file_uploader(
+            "Image (optional)",
+            type=list(config.IMAGE_EXTENSIONS + config.AUDIO_EXTENSIONS),
+            help=f"png, jpg or webp up to {config.MAX_IMAGE_MB} MB. Audio "
+                 "files are accepted only to be refused: audio is not "
+                 "supported.")
+        if upload is not None:
+            st.caption("Offline, the picture's printed text is read by "
+                       "Windows and no answer model is called." if not live
+                       else "LIVE: the picture itself is sent to Google.")
         run_clicked = st.button("Run", type="primary",
                                 icon=":material/play_arrow:")
     if not run_clicked:
@@ -2128,7 +2252,21 @@ def playground() -> None:
         if nli.load_error is not None:
             st.error(evidence_status(nli))
     problem = None
-    if not live:
+    if upload is not None:
+        try:
+            with st.spinner("Reading the file..."):
+                trace, passages, problem, read = run_upload(
+                    question, upload.name, upload.getvalue(), live=live,
+                    retriever=retriever, nli=nli)
+        except Exception as exc:        # type name only
+            st.error(f"The file could not be handled ({type(exc).__name__}).")
+            return
+        if trace.totals.get("image"):
+            st.warning("Image content unverified.", icon=":material/image:")
+        if read:
+            with st.expander("Text read from the image (unverified)"):
+                st.text(read)
+    elif not live:
         trace, passages = run_demo(question, name, retriever, nli)
     else:
         try:
@@ -2339,8 +2477,7 @@ def page_graph_explorer() -> None:
     if trace.decision is not None:
         d = trace.decision
         st.caption(f"Route: reasoning {d.reasoning}, retrieval "
-                   f"{d.retrieval}, risk {d.risk}. These come from keyword "
-                   "rules; no trained estimator is in use.")
+                   f"{d.retrieval}, risk {d.risk}. {routing_method()}")
     if states is None:
         st.info("This trace has no per-node records, so only the plan is "
                 "drawn. Boxes are not coloured.",
@@ -2667,12 +2804,170 @@ def _rate(item) -> str:
         return NOT_RECORDED
 
 
+# ------------------------------------------ results page (spec 11.2)
+NOT_MEASURED_TEXT = "NOT MEASURED"
+PIPELINE_NAMES = {"always_small": "Always-small", "always_large":
+                  "Always-large", "fixed_full": "Always-full",
+                  "adaptive": "NeuroRoute"}
+
+
+def _figure(block, scale: float = 1.0, digits: int = 1):
+    """A number from the report, or NOT MEASURED. Never zero by default."""
+    return (NOT_MEASURED_TEXT if not isinstance(block, (int, float))
+            else round(block * scale, digits))
+
+
+def _share(block) -> str:
+    text = _rate(block) if isinstance(block, dict) else NOT_RECORDED
+    return NOT_MEASURED_TEXT if text == NOT_RECORDED else text
+
+
+def final_results(report: dict) -> dict:
+    """The tables of spec 11.2, from results/final/metrics.json only."""
+    summary = report.get("arm_summary", {})
+    ours = report.get("neuroroute", {})
+    run = report.get("final", {})
+    pipelines, points, groups = [], [], []
+    for arm, row in summary.items():
+        name = PIPELINE_NAMES.get(arm, arm)
+        quality = row.get("quality", {})
+        measured = quality.get("status") == "measured"
+        timing = (row.get("measured_latency") or {}).get("ms") or {}
+        cost = (row.get("calculated_cost_usd") or {}).get("mean")
+        pipelines.append({
+            "pipeline": name,
+            "completed": f"{row.get('completed')} of {row.get('eligible')}",
+            "accuracy": _share(quality) if measured else NOT_MEASURED_TEXT,
+            "mean ms": _figure(timing.get("mean")),
+            "median ms": _figure(timing.get("median")),
+            "p95 ms": _figure(timing.get("p95")),
+            "shadow cost per 100 (USD)": _figure(cost, 100, 4)})
+        if measured and isinstance(cost, (int, float)):
+            low, high = quality["wilson_95"]
+            points.append({"pipeline": name, "cost per 100 (USD)": cost * 100,
+                           "accuracy": quality["value"], "low": low,
+                           "high": high})
+        for group, found in row.get("accuracy_by_spec_group", {}).items():
+            groups.append({"group": group, "pipeline": name,
+                           "accuracy": found["value"],
+                           "counts": f"{found['k']} of {found['n']}"})
+
+    differences = []
+    for arm, row in report.get("paired_differences", {}).items():
+        for key, label in (("accuracy", "accuracy"),
+                           ("calculated_cost_usd", "shadow cost (USD)")):
+            found = row.get(key) or {}
+            if found.get("difference") is None:
+                continue
+            low, high = found["interval_95"]
+            differences.append({
+                "NeuroRoute minus": PIPELINE_NAMES.get(arm, arm),
+                "figure": label, "difference": found["difference"],
+                "95% interval": f"{low} to {high}", "pairs": found["n"],
+                "interval includes zero": "yes" if low <= 0 <= high
+                else "no"})
+
+    reliability = []
+    for group, row in ours.get("reliability_against_test", {}).items():
+        calibration = row.get("calibration")
+        reliability.append({
+            "group": group, "answers": row.get("answers"),
+            "calibration": (
+                f"{calibration.get('k')} of {calibration.get('n')}"
+                if isinstance(calibration, dict) else str(calibration)),
+            "test": _share(row.get("test"))})
+
+    gate = ours.get("risk_gate", {})
+    overall = gate.get("overall") or {}
+    return {
+        "caption": f"{run.get('result_kind', 'unlabelled run')}. Commit "
+                   f"{run.get('commit') or 'not recorded'}, run "
+                   f"{run.get('run_date_utc') or 'date not recorded'}.",
+        "real": run.get("real_components") is True,
+        "pipelines": pipelines, "differences": differences,
+        "points": points, "groups": groups, "reliability": reliability,
+        "risk": [] if not overall else [{
+            "TP": overall.get("tp"), "FP": overall.get("fp"),
+            "FN": overall.get("fn"),
+            "precision": _share(overall.get("precision")),
+            "recall": _share(overall.get("recall"))}],
+        "categories": [{"category": name, **counts} for name, counts in
+                       gate.get("per_category_counts", {}).items()],
+        "high_risk": ours.get("high_risk_by_label", {}),
+        "rescue": _share(ours.get("escalation", {}).get("rescue_rate")),
+        "escalated": ours.get("escalation", {}).get("escalated"),
+        "pending": run.get("runs_needing_a_person")}
+
+
+def show_final_results(st) -> None:
+    """Results page. It reads one file and computes nothing new."""
+    st.subheader("Final results")
+    report, problem = read_result_file(FINAL_METRICS)
+    if not isinstance(report, dict):
+        st.info("No final results yet."
+                + ("" if problem is None or not FINAL_METRICS.is_file()
+                   else f" {problem}"), icon=":material/hourglass_empty:")
+        return
+    view = final_results(report)
+    if not view["real"]:
+        st.error("This file was not produced by real models. It is NOT a "
+                 "result.", icon=":material/warning:")
+    st.caption(view["caption"])
+    if view["pending"]:
+        st.warning(f"{view['pending']} answers still need the author's "
+                   "blind grading.", icon=":material/edit_note:")
+
+    def table(title: str, rows: list, empty: str = NOT_MEASURED_TEXT):
+        st.markdown(f"**{title}**")
+        if rows:
+            st.dataframe(rows, hide_index=True, alt=title)
+        else:
+            st.caption(empty)
+
+    table("Pipelines", view["pipelines"])
+    table("Paired 95% bootstrap differences", view["differences"])
+    st.markdown("**Cost against accuracy**")
+    if view["points"]:
+        import altair as alt
+        base = alt.Chart(alt.Data(values=view["points"])).encode(
+            x=alt.X("cost per 100 (USD):Q"), color="pipeline:N")
+        st.altair_chart(
+            base.mark_point(filled=True, size=90).encode(
+                y=alt.Y("accuracy:Q", scale=alt.Scale(domain=[0, 1])))
+            + base.mark_rule().encode(y="low:Q", y2="high:Q"))
+    else:
+        st.caption(NOT_MEASURED_TEXT)
+    st.markdown("**Accuracy by group**")
+    if view["groups"]:
+        import altair as alt
+        st.altair_chart(alt.Chart(alt.Data(values=view["groups"])).mark_bar()
+                        .encode(x="group:N", xOffset="pipeline:N",
+                                y=alt.Y("accuracy:Q",
+                                        scale=alt.Scale(domain=[0, 1])),
+                                color="pipeline:N",
+                                tooltip=["group:N", "pipeline:N",
+                                         "counts:N"]))
+    else:
+        st.caption(NOT_MEASURED_TEXT)
+    table("Reliability: calibration against test", view["reliability"],
+          "No answer group had all checks passing.")
+    table("Risk gate", view["risk"])
+    table("Risk categories (counts only)", view["categories"], "None.")
+    high = view["high_risk"]
+    table("High-risk outcomes", [high] if high else [])
+    st.markdown(f"**Escalation rescue rate:** {view['rescue']} "
+                f"(escalated answers: {view['escalated']})")
+    st.caption("A tuned routing table was not run (offline optimisation is "
+               "deferred).")
+
+
 def page_evaluation() -> None:
     import streamlit as st
 
     _page_header(st, ":material/monitoring:", "Evaluation",
                  "Results that exist in results/. Anything else is marked "
                  "NOT MEASURED.")
+    show_final_results(st)
     st.subheader("Not measured")
     st.dataframe(evaluation_gaps(), hide_index=True,
                  alt="Measurements that have not been made")
@@ -2834,10 +3129,6 @@ def page_evaluation() -> None:
             st.caption(problem)
         else:
             st.markdown(risk_text)
-    final, _ = read_result_file(FINAL_METRICS)
-    if final is not None:
-        with st.expander("results/final/metrics.json"):
-            st.json(final)
 
 
 # ------------------------------------------ 7. configuration and budgets
@@ -2956,6 +3247,8 @@ def main() -> None:
         enable_live()
     st.set_page_config(page_title="NeuroRoute", layout="wide",
                        page_icon=":material/alt_route:")
+    # Streamlit re-runs this file; the fitted pair is kept between runs.
+    use_classifiers(sys.argv[1:], st.cache_resource(fitted_estimators))
     navigation = st.navigation(build_pages(st))
     _sidebar_status(st, live, nli_on)
     navigation.run()
@@ -3076,6 +3369,8 @@ class QueryResponse(BaseModel):
     passages: list[dict]                 # retrieved, NOT verified
     reliability_text: Optional[str]
     trace_saved: bool
+    # Whether anything other than the answering model reviewed the answer.
+    independent_review: Optional[str] = None
     composition: Optional[CompositionOut] = None
     # The planner's decisions after a failure: codes and graph names only.
     recomposition: list[dict] = []
@@ -3201,6 +3496,8 @@ def build_response(trace: config.Trace, passages: list, live: bool,
         reliability_text=(executor.describe_reliability(trace.reliability)
                           if trace.reliability else None),
         trace_saved=bool(totals.get("trace_saved")),
+        independent_review=executor.INDEPENDENT_REVIEW.get(
+            totals.get("independent_review")),
         composition=composition_out(trace),
         recomposition=recomposition_out(trace))
 
@@ -3913,8 +4210,9 @@ _GRAPH_TEXT = {
 _NODE_TEXT = {       # id: (label, kind, source, what it does)
     "route": ("Route", "input", "router.route_with_explanation, "
               "router.risk_gate, router.compose",
-              "Keyword rules label the question. A separate rule-based "
-              "risk gate can override them."),
+              "Keyword rules, or the trained classifiers when switched "
+              "on, label the question. A separate rule-based risk gate "
+              "can override them."),
     "retrieve": ("Search handbook", "retrieval", "executor.Execution."
                  "retrieve, data_prep.HandbookRetriever",
                  "Finds the closest handbook passages. Closeness does "
@@ -4116,10 +4414,21 @@ def _definition(name: str, live: bool, search_ok: bool,
     elif not large:
         edge("triage", "to_reason", "answer not found, or empty or refused",
              action="use_large_model", failures=("format_not_found",))
-        edge("triage", "to_grounded", "answer not found, and search is "
-             "relevant enough (no cut-off is set)",
-             "dormant" if config.RETRIEVAL_CUTOFF is None else "active",
-             "add_retrieval", ("format_not_found",))
+        if config.RETRIEVAL_CUTOFF is None:
+            edge("triage", "to_grounded", "answer not found, and search is "
+                 "relevant enough (no cut-off is set)", "dormant",
+                 "add_retrieval", ("format_not_found",))
+        else:
+            # The score check needs the evidence model, or search is not
+            # added and the large model is used.
+            edge("triage", "retrieve", "answer not found: test whether "
+                 "handbook search is relevant", ev)
+            edge("retrieve", "to_grounded", "a passage reaches the cut-off",
+                 ev, "add_retrieval", ("format_not_found",))
+            edge("retrieve", "to_reason", "no passage reaches the cut-off",
+                 ev, "use_large_model", ("format_not_found",))
+            edge("retrieve", broken, "search unavailable or failed", ev)
+            edge("retrieve", stop, "a limit was reached", ev)
 
     # ---- stopping because of a failure
     edge("triage", stop, "no step left for this failure, a limit, or the "
@@ -4259,8 +4568,8 @@ def graph_catalogue(live: bool = False, search_ok: bool = True,
             "A high-risk request normally reaches human review before any "
             "verifier could run.",
             "No reliability data exists, so no answer can be ACCEPTED.",
-            "A vision configuration is defined but cannot be reached, so "
-            "it is not shown.",
+            "Images are read only from the command line, before one of "
+            "these graphs is chosen; no vision graph is shown.",
             "UNSUPPORTED_INPUT ends a request before any graph is chosen.",
             "Format and calculator checks are not timed steps. A blocked "
             "or failed model call may leave no step.",
@@ -4552,16 +4861,19 @@ def create_api(live: bool = False, retriever=None, nli=None):
 
 
 def serve(argv: list[str]) -> None:
-    """python app.py --api [--live] [--nli]"""
+    """python app.py --api [--live] [--nli] [--classifiers]"""
     import uvicorn
 
+    use_classifiers(argv)
     nli = executor.LocalNLI() if "--nli" in argv else None
     uvicorn.run(create_api(live="--live" in argv, nli=nli), host=API_HOST,
                 port=API_PORT)
 
 
 if __name__ == "__main__":
-    if "--api" in sys.argv[1:]:
+    if "--image" in sys.argv[1:]:
+        sys.exit(image_command(sys.argv[1:]))
+    elif "--api" in sys.argv[1:]:
         serve(sys.argv[1:])
     else:
         main()
